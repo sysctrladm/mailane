@@ -23,6 +23,13 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Install build tools (runner only)
         run: |
+          # Only the application version changed; preserve dependency resolutions.
+          if [[ -f package-lock.json ]]; then
+            node -e 'const fs=require("fs"),p=require("./package.json"),l=require("./package-lock.json");l.version=p.version;if(l.packages?.[""])l.packages[""].version=p.version;fs.writeFileSync("package-lock.json",JSON.stringify(l,null,2)+"\n")'
+          fi
+          if [[ -f src-tauri/Cargo.lock ]] && grep -A1 '^name = "mailane"$' src-tauri/Cargo.lock | grep -q 'version = "0.2.0"'; then
+            cargo update --workspace --manifest-path src-tauri/Cargo.toml
+          fi
           if [[ -f package-lock.json ]]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
       - run: npm run check
       - run: npm test
@@ -63,24 +70,49 @@ jobs:
             ditto -c -k --keepParent "$TEMP/Mailane.app" "release/Mailane-$VERSION-$LABEL.zip"
             rm -rf "$TEMP"
           done
+          # Create a compressed drag-and-drop universal disk image on the Mac runner.
+          STAGE=$(mktemp -d)
+          MOUNT=$(mktemp -d)
+          DMG="release/Mailane-$VERSION-universal.dmg"
+          cleanup_dmg() {
+            if mount | grep -Fq " on $MOUNT "; then hdiutil detach "$MOUNT" || true; fi
+            rm -rf "$STAGE"
+            rmdir "$MOUNT" || true
+          }
+          trap cleanup_dmg EXIT
+          ditto "$APP" "$STAGE/Mailane.app"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname Mailane -srcfolder "$STAGE" -format UDZO -imagekey zlib-level=9 "$DMG"
+          hdiutil verify "$DMG"
+          hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$DMG"
+          test "$(readlink "$MOUNT/Applications")" = /Applications
+          codesign --verify --deep --strict "$MOUNT/Mailane.app"
+          lipo "$MOUNT/Mailane.app/Contents/MacOS/$EXEC" -verify_arch arm64 x86_64
+          hdiutil detach "$MOUNT"
           (
             echo '## Mailane download sizes (actual compressed bytes)'
             echo '| Package | MB (decimal) |'
             echo '| --- | ---: |'
-            for FILE in release/*.zip; do
+            for FILE in release/*.zip release/*.dmg; do
               BYTES=$(stat -f%z "$FILE")
               MB=$(awk -v n="$BYTES" 'BEGIN{printf "%.2f",n/1000000}')
               echo "| $(basename "$FILE") | $MB |"
-              if [[ "$FILE" == *universal.zip && "$BYTES" -gt 8000000 ]]; then
+              if [[ "$FILE" == *universal.* && "$BYTES" -gt 8000000 ]]; then
                 echo "::warning::Universal package exceeds the 8 MB target ($MB MB)" >&2
               fi
             done
           ) | tee "$GITHUB_STEP_SUMMARY"
-          (cd release && shasum -a 256 *.zip > SHA256SUMS.txt)
+          (cd release && shasum -a 256 *.zip *.dmg > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
           name: Mailane-universal
           path: release/*-universal.zip
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mailane-DMG
+          path: release/*.dmg
           if-no-files-found: error
           compression-level: 0
       - uses: actions/upload-artifact@v4
@@ -151,4 +183,4 @@ jobs:
         run: |
           cd release
           sha256sum -c SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --generate-notes
+          gh release create "$GITHUB_REF_NAME" *.zip *.dmg SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --generate-notes

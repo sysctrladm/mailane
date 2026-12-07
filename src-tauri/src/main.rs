@@ -14,8 +14,9 @@ struct Account {id:String,email:String,label:String,display_name:String,username
 #[serde(rename_all="camelCase")]
 struct MessageRef {account_id:String,folder:String,uid:u32,uid_validity:String}
 #[derive(Clone,Serialize,Deserialize)]
-struct Prefs {ai:bool,pane:bool,theme:String}
-impl Default for Prefs {fn default()->Self{Self{ai:false,pane:true,theme:"system".into()}}}
+struct Prefs {ai:bool,pane:bool,#[serde(default="sidebar_default")]sidebar:bool,theme:String}
+fn sidebar_default()->bool{true}
+impl Default for Prefs {fn default()->Self{Self{ai:false,pane:true,sidebar:true,theme:"system".into()}}}
 #[derive(Clone,Default,Serialize,Deserialize)]
 struct Data {accounts:Vec<Account>,prefs:Prefs,cache:HashMap<String,Value>}
 struct Store{db:rusqlite::Connection,data:Data}
@@ -71,7 +72,7 @@ impl Store{
         let mut next=self.data.clone();
         match op{
             "state"=>Ok(json!({"accounts":self.data.accounts,"prefs":self.data.prefs})),
-            "prefs"=>{if let Some(b)=v["ai"].as_bool(){next.prefs.ai=b;}if let Some(b)=v["pane"].as_bool(){next.prefs.pane=b;}let theme=text(&v,"theme");if matches!(theme,"system"|"light"|"dark"){next.prefs.theme=theme.into();}self.save(next)?;Ok(json!(self.data.prefs))},
+            "prefs"=>{if let Some(b)=v["ai"].as_bool(){next.prefs.ai=b;}if let Some(b)=v["pane"].as_bool(){next.prefs.pane=b;}if let Some(b)=v["sidebar"].as_bool(){next.prefs.sidebar=b;}let theme=text(&v,"theme");if matches!(theme,"system"|"light"|"dark"){next.prefs.theme=theme.into();}self.save(next)?;Ok(json!(self.data.prefs))},
             "saveAccount"=>{
                 let old=if let Some(id)=v["id"].as_str(){Some(self.account(id)?)}else{None};
                 let id=old.as_ref().map(|a|a.id.clone()).unwrap_or_else(||uuid::Uuid::new_v4().to_string());
@@ -126,5 +127,6 @@ fn main(){
     #[test]fn microsoft_oauth(){let mut v=input();v["email"]=json!("me@outlook.com");assert!(validate_account(&v,"id".into()).is_err());}
     #[test]fn uid_validation(){assert!(reference(json!({"accountId":"id","folder":"INBOX","uid":0,"uidValidity":"1"})).is_err());}
     #[test]fn credentials_not_in_state(){let a=validate_account(&input(),"id".into()).unwrap();assert!(!serde_json::to_string(&a).unwrap().contains("password"));}
-    #[test]fn sqlite_prefs_roundtrip(){let dir=std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());{let mut s=Store::open(dir.clone()).unwrap();s.request("prefs",json!({"pane":false}),true).unwrap();}{let s=Store::open(dir.clone()).unwrap();assert!(!s.data.prefs.pane);}std::fs::remove_dir_all(dir).unwrap();}
+    #[test]fn existing_preferences_default_sidebar(){let p:Prefs=serde_json::from_value(json!({"ai":false,"pane":true,"theme":"system"})).unwrap();assert!(p.sidebar);}
+    #[test]fn sqlite_prefs_roundtrip(){let dir=std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());{let mut s=Store::open(dir.clone()).unwrap();s.request("prefs",json!({"pane":false,"sidebar":false}),true).unwrap();}{let s=Store::open(dir.clone()).unwrap();assert!(!s.data.prefs.pane);assert!(!s.data.prefs.sidebar);}std::fs::remove_dir_all(dir).unwrap();}
 }
