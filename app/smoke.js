@@ -11,7 +11,13 @@
   assert(!document.querySelector('#welcome').hidden,'First launch did not open onboarding');
   assert(document.querySelectorAll('.message').length===0,'Unexpected sample messages');
   const logo=document.querySelector('#rail img.logo');await logo.decode();assert(logo.naturalWidth>0,'Logo failed to decode');
-  click('#welcome button');assert(document.querySelector('input[name="email"]'),'Account form not opened');document.querySelector('#modal').close();
+  click('#welcome button');assert(document.querySelector('input[name="email"]'),'Account form not opened');
+  for(const name of ['imapHost','smtpHost','username','email','password']){const input=document.querySelector(`input[name="${name}"]`);assert(input.getAttribute('autocorrect')==='off'&&input.getAttribute('autocapitalize')==='none'&&!input.spellcheck,'Technical input correction enabled: '+name);}
+  assert(document.querySelector('button[form="mail-account-form"]').textContent==='Test and Save','Wrong save label');
+  assert(document.querySelector('input[name="password"]').parentElement.textContent==='Password','Wrong password label');
+  assert(getComputedStyle(document.querySelector('#modal')).overflowY==='hidden','Modal shell scrolls');
+  assert(getComputedStyle(document.querySelector('input[name="smtpSecure"]')).appearance==='none','TLS switch is not styled');
+  document.querySelector('#modal').close();
   // In-memory fixtures are enabled only in the native --smoke-test run; no real mail or Keychain access.
   window.__mailaneSmoke=true;
   await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='demo.js';script.onload=resolve;script.onerror=reject;document.head.append(script);});

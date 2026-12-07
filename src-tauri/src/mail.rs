@@ -27,10 +27,53 @@ fn smtp(a: &Account, p: &str) -> Res<SmtpTransport> {
     let b=if a.smtp_secure { SmtpTransport::relay(&a.smtp_host) } else { SmtpTransport::starttls_relay(&a.smtp_host) }.map_err(err)?;
     Ok(b.port(a.smtp_port).timeout(Some(Duration::from_secs(30))).credentials(Credentials::new(a.username.clone(),p.to_owned())).build())
 }
-pub fn verify(a:&Account,p:&str)->Res<()> {
-    with_session(a,p,|s| { s.list(Some(""),Some("*")).map_err(err)?; Ok(()) })?;
-    if !smtp(a,p)?.test_connection().map_err(|_| "SMTP connection or authentication failed".to_string())? {return Err("SMTP connection test failed".into());} Ok(())
+// Socket timeouts alone are not an overall deadline (DNS and multiple steps can accumulate).
+// A verification worker never persists anything, even if the OS finishes DNS late.
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(30);
+static VERIFY_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct VerifyGuard;
+impl Drop for VerifyGuard {
+    fn drop(&mut self) { VERIFY_ACTIVE.store(false, std::sync::atomic::Ordering::Release); }
 }
+fn wait_for_verification(rx: std::sync::mpsc::Receiver<Res<()>>, deadline: Duration, stage: &std::sync::atomic::AtomicBool) -> Res<()> {
+    match rx.recv_timeout(deadline) {
+        Ok(result) => result,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            let server = if stage.load(std::sync::atomic::Ordering::Acquire) { "SMTP" } else { "IMAP" };
+            Err(format!("{server} test timed out. Check the hostname, port, TLS mode and network, then try again. No account was saved."))
+        },
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err("Connection test ended unexpectedly. No account was saved.".into()),
+    }
+}
+pub fn verify(a:&Account,p:&str)->Res<()> {
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc};
+    if VERIFY_ACTIVE.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return Err("A previous connection test is still winding down. Wait briefly and try again; if it persists, restart Mailane.".into());
+    }
+    let guard = VerifyGuard;
+    let a=a.clone();let p=p.to_owned();let stage=Arc::new(AtomicBool::new(false));let worker_stage=stage.clone();
+    let (tx,rx)=mpsc::channel();
+    let started=std::time::Instant::now();
+    std::thread::Builder::new().name("mailane-account-check".into()).spawn(move || {
+        let result = (|| -> Res<()> {
+            // No LOGOUT roundtrip is required for a connection probe; dropping closes the socket.
+            let mut session=connect(&a,&p).map_err(|e|format!("IMAP: {e}"))?;
+            session.list(Some(""),Some("*")).map_err(|e|format!("IMAP folder check failed: {}",err(e)))?;
+            drop(session);
+            if started.elapsed() >= VERIFY_TIMEOUT { return Err("IMAP test timed out. No account was saved.".into()); }
+            worker_stage.store(true,Ordering::Release);
+            let transport=smtp(&a,&p).map_err(|e|format!("SMTP settings: {e}"))?;
+            if !transport.test_connection().map_err(|e| if e.is_timeout() { "SMTP connection timed out; check server, port and TLS mode".to_string() } else { "SMTP connection or authentication failed; check server, port, TLS mode and password".to_string() })? {
+                return Err("SMTP connection test failed; check the server settings".into());
+            }
+            Ok(())
+        })();
+        drop(guard);
+        let _=tx.send(result);
+    }).map_err(|_|"Could not start connection test. Please retry.".to_string())?;
+    wait_for_verification(rx, VERIFY_TIMEOUT.saturating_sub(started.elapsed()), &stage)
+}
+
 fn role(path: &str, attrs: &[NameAttribute<'_>])->String {
     for attr in attrs { if let NameAttribute::Custom(v)=attr {for r in ["\\Sent","\\Trash","\\Archive","\\Drafts","\\All","\\Junk"] {if v.eq_ignore_ascii_case(r){return r.into();}}} }
     let lower=path.to_ascii_lowercase(); let leaf=lower.rsplit('/').next().unwrap_or(&lower);
@@ -116,4 +159,23 @@ pub fn send(a:&Account,p:&str,input:&Value)->Res<Value>{
     let email=b.body(body.to_owned()).map_err(err)?;
     smtp(a,p)?.send(&email).map_err(|_|"SMTP submission failed or delivery is uncertain. Check with your provider before retrying.".to_string())?;
     Ok(json!({"accepted":accepted,"rejected":[]}))
+}
+
+#[cfg(test)]
+mod verify_tests {
+    use super::*;
+    use std::sync::{atomic::AtomicBool, mpsc};
+    #[test] fn verification_timeout_reports_current_server() {
+        let (_tx,rx)=mpsc::channel();
+        let e=wait_for_verification(rx,Duration::from_millis(5),&AtomicBool::new(true)).unwrap_err();
+        assert!(e.contains("SMTP") && e.contains("timed out") && e.contains("No account was saved"));
+    }
+    #[test] fn verification_returns_server_error() {
+        let (tx,rx)=mpsc::channel();tx.send(Err("IMAP login failed".into())).unwrap();
+        assert_eq!(wait_for_verification(rx,Duration::from_millis(5),&AtomicBool::new(false)).unwrap_err(),"IMAP login failed");
+    }
+    #[test] fn verification_returns_success() {
+        let (tx,rx)=mpsc::channel();tx.send(Ok(())).unwrap();
+        assert!(wait_for_verification(rx,Duration::from_millis(5),&AtomicBool::new(false)).is_ok());
+    }
 }

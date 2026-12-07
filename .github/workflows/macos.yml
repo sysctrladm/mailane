@@ -27,7 +27,7 @@ jobs:
           if [[ -f package-lock.json ]]; then
             node -e 'const fs=require("fs"),p=require("./package.json"),l=require("./package-lock.json");l.version=p.version;if(l.packages?.[""])l.packages[""].version=p.version;fs.writeFileSync("package-lock.json",JSON.stringify(l,null,2)+"\n")'
           fi
-          if [[ -f src-tauri/Cargo.lock ]] && grep -A1 '^name = "mailane"$' src-tauri/Cargo.lock | grep -q 'version = "0.2.0"'; then
+          if [[ -f src-tauri/Cargo.lock ]] && grep -A1 '^name = "mailane"$' src-tauri/Cargo.lock | grep -Eq 'version = "0\.2\.[01]"'; then
             cargo update --workspace --manifest-path src-tauri/Cargo.toml
           fi
           if [[ -f package-lock.json ]]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi

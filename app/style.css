@@ -25,3 +25,39 @@ main{height:calc(100vh - 48px);display:grid;grid-template-columns:56px 166px min
 .message-title:dir(rtl){letter-spacing:normal}
 .writing-direction{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;color:var(--soft);margin:14px 0 -4px}
 .writing-direction select{border:1px solid var(--line);background:var(--bg);border-radius:7px;padding:6px 9px;color:var(--ink)}
+
+
+/* 0.2.2: keep the rounded dialog shell separate from its scrolling content. */
+html[data-theme=dark] #rail .logo{filter:invert(1)}
+#modal{width:min(540px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:hidden;border-radius:14px;padding:0}
+#modal-content{display:flex;flex-direction:column;max-height:calc(100vh - 34px);padding:0;min-height:0}
+#modal .modal-head{flex:none;margin:0;padding:17px 22px 14px;border-bottom:1px solid var(--line)}
+#modal .modal-head button{padding:6px}
+#modal .modal-body{min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:14px 22px 20px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+#modal .modal-body::-webkit-scrollbar{width:8px}
+#modal .modal-body::-webkit-scrollbar-track{background:transparent}
+#modal .modal-body::-webkit-scrollbar-thumb{background:var(--line);border:2px solid var(--card);border-radius:8px}
+#modal.account-dialog{width:min(560px,calc(100vw - 32px))}
+.account-dialog .notice{margin:0 0 13px}
+.account-form .field{margin:0 0 11px;min-width:0;gap:5px}
+.account-form .field input{padding:8px 10px;min-width:0}
+.account-form .two{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.server-grid{display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:0 12px}
+.account-form .tls-setting{padding:11px 0 0;border:0;cursor:pointer}
+.tls-details{display:grid;gap:4px;min-width:0}
+.tls-details strong{font-weight:550;font-size:13px}
+.tls-details small{font-size:11px;color:var(--muted);line-height:1.45}
+#modal input[type=checkbox]{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:34px;height:20px;margin:0;border:1px solid var(--line);border-radius:12px;background:var(--hover);cursor:pointer;transition:background .15s,border-color .15s}
+#modal input[type=checkbox]::before{content:'';position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--muted);transition:transform .15s,background .15s}
+#modal input[type=checkbox]:checked{background:var(--black);border-color:var(--black)}
+#modal input[type=checkbox]:checked::before{transform:translateX(14px);background:var(--card)}
+#modal input[type=checkbox]:disabled{opacity:.5;cursor:default}
+.account-footer{flex:none;padding:12px 22px 15px;border-top:1px solid var(--line);background:var(--card)}
+.account-footer .modal-foot{margin:0}
+.connection-feedback[hidden]{display:none}
+.connection-feedback{margin-bottom:10px}
+.connection-progress{color:var(--soft);font-size:12px;line-height:1.5}
+.connection-feedback .error{min-height:0;line-height:1.45;overflow-wrap:anywhere}
+.connection-feedback .error:empty,.connection-progress:empty{display:none}
+html[data-theme=dark] .error{color:#ff9e9e}
+@media(max-width:440px){.account-form .two{grid-template-columns:1fr;gap:0}.server-grid{grid-template-columns:minmax(0,1fr) 82px}}

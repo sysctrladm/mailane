@@ -78,7 +78,7 @@ impl Store{
                 let id=old.as_ref().map(|a|a.id.clone()).unwrap_or_else(||uuid::Uuid::new_v4().to_string());
                 let a=validate_account(&v,id.clone())?;
                 let supplied=text(&v,"password");
-                let p=if supplied.is_empty(){let old=old.as_ref().ok_or("Enter an app password")?;if !same_endpoint(&a,old){return Err("Re-enter the password when changing email server or login details".into());}password(old)?}else{supplied.to_owned()};
+                let p=if supplied.is_empty(){let old=old.as_ref().ok_or("Enter your password")?;if !same_endpoint(&a,old){return Err("Re-enter the password when changing email server or login details".into());}password(old)?}else{supplied.to_owned()};
                 if p.len()>4096||control(&p){return Err("Invalid password".into());}
                 mail::verify(&a,&p)?;
                 if let Some(o)=&old{if !same_mailbox(&a,o){Self::clear_cache(&mut next,&id);}if let Some(x)=next.accounts.iter_mut().find(|x|x.id==id){*x=a.clone();}}
@@ -104,7 +104,7 @@ impl Store{
 }
 #[tauri::command]
 async fn mail_request(app:tauri::AppHandle,op:String,data:Value)->Res<Value>{
-    tauri::async_runtime::spawn_blocking(move||{let backend=app.state::<Backend>();let mut store=backend.store.lock().map_err(|_|"Local store unavailable".to_string())?;store.request(&op,data,backend.smoke)}).await.map_err(err)?
+    tauri::async_runtime::spawn_blocking(move||{let backend=app.state::<Backend>();let mut store=if op=="saveAccount" { backend.store.try_lock().map_err(|_|"Mailane is busy with another mail operation. Try again when it finishes.".to_string())? } else { backend.store.lock().map_err(|_|"Local store unavailable".to_string())? };store.request(&op,data,backend.smoke)}).await.map_err(err)?
 }
 #[tauri::command]
 fn smoke_mode(state:tauri::State<'_,Backend>)->bool{state.smoke}
