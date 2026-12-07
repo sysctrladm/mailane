@@ -9,7 +9,7 @@ if (window.__TAURI__?.core?.invoke) {
     draftSave: draft => call('draftSave',draft), draftList: accountId => call('draftList',{accountId}),
     draftGet: (accountId,draftId) => call('draftGet',{accountId,draftId}), draftDelete: (accountId,draftId) => call('draftDelete',{accountId,draftId}),
     state: () => call('state'), prefs: p => call('prefs', p),
-    saveAccount: a => call('saveAccount', a), removeAccount: id => call('removeAccount', {id}),
+    saveAccount: a => call('saveAccount', a), removeAccount: (id, clearCredentials=true) => call('removeAccount', {id,clearCredentials}),
     folders: id => call('folders', {id}), cache: (id, folder) => call('cache', {id, folder}),
     sync: (id, folder) => call('sync', {id, folder}), read: m => call('read', m),
     action: (m, action) => call('action', {message:m, action}),

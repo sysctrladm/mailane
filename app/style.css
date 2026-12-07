@@ -73,3 +73,28 @@ button,.field input,.field select,.setting select{min-height:36px;border-radius:
 
 /* Draft status has its own line; footer controls remain accessible at narrow widths. */
 .draft-footer .draft-status{flex:1 0 100%;min-height:16px;text-align:left;overflow-wrap:anywhere}.draft-footer .footer-attach{margin-right:auto}.draft-footer button{white-space:nowrap}.draft-status.danger{color:var(--danger,#b34343)}html[data-theme=dark] .draft-status.danger{color:#ff9b9b}
+
+/* v0.2.5: consistent available-space sizing and a compact filter. */
+@media(min-width:761px){
+ body:not(.onboarding):not(.sidebar-collapsed):not(.reader-collapsed) main{grid-template-columns:56px var(--mail-sidebar-width,190px) minmax(0,var(--mail-list-width,280px)) minmax(0,1fr);gap:10px}
+ body.sidebar-collapsed:not(.onboarding):not(.reader-collapsed) main{grid-template-columns:56px minmax(0,var(--mail-list-width,280px)) minmax(0,1fr);gap:10px}
+ body.reader-collapsed:not(.sidebar-collapsed):not(.onboarding) main{grid-template-columns:56px var(--mail-sidebar-width,190px) minmax(0,1fr);gap:10px}
+}
+#workspace,#reader,#sidebar{min-width:0}
+#sidebar .folder-button{overflow:hidden;text-overflow:ellipsis}
+#sidebar .folder-count{flex:none}
+.resize-handle{width:8px;transform:none;z-index:4}
+.resize-handle[hidden]{display:none!important}
+.listhead{height:38px;padding:0 12px;justify-content:flex-start}
+.mail-filter{display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:7px;padding:2px;background:var(--bg)}
+.listhead .mail-filter button{height:25px;min-height:25px;padding:0 12px;border:1px solid transparent;border-radius:5px;font-size:12px;font-weight:500;background:transparent;color:var(--soft)}
+.listhead .mail-filter button:hover{color:var(--ink)}
+.listhead .mail-filter button.active{background:var(--card);border-color:var(--line);box-shadow:0 1px 2px #0000000b;font-weight:600;color:var(--ink)}
+.reader-tools{justify-content:flex-start}
+.narrow-back{display:none}
+@media(max-width:760px){.narrow-back{display:inline-flex}}
+.credential-cleanup{cursor:pointer;align-items:center}
+.credential-cleanup input{flex:none}
+
+.resize-handle:hover,.resize-handle:focus-visible{background:transparent;outline:none}
+.resize-handle:hover::after,.resize-handle:focus-visible::after{content:'';position:absolute;left:3px;top:calc(50% - 22px);width:3px;height:44px;border-radius:3px;background:var(--muted)}

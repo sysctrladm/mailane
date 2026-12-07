@@ -27,9 +27,13 @@
   assert(!document.querySelector('#sidebar').hidden,'Sidebar missing');
   const left=document.querySelector('#workspace').getBoundingClientRect(),right=document.querySelector('#reader').getBoundingClientRect();
   assert(Math.abs(left.top-right.top)<1&&Math.abs(left.bottom-right.bottom)<1,'Panel alignment failed');
+  assert(right.width>left.width,'Default reader should be wider than list');
+  assert(document.querySelectorAll('.mail-filter button').length===2,'Message filters missing');
+  const sidebarHandle=document.querySelector('.resize-handle[data-target=sidebar]'),sideBefore=document.querySelector('#sidebar').getBoundingClientRect().width;sidebarHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));assert(document.querySelector('#sidebar').getBoundingClientRect().width>sideBefore,'Sidebar resizing failed');await setPref({sidebar_width:null});
+  settings();click('.account-buttons button[aria-label="Remove"]');assert(document.querySelector('.credential-cleanup input').checked,'Keychain cleanup not selected by default');click('.modal-foot button[aria-label="Cancel"]');document.querySelector('#modal').close();
   click('.account-trigger');assert(!document.querySelector('.account-menu').hidden,'Account menu failed');assert(document.querySelectorAll('.account-option').length===2,'Account switch options missing');click('.account-menu .account-add');assert(document.querySelector('input[name="email"]'),'Add account missing');document.querySelector('#modal').close();
   click('.sidebar-toggle');assert(document.querySelector('#sidebar').hidden,'Sidebar failed to hide');click('.sidebar-toggle');assert(!document.querySelector('#sidebar').hidden,'Sidebar failed to show');
-  click('.message');assert(document.querySelector('.reader-body h2'),'Reading pane failed');
+  click('.message');assert(document.querySelector('.reader-body h2'),'Reading pane failed');assert(!document.querySelector('.reader-tools button[aria-label="Hide Reading Pane"]'),'Redundant reader toggle remains');
   // RTL fixtures run only during smoke tests, never in production mailboxes.
   const rtlText='سلام دنیا\nEnglish 123\nשלום עולם\nمرحبا بالعالم';
   selected={...selected,subject:'سلام دنیا',from:'علی رضایی',body:rtlText};list();reader();

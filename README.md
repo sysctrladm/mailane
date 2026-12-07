@@ -1,18 +1,18 @@
-# Mailane 0.2.4
+# Mailane 0.2.5
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and macOS Keychain. No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, plus a checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
 ## Update (Git only)
 
-Save `mailane-v0.2.4-drafts.patch` to Downloads. From the existing v0.2.3 repository, commit or back up any other changes, then:
+Save `mailane-v0.2.5-layout-keychain.patch` to Downloads. From the existing v0.2.4 repository, commit or back up any other changes, then:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git apply --check ~/Downloads/mailane-v0.2.4-drafts.patch
-git apply ~/Downloads/mailane-v0.2.4-drafts.patch
+git apply --check ~/Downloads/mailane-v0.2.5-layout-keychain.patch
+git apply ~/Downloads/mailane-v0.2.5-layout-keychain.patch
 git add -A
-git commit -m "Add local draft autosave and discard"
+git commit -m "Refine layout and account credential cleanup"
 git push origin main
 ```
 
@@ -20,7 +20,7 @@ Stop if the compatibility check fails. Do not force the patch or overwrite your 
 
 ## Build and install
 
-Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.2.4-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.2.5-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
 Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. When CI is green:
 
@@ -28,8 +28,8 @@ Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the 
 git add package-lock.json src-tauri/Cargo.lock
 git commit -m "Lock Mailane build dependencies"
 git push origin main
-git tag v0.2.4
-git push origin v0.2.4
+git tag v0.2.5
+git push origin v0.2.5
 ```
 
 Skip the lockfile commit if there are no changes. The GitHub release contains only the universal DMG and SHA-256 checksum. It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
@@ -53,3 +53,11 @@ Existing v2 accounts and Keychain credentials are preserved; the SQLite schema d
 ## Verification
 
 Run `npm run check` and `npm test` on a development machine or let CI run them. Browser-mode interaction checks use in-memory fixtures, not actual email. Rust MIME tests and native WebKit smoke tests are included and run on GitHub Actions. This source release was not compiled on macOS in the development environment; live IMAP/SMTP, native save dialogs, installer appearance and size are pending native verification.
+
+## Keychain and layout in 0.2.5
+
+The app keeps the original service and UUIDs. New items use the label Mailane — Email Credentials; existing items are relabelled after authorized access, without copying or deleting them. A failed label update does not prevent mail access. Passwords are retained only in process memory (zeroizing buffers) during a running session to reduce repeat Keychain lookups, and cleared on account removal, relevant mail errors or app exit. Other temporary library copies may exist. Keychain prompts remain controlled by macOS; ad-hoc builds may prompt again after updates. Use Always Allow only for a trusted build installed at a consistent path; Developer ID signing would provide a stable signing identity, but requires a certificate.
+
+Settings → Remove Account offers Clear Keychain Credentials, checked by default. This deletes only generic passwords matching the exact Mailane service and selected account UUID. If unchecked, credentials remain in Keychain Access and are not reused automatically. Previously orphaned items without an associated UUID cannot be safely attributed and are not deleted. The local account, cache and drafts are removed regardless; no server mail is deleted.
+
+The list defaults to 35% of space remaining after the sidebar. Saved sizes remain respected within responsive limits; use Settings → Panel Widths → Reset to apply new defaults if you previously resized. Both dividers support drag, arrow keys and double-click reset. The reading pane header has only mail actions.
