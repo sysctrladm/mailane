@@ -4,7 +4,30 @@ const {normalize,sameMailbox,key,checkRef}=require('./model.cjs');
 const mail=require('./mail.cjs');
 const smoke=process.argv.includes('--smoke-test');
 if(smoke){const os=require('node:os');app.setPath('userData',require('node:fs').mkdtempSync(path.join(os.tmpdir(),'mailane-smoke-')));setTimeout(()=>{console.error('Smoke test timed out');app.exit(1);},30000).unref();}
-async function smokeTest(){try{const result=await win.webContents.executeJavaScript(`(async()=>{const assert=(ok,msg)=>{if(!ok)throw Error(msg)};for(let i=0;i<100&&!document.querySelector('.message');i++)await new Promise(r=>setTimeout(r,100));assert(document.title==='Mailane','Wrong title');assert(document.querySelectorAll('.message').length===8,'Inbox did not load');assert(document.querySelector('.logo').complete,'Logo did not load');document.querySelector('.message').click();assert(document.querySelector('.reader-body h2'),'Reader did not open');document.querySelector('#heading-actions button[aria-label="Hide reading pane"]').click();assert(document.querySelector('#reader').hidden,'Pane did not hide');const state=await window.mailAPI.state();assert(state.prefs.pane===false,'Preference did not persist');return 'Mailane smoke test passed';})()`);console.log(result);app.exit(0);}catch(e){console.error(e);app.exit(1);}}
+async function smokeTest(){
+ try{
+  const result=await win.webContents.executeJavaScript(`(async()=>{
+   const assert=(ok,msg)=>{if(!ok)throw Error(msg)};
+   for(let i=0;i<100&&!document.querySelector('.message');i++)await new Promise(r=>setTimeout(r,100));
+   assert(document.title==='Mailane','Wrong title');
+   assert(document.querySelectorAll('.message').length===8,'Inbox did not load');
+   const logo=document.querySelector('#rail img.logo');
+   assert(logo,'Logo element missing');
+   try{await logo.decode();}catch(e){throw Error('Logo decode failed: '+logo.src+' ('+e.message+')');}
+   assert(logo.complete&&logo.naturalWidth>0&&logo.naturalHeight>0,'Logo did not decode');
+   document.querySelector('.message').click();
+   assert(document.querySelector('.reader-body h2'),'Reader did not open');
+   document.querySelector('#heading-actions button[aria-label="Hide reading pane"]').click();
+   assert(document.querySelector('#reader').hidden,'Pane did not hide');
+   const state=await window.mailAPI.state();
+   assert(state.prefs.pane===false,'Preference did not persist');
+   assert(document.querySelector('#rail img.logo')===logo&&logo.isConnected,'Logo was recreated during render');
+   assert(logo.complete&&logo.naturalWidth>0,'Logo was lost during render');
+   return 'Mailane smoke test passed';
+  })()`);
+  console.log(result);app.exit(0);
+ }catch(e){console.error(e);app.exit(1);}
+}
 
 let win, file, state={accounts:[],cache:{},prefs:{ai:false,pane:true,theme:'system'}}, queue=Promise.resolve();
 const serial=fn=>{const p=queue.then(fn,fn);queue=p.catch(()=>{});return p;};

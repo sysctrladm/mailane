@@ -3,3 +3,6 @@
 #title-actions{display:flex;gap:8px;align-items:center;-webkit-app-region:no-drag}.titlebar .account-select{padding:5px 10px;font-size:12px;max-width:190px}.toolbar .pill{flex:none}
 
 .logo{background:none;border-radius:0;width:51px;height:51px;object-fit:contain;display:block;margin-bottom:3px}.text-button{padding:0;color:var(--ink);font-size:11px;text-decoration:underline;text-underline-offset:2px;display:inline} .text-button:hover{background:none;color:var(--accent)}
+
+/* Keep branding mounted while the navigation controls are refreshed. */
+#rail-controls{display:contents}

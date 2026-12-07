@@ -26,11 +26,11 @@ If Git asks you to configure your identity, use `git config user.name "Your Name
 Open the repository's **Actions → Build macOS → latest run → Artifacts**. Download `Mailane-arm64` for Apple Silicon or `Mailane-x64` for Intel. Extract the outer artifact ZIP, open the DMG, and drag Mailane to Applications. The included app ZIP is an alternative. To create a persistent GitHub Release rather than just an expiring Actions artifact:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.1.1
+git push origin v0.1.1
 ```
 
-Then look under **Releases**. The first GitHub build may require fixes: this environment has no access to the npm registry or macOS. No binaries have been built here. If packaging fails, inspect the failing Actions step. Dependencies are exact direct versions but transitive resolution is not locked yet; retain the generated package-lock.json after the first successful install and switch to npm ci for repeatable builds.
+Then look under **Releases**. The v0.1.0 Apple Silicon GitHub build packaged and passed signature verification but failed the renderer smoke test at the logo check. v0.1.1 keeps the logo mounted and waits for real image decoding; the updated native smoke test still needs to pass on GitHub. No binaries have been built in this environment. If packaging fails, inspect the failing Actions step. Dependencies are exact direct versions but transitive resolution is not locked yet; retain the generated package-lock.json after the first successful install and switch to npm ci for repeatable builds.
 
 ## macOS security
 
@@ -53,6 +53,6 @@ Reading uses plain text rather than rendering HTML email. Remote images, rendere
 
 ## Checks
 
-`npm run check` and `npm test` run on GitHub Actions. Six dependency-free model tests passed in the creation environment. GitHub Actions additionally launches the packaged app with an isolated temporary profile, checks the sample inbox and verifies the reading-pane preference through real Electron IPC before publishing artifacts. This native smoke test has not yet been run here. The earlier Folio prototype passed browser demo checks for opening messages, reader collapse/restore, assistance and search. The Mailane revision could not repeat those checks because this environment blocks local browser navigation. The native smoke test is included in CI. The real Electron IPC, live IMAP/SMTP, macOS Keychain, packaging and native window controls were not executed in the creation environment. Use a disposable test account before relying on the app for important mail.
+`npm run check` and `npm test` run on GitHub Actions. Six dependency-free model tests passed in the creation environment. GitHub Actions additionally launches the packaged app with an isolated temporary profile, checks the sample inbox and verifies the reading-pane preference through real Electron IPC before publishing artifacts. The updated smoke test also verifies successful image decoding and that the logo remains mounted across renders. It has not been run on macOS in this environment. The earlier Folio prototype passed browser demo checks for opening messages, reader collapse/restore, assistance and search. The Mailane revision could not repeat those checks because this environment blocks local browser navigation. The native smoke test is included in CI. The real Electron IPC, live IMAP/SMTP, macOS Keychain, packaging and native window controls were not executed in the creation environment. Use a disposable test account before relying on the app for important mail.
 
 Reference: https://github.com/xandertaylorx/crooli-mail and issue https://github.com/xandertaylorx/crooli-mail/issues/1 .
