@@ -1,55 +1,53 @@
-# Mailane 0.2.2 — account setup fixes
+# Mailane 0.2.3
 
-Mailane uses Tauri, Rust, macOS WebKit, SQLite and Keychain. No bundled Electron, Chromium or Node.js runtime. The 8 MB universal ZIP goal is a target; GitHub reports actual ZIP and DMG sizes separately.
+Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and macOS Keychain. No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, plus a checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
-## Update the existing repository (Git only)
+## Update (Git only)
 
-Save `mailane-v0.2.2-account-fix.patch` in Downloads. From your existing repository, ensure your changes are committed, then:
+Save `mailane-v0.2.3-update.patch` to Downloads. From the existing v0.2.2 repository, commit or back up any other changes, then:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git apply --check ~/Downloads/mailane-v0.2.2-account-fix.patch
-git apply ~/Downloads/mailane-v0.2.2-account-fix.patch
+git apply --check ~/Downloads/mailane-v0.2.3-update.patch
+git apply ~/Downloads/mailane-v0.2.3-update.patch
 git add -A
-git commit -m "Fix account setup and dark appearance"
+git commit -m "Add rich mail, signatures, attachments and refined layout"
 git push origin main
 ```
 
-Stop if the check fails. This patch expects 0.2.1. Do not force apply or overwrite your `.git` folder. Full source is also available. GitHub installs the build tools on its runner; no Node.js, Rust or Xcode installation on your Mac is necessary.
+Stop if the compatibility check fails. Do not force the patch or overwrite your `.git` directory. GitHub Actions installs all compilation and DMG tools remotely; no additional software is needed locally.
 
-## Download and release
+## Build and install
 
-Open Actions → Build macOS → latest successful run → Summary. `Mailane-DMG` contains the universal compressed disk image for Intel and Apple Silicon. Open the artifact ZIP, then the DMG, and drag Mailane into Applications. The workflow also produces universal and architecture-specific ZIPs, checksums and dependency lockfiles. It verifies the disk image, mounted app signature and architectures. Native launch tests run on both architecture runners before tagged release publishing.
+Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.2.3-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
-If lockfiles have not been committed or changed, download `dependency-lockfiles` and put `package-lock.json` in the project root and `Cargo.lock` inside `src-tauri/`. Commit/push them before tagging. The workflow updates the root version for existing 0.2.0/0.2.1 lockfiles.
+Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. When CI is green:
 
 ```sh
 git add package-lock.json src-tauri/Cargo.lock
 git commit -m "Lock Mailane build dependencies"
 git push origin main
-git tag v0.2.2
-git push origin v0.2.2
+git tag v0.2.3
+git push origin v0.2.3
 ```
 
-If the lockfiles are already unchanged, skip the lockfile commit. Do not tag until both build jobs are green. The release includes the universal DMG, all ZIPs and SHA-256 checksums. The application is ad-hoc signed, not Apple-notarised; macOS may require manual approval for the specific app in Privacy & Security. Never disable Gatekeeper globally. Minimum macOS version is configured as 12.0, but native tests cover only CI runner versions.
+Skip the lockfile commit if there are no changes. The GitHub release contains only the universal DMG and SHA-256 checksum. It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
 
-## Interface
+## Features
 
-- No sample inbox in ordinary operation. The initial welcome screen opens the account connection form. Removing the last account returns to onboarding.
-- Folder sidebar with compact icon navigation when collapsed. Use the toolbar toggle or Cmd+Shift+S. Use Cmd+Shift+R to toggle the reading pane. At narrow window sizes, selecting mail opens a single reading view; close the reader to return to the list.
-- Account menu in the top-right: switch accounts, add accounts, manage settings. Folder filters and search are separate; search is limited to cached messages. AI-like local assistance remains disabled by default.
-- UI uses native window controls, custom consistent vector icons and light/dark themes. Fixture mail exists only for the isolated native smoke test and is never presented at normal startup.
+- Onboarding without a sample inbox; account switcher; editable accounts; connection testing with a 30-second network deadline; no autocorrection of technical inputs.
+- Consistent form controls, dark mode, read/unread icons, Settings Done and explicit Cancel/Send. Compact message density hides previews. Drag the dividers to resize sidebar/message list; double-click to reset. Cmd+Shift+S/R toggles sidebar/reader; Cmd+Shift+A/F opens Reply All/Forward, respectively.
+- Rich-text composer with automatic bidirectional direction, paragraph styles, fonts, size, colors, emphasis, lists, indentation, alignment, links, local inline images and emojis. Sends HTML and plain-text MIME alternatives. Formatting uses native WebKit editing APIs rather than an extra rich-editor framework. Plain-text paste is deliberate.
+- Cc and Bcc are hidden for new messages. They can be revealed beside To; a populated recipient field cannot be hidden. Reply All excludes own accounts and duplicates; replies include message ID and references. Forward includes quoted original text and headers (original attachments must be attached separately). Bcc is included in the SMTP envelope and removed from transmitted message headers by lettre; a native MIME regression test checks this.
+- Rich signatures per account in Settings → Signature, including enable/disable and inclusion in replies/forwards. Changing From changes the signature preview separately from the user's draft. Embedded signature images become CID attachments when sending.
+- Attach local files using native file picker or drag/drop. Incoming files have on-demand saving with native save dialogs; Download All saves each in turn. Raster previews require permission. Sending: up to 30 files, 10 MiB combined, including embedded pictures. Inline image picker: PNG/JPEG/GIF/WebP, up to 750 KB each. Receiving: up to 25 MiB raw MIME and 16 MiB per saved attachment. Opening an email currently fetches its full MIME payload into memory to parse metadata; raw attachments are not cached to disk. Saving refetches the requested MIME part. Provider limits may be lower.
+- Incoming HTML is parsed in an inert template and reconstructed with an allowlist of tags/attributes and restricted styling, not inserted raw. Scripts, forms, frames, external styles, SVG, active objects and embedded resource URLs are discarded. Images, including CID and data images, require per-message permission; remote images only use HTTPS and may expose your IP or notify a sender. Permission is session-only. Link opening asks for confirmation before opening outside the app. Advanced HTML newsletters may display simplified layouts. Attached files are never automatically executed.
 
-- RTL and mixed-direction plain-text email: subjects, sender names and message text use Unicode bidirectional rendering. Automatic composition follows the first strong character; the writing-direction menu also offers manual RTL/LTR. Direction controls affect the local editor only; outgoing text is preserved as UTF-8 plain text, so recipient apps decide presentation. The application navigation remains English/LTR.
+## Data and limits
 
-## Local data and limitations
+Existing v2 accounts and Keychain credentials are preserved; the SQLite schema defaults new preferences and signatures when loading older data. The cache is local and not independently encrypted; FileVault is recommended for disk encryption. Only the most recent 150 messages of a folder are cached. Gmail, iCloud, Yahoo, Fastmail and custom IMAP/SMTP app-password authentication are supported when permitted by providers. Microsoft OAuth, background synchronization, automatic updates and full conversation threading are not implemented. SMTP acceptance is not proof of final delivery; Sent storage depends on your provider. Local assistance is optional, off by default.
 
-The Tauri release continues using the `v2` SQLite data directory and the existing Keychain service `com.mailane.desktop.mail.v2`. Existing Tauri accounts do not need reconnecting just for this UI update. Electron data is not imported. Cached text is not independently encrypted; use FileVault for disk encryption. No credentials are stored in SQLite. Account settings are tested through IMAP/SMTP before saving.
+## Verification
 
-- Gmail, iCloud, Yahoo, Fastmail and custom IMAP/SMTP with supported app-password authentication. Microsoft OAuth is not supported. Live provider behavior needs verification; Sent handling depends on the provider, server MOVE support is required for archive/trash. Local cache is limited to the latest 150 messages per folder.
-- No HTML email rendering, attachment downloads, background synchronization, OAuth or automatic updates. Optional assistance is local and rule-based, not generative AI.
-- Source and browser tests are not a substitute for native macOS testing. The DMG is generated by GitHub Actions, not included in the source archive.
-
-### Account setup fixes in 0.2.2
-The account form has an inset scrolling body and fixed action area, a theme-aware TLS switch, a Password label and Test and Save button and no auto-correction or capitalization on technical inputs. Server verification has a 30-second overall deadline and never saves a failed or timed-out test; an OS DNS call can wind down after the deadline. Keychain permission prompts are separate from network verification. The in-app logo inverts in dark mode.
+Run `npm run check` and `npm test` on a development machine or let CI run them. Browser-mode interaction checks use in-memory fixtures, not actual email. Rust MIME tests and native WebKit smoke tests are included and run on GitHub Actions. This source release was not compiled on macOS in the development environment; live IMAP/SMTP, native save dialogs, installer appearance and size are pending native verification.

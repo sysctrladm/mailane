@@ -9,14 +9,14 @@ fn err(e: impl std::fmt::Display)->String{e.to_string().chars().take(500).collec
 const SERVICE:&str="com.mailane.desktop.mail.v2";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all="camelCase")]
-struct Account {id:String,email:String,label:String,display_name:String,username:String,imap_host:String,imap_port:u16,smtp_host:String,smtp_port:u16,smtp_secure:bool}
+struct Account {id:String,email:String,label:String,display_name:String,username:String,imap_host:String,imap_port:u16,smtp_host:String,smtp_port:u16,smtp_secure:bool, #[serde(default)] signature:String, #[serde(default)] signature_replies:bool, #[serde(default="sidebar_default")] signature_enabled:bool}
 #[derive(Clone,Debug,Deserialize)]
 #[serde(rename_all="camelCase")]
 struct MessageRef {account_id:String,folder:String,uid:u32,uid_validity:String}
 #[derive(Clone,Serialize,Deserialize)]
-struct Prefs {ai:bool,pane:bool,#[serde(default="sidebar_default")]sidebar:bool,theme:String}
+struct Prefs {ai:bool,pane:bool,#[serde(default="sidebar_default")]sidebar:bool,theme:String, #[serde(default)] compact:bool, #[serde(default)] list_width:Option<u32>, #[serde(default)] sidebar_width:Option<u32>}
 fn sidebar_default()->bool{true}
-impl Default for Prefs {fn default()->Self{Self{ai:false,pane:true,sidebar:true,theme:"system".into()}}}
+impl Default for Prefs {fn default()->Self{Self{ai:false,pane:true,sidebar:true,theme:"system".into(),compact:false,list_width:None,sidebar_width:None}}}
 #[derive(Clone,Default,Serialize,Deserialize)]
 struct Data {accounts:Vec<Account>,prefs:Prefs,cache:HashMap<String,Value>}
 struct Store{db:rusqlite::Connection,data:Data}
@@ -34,7 +34,7 @@ fn validate_account(v:&Value,id:String)->Res<Account>{
     let default=|k|{let s=clean(text(v,k),200);if s.is_empty(){email.clone()}else{s}};
     let label=default("label");let username=default("username");let display_name=clean(text(v,"displayName"),200);
     if control(&username)||control(&label)||control(&display_name){return Err("Invalid account name or login".into());}
-    Ok(Account{id,email,label,display_name,username,imap_host:host("imapHost")?,imap_port:port("imapPort")?,smtp_host:host("smtpHost")?,smtp_port:port("smtpPort")?,smtp_secure:v["smtpSecure"].as_bool().unwrap_or(false)})
+    Ok(Account{id,email,label,display_name,username,imap_host:host("imapHost")?,imap_port:port("imapPort")?,smtp_host:host("smtpHost")?,smtp_port:port("smtpPort")?,smtp_secure:v["smtpSecure"].as_bool().unwrap_or(false),signature:String::new(),signature_replies:false,signature_enabled:true})
 }
 fn bucket(id:&str,folder:&str)->String{json!([id,folder]).to_string()}
 fn key(m:&Value)->String{json!([m["accountId"],m["folder"],m["uidValidity"],m["uid"]]).to_string()}
@@ -72,11 +72,11 @@ impl Store{
         let mut next=self.data.clone();
         match op{
             "state"=>Ok(json!({"accounts":self.data.accounts,"prefs":self.data.prefs})),
-            "prefs"=>{if let Some(b)=v["ai"].as_bool(){next.prefs.ai=b;}if let Some(b)=v["pane"].as_bool(){next.prefs.pane=b;}if let Some(b)=v["sidebar"].as_bool(){next.prefs.sidebar=b;}let theme=text(&v,"theme");if matches!(theme,"system"|"light"|"dark"){next.prefs.theme=theme.into();}self.save(next)?;Ok(json!(self.data.prefs))},
+            "prefs"=>{if let Some(b)=v["ai"].as_bool(){next.prefs.ai=b;}if let Some(b)=v["pane"].as_bool(){next.prefs.pane=b;}if let Some(b)=v["sidebar"].as_bool(){next.prefs.sidebar=b;}if let Some(b)=v["compact"].as_bool(){next.prefs.compact=b;} for k in ["list_width","sidebar_width"]{if let Some(val)=v.get(k){let width=val.as_u64().map(|x|x.clamp(120,1200) as u32);if k=="list_width"{next.prefs.list_width=width;}else{next.prefs.sidebar_width=width;}}}let theme=text(&v,"theme");if matches!(theme,"system"|"light"|"dark"){next.prefs.theme=theme.into();}self.save(next)?;Ok(json!(self.data.prefs))},
             "saveAccount"=>{
                 let old=if let Some(id)=v["id"].as_str(){Some(self.account(id)?)}else{None};
                 let id=old.as_ref().map(|a|a.id.clone()).unwrap_or_else(||uuid::Uuid::new_v4().to_string());
-                let a=validate_account(&v,id.clone())?;
+                let mut a=validate_account(&v,id.clone())?; if let Some(o)=&old{a.signature=o.signature.clone();a.signature_replies=o.signature_replies;a.signature_enabled=o.signature_enabled;}
                 let supplied=text(&v,"password");
                 let p=if supplied.is_empty(){let old=old.as_ref().ok_or("Enter your password")?;if !same_endpoint(&a,old){return Err("Re-enter the password when changing email server or login details".into());}password(old)?}else{supplied.to_owned()};
                 if p.len()>4096||control(&p){return Err("Invalid password".into());}
@@ -88,15 +88,17 @@ impl Store{
                 if let Err(e)=self.save(next){if let Some(prev)=previous{let _=set_generic_password(SERVICE,&id,&prev);}else{let _=delete_generic_password(SERVICE,&id);}return Err(e);}
                 Ok(json!(self.data.accounts))
             },
+            "signature"=>{let a=next.accounts.iter_mut().find(|a|a.id==text(&v,"id")).ok_or("Account not found")?;let sig=text(&v,"signature");if sig.len()>1_500_000{return Err("Signature exceeds size limit".into());}a.signature=sig.to_owned();a.signature_replies=v["replies"].as_bool().unwrap_or(false);a.signature_enabled=v["enabled"].as_bool().unwrap_or(true);self.save(next)?;Ok(json!(self.data.accounts))},
             "removeAccount"=>{let a=self.account(text(&v,"id"))?;match delete_generic_password(SERVICE,&a.id){Ok(())=>(),Err(e) if e.code()==-25300=>(),Err(_)=>return Err("Could not remove password from Keychain".into())};next.accounts.retain(|x|x.id!=a.id);Self::clear_cache(&mut next,&a.id);self.save(next)?;Ok(json!(self.data.accounts))},
             "folders"=>{let a=self.account(text(&v,"id"))?;Ok(json!(mail::folders(&a,&password(&a)?)?))},
             "cache"=>{let a=self.account(text(&v,"id"))?;let f=checked_folder(text(&v,"folder"))?;Ok(self.data.cache.get(&bucket(&a.id,f)).cloned().unwrap_or(Value::Null))},
             "sync"=>{let a=self.account(text(&v,"id"))?;let f=checked_folder(text(&v,"folder"))?;let k=bucket(&a.id,f);let mut fresh=mail::recent(&a,&password(&a)?,f)?;
                 if let (Some(old),Some(rows))=(next.cache.get(&k).and_then(|c|c["rows"].as_array()),fresh["rows"].as_array_mut()){
-                    let index:HashMap<_,_>=old.iter().map(|m|(key(m),m)).collect();for r in rows {if let Some(o)=index.get(&key(r)){for f in ["preview","body","attachments","replyTo"]{if let Some(x)=o.get(f){r[f]=x.clone();}}}}
+                    let index:HashMap<_,_>=old.iter().map(|m|(key(m),m)).collect();for r in rows {if let Some(o)=index.get(&key(r)){for f in ["preview","body","attachments","replyTo","html","to","cc","references","mimeVersion"]{if o.get("mimeVersion").is_some(){if let Some(x)=o.get(f){r[f]=x.clone();}}}}}
                 }next.cache.insert(k,fresh.clone());self.save(next)?;Ok(fresh)},
             "read"=>{let m=reference(v.clone())?;let a=self.account(&m.account_id)?;let data=mail::read(&a,&password(&a)?,&m)?;Self::patch_row(&mut next,&v,data.clone(),false);self.save(next)?;Ok(data)},
             "action"=>{let m=reference(v["message"].clone())?;let a=self.account(&m.account_id)?;let action=text(&v,"action");mail::action(&a,&password(&a)?,&m,action)?;let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};Self::patch_row(&mut next,&v["message"],patch,matches!(action,"archive"|"trash"));self.save(next)?;Ok(json!(true))},
+            "attachment"=>{let m=reference(v["message"].clone())?;let a=self.account(&m.account_id)?;let index=v["index"].as_u64().ok_or("Invalid attachment")? as usize;let (name,mime,bytes)=mail::attachment(&a,&password(&a)?,&m,index)?;use base64::Engine;Ok(json!({"name":name,"mime":mime,"data":base64::engine::general_purpose::STANDARD.encode(bytes)}))},
             "send"=>{let a=self.account(text(&v,"id"))?;mail::send(&a,&password(&a)?,&v["message"])},
             _=>Err("Unknown request".into())
         }
@@ -107,17 +109,39 @@ async fn mail_request(app:tauri::AppHandle,op:String,data:Value)->Res<Value>{
     tauri::async_runtime::spawn_blocking(move||{let backend=app.state::<Backend>();let mut store=if op=="saveAccount" { backend.store.try_lock().map_err(|_|"Mailane is busy with another mail operation. Try again when it finishes.".to_string())? } else { backend.store.lock().map_err(|_|"Local store unavailable".to_string())? };store.request(&op,data,backend.smoke)}).await.map_err(err)?
 }
 #[tauri::command]
+async fn open_mail_link(app:tauri::AppHandle,url:String)->Res<()> {
+    if app.state::<Backend>().smoke{return Err("Links disabled during smoke tests".into());}
+    if url.len()>4096||control(&url){return Err("Invalid link".into());}
+    let lower=url.to_ascii_lowercase();
+    if !lower.starts_with("https://")&&!lower.starts_with("http://")&&!lower.starts_with("mailto:"){return Err("Unsupported link".into());}
+    tauri::async_runtime::spawn_blocking(move||{let status=std::process::Command::new("/usr/bin/open").arg(&url).status().map_err(err)?;if status.success(){Ok(())}else{Err("Could not open link".into())}}).await.map_err(err)?
+}
+#[tauri::command]
+async fn save_attachment(app:tauri::AppHandle,name:String,data:String)->Res<bool>{
+    use base64::Engine;
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move||{
+        if app.state::<Backend>().smoke{return Err("File writes disabled during smoke test".into());}
+        if data.len()>24_000_000{return Err("Attachment exceeds size limit".into());}
+        let bytes=base64::engine::general_purpose::STANDARD.decode(data).map_err(err)?;
+        let safe=name.rsplit(['/', '\\']).next().unwrap_or("Attachment").chars().filter(|c|!c.is_control()).take(180).collect::<String>();
+        let Some(path)=app.dialog().file().set_file_name(if safe.is_empty(){"Attachment"}else{&safe}).blocking_save_file() else{return Ok(false);};
+        let path=path.into_path().map_err(err)?;
+        std::fs::write(path,bytes).map_err(err)?;Ok(true)
+    }).await.map_err(err)?
+}
+#[tauri::command]
 fn smoke_mode(state:tauri::State<'_,Backend>)->bool{state.smoke}
 #[tauri::command]
 fn smoke_finish(app:tauri::AppHandle,state:tauri::State<'_,Backend>,error:Option<String>){if state.smoke{if let Some(e)=error{eprintln!("Smoke test failed: {e}");app.exit(1);}else{println!("Mailane native smoke test passed");app.exit(0);}}}
 fn main(){
     let smoke=std::env::args().any(|a|a=="--smoke-test");
     if smoke{std::thread::spawn(||{std::thread::sleep(Duration::from_secs(45));eprintln!("Smoke test timed out");std::process::exit(1);});}
-    tauri::Builder::default().setup(move|app|{
+    tauri::Builder::default().plugin(tauri_plugin_dialog::init()).setup(move|app|{
         let dir=if smoke{std::env::temp_dir().join(format!("mailane-smoke-{}",uuid::Uuid::new_v4()))}else{app.path().app_data_dir()?.join("v2")};
         let store=Store::open(dir).map_err(std::io::Error::other)?;
         app.manage(Backend{store:Mutex::new(store),smoke});Ok(())
-    }).invoke_handler(tauri::generate_handler![mail_request,smoke_mode,smoke_finish]).run(tauri::generate_context!()).expect("Could not start Mailane");
+    }).invoke_handler(tauri::generate_handler![mail_request,save_attachment,open_mail_link,smoke_mode,smoke_finish]).run(tauri::generate_context!()).expect("Could not start Mailane");
 }
 #[cfg(test)]mod tests{
     use super::*;

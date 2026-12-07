@@ -1,6 +1,14 @@
 {
-  "name": "mailane", "version": "0.2.2", "private": true,
-  "description": "Mailane — lightweight macOS email",
-  "scripts": { "check": "node --check app/bridge.js && node --check app/ui.js && node --check app/demo.js && node --check app/smoke.js", "test": "node --test test/*.test.cjs", "dist": "tauri build --target universal-apple-darwin --bundles app" },
-  "devDependencies": { "@tauri-apps/cli": "2.9.6" }
+  "name": "mailane",
+  "version": "0.2.3",
+  "private": true,
+  "description": "Mailane \u2014 lightweight macOS email",
+  "scripts": {
+    "check": "node --check app/bridge.js && node --check app/ui.js && node --check app/demo.js && node --check app/smoke.js && node --check app/rich.js",
+    "test": "node --test test/*.test.cjs",
+    "dist": "tauri build --target universal-apple-darwin --bundles app"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.9.6"
+  }
 }

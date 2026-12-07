@@ -11,6 +11,10 @@ if (window.__TAURI__?.core?.invoke) {
     folders: id => call('folders', {id}), cache: (id, folder) => call('cache', {id, folder}),
     sync: (id, folder) => call('sync', {id, folder}), read: m => call('read', m),
     action: (m, action) => call('action', {message:m, action}),
+    signature: (id, signature, replies, enabled=true) => call('signature', {id, signature, replies, enabled}),
+    attachment: (message, index) => call('attachment', {message, index}),
+    openLink: url => window.__TAURI__.core.invoke('open_mail_link', {url}),
+    saveFile: (name,data) => window.__TAURI__.core.invoke('save_attachment', {name,data}),
     send: (id, message) => call('send', {id, message})
   });
 }
