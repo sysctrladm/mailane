@@ -16,6 +16,7 @@ if (window.__TAURI__?.core?.invoke) {
     signature: (id, signature, replies, enabled=true) => call('signature', {id, signature, replies, enabled}),
     attachment: (message, index) => call('attachment', {message, index}),
     openLink: url => window.__TAURI__.core.invoke('open_mail_link', {url}),
+    pickImage: () => window.__TAURI__.core.invoke('pick_inline_image'),
     saveFile: (name,data) => window.__TAURI__.core.invoke('save_attachment', {name,data}),
     send: (id, message) => call('send', {id, message})
   });

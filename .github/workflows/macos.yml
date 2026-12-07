@@ -23,16 +23,19 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Install build tools (runner only)
         run: |
-          if [[ -f package-lock.json ]]; then
-            node -e 'const fs=require("fs"),p=require("./package.json"),l=require("./package-lock.json");l.version=p.version;if(l.packages?.[""])l.packages[""].version=p.version;fs.writeFileSync("package-lock.json",JSON.stringify(l,null,2)+"\n")'
+          # Resolve changed editor dependencies once; reuse a matching lockfile thereafter.
+          if [[ -f package-lock.json ]] && node -e 'const p=require("./package.json"), l=require("./package-lock.json").packages?.[""]; process.exit(l && p.version===l.version && JSON.stringify(Object.entries(p.devDependencies||{}).sort())===JSON.stringify(Object.entries(l.devDependencies||{}).sort()) ? 0 : 1)'; then
             npm ci --no-audit --no-fund
           else
             npm install --no-audit --no-fund
           fi
+          npm run build:editor
           # Resolve newly added dependencies without updating unrelated locked versions.
           cargo metadata --format-version 1 --manifest-path src-tauri/Cargo.toml > /dev/null
       - run: npm run check
       - run: npm test
+        env:
+          MAILANE_REQUIRE_EDITOR: "1"
       - name: Rust tests
         run: |
           if [[ -f src-tauri/Cargo.lock ]]; then cargo test --locked --manifest-path src-tauri/Cargo.toml; else cargo test --manifest-path src-tauri/Cargo.toml; fi

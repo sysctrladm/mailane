@@ -182,6 +182,31 @@ async fn save_attachment(app:tauri::AppHandle,name:String,data:String)->Res<bool
         std::fs::write(path,bytes).map_err(err)?;Ok(true)
     }).await.map_err(err)?
 }
+// Only the file explicitly chosen in the native open panel can be read.
+fn raster_kind(bytes:&[u8])->Option<&'static str>{
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n"){Some("image/png")}
+    else if bytes.starts_with(b"\xff\xd8\xff"){Some("image/jpeg")}
+    else if bytes.starts_with(b"GIF87a")||bytes.starts_with(b"GIF89a"){Some("image/gif")}
+    else if bytes.starts_with(b"RIFF")&&bytes.get(8..12)==Some(b"WEBP".as_slice()){Some("image/webp")}
+    else{None}
+}
+#[tauri::command]
+async fn pick_inline_image(app:tauri::AppHandle)->Res<Option<Value>>{
+    use base64::Engine;
+    use std::io::Read;
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move||{
+        if app.state::<Backend>().smoke{return Ok(None);}
+        let Some(path)=app.dialog().file().add_filter("Pictures", &["png","jpg","jpeg","gif","webp"]).blocking_pick_file() else{return Ok(None);};
+        let path=path.into_path().map_err(err)?;
+        if !std::fs::metadata(&path).map_err(err)?.is_file(){return Err("Choose a regular image file".into());}
+        let file=std::fs::File::open(&path).map_err(err)?;
+        let mut bytes=Vec::new();file.take(750_001).read_to_end(&mut bytes).map_err(err)?;
+        if bytes.len()>750_000{return Err("Choose an inline picture under 750 KB".into());}
+        let mime=raster_kind(&bytes).ok_or_else(||"Choose a PNG, JPEG, GIF or WebP picture".to_string())?;
+        Ok(Some(json!({"name":path.file_name().and_then(|n|n.to_str()).unwrap_or("Inline image"),"mime":mime,"data":base64::engine::general_purpose::STANDARD.encode(&bytes)})))
+    }).await.map_err(err)?
+}
 #[tauri::command]
 fn smoke_mode(state:tauri::State<'_,Backend>)->bool{state.smoke}
 #[tauri::command]
@@ -194,10 +219,11 @@ fn main(){
         let store=Store::open(dir.clone()).map_err(std::io::Error::other)?;
         let drafts=drafts::DraftStore::open(&dir.join("mailane.sqlite3")).map_err(std::io::Error::other)?;
         app.manage(Backend{store:Mutex::new(store),drafts:Mutex::new(drafts),smoke});Ok(())
-    }).invoke_handler(tauri::generate_handler![mail_request,save_attachment,open_mail_link,smoke_mode,smoke_finish]).run(tauri::generate_context!()).expect("Could not start Mailane");
+    }).invoke_handler(tauri::generate_handler![mail_request,save_attachment,open_mail_link,pick_inline_image,smoke_mode,smoke_finish]).run(tauri::generate_context!()).expect("Could not start Mailane");
 }
 #[cfg(test)]mod tests{
     use super::*;
+    #[test]fn inline_raster_type_is_validated(){assert_eq!(raster_kind(b"\x89PNG\r\n\x1a\n"),Some("image/png"));assert_eq!(raster_kind(b"RIFF0000WEBP"),Some("image/webp"));assert_eq!(raster_kind(b"<svg onload=alert(1)>"),None);}
     fn input()->Value{json!({"email":"me@example.com","label":"Work","imapHost":"imap.example.com","imapPort":"993","smtpHost":"smtp.example.com","smtpPort":"587","smtpSecure":false})}
     #[test]fn account_defaults(){let a=validate_account(&input(),"id".into()).unwrap();assert_eq!(a.label,"Work");assert_eq!(a.username,"me@example.com");assert_eq!(a.imap_port,993);}
     #[test]fn bad_port(){let mut v=input();v["imapPort"]=json!(65536);assert!(validate_account(&v,"id".into()).is_err());}

@@ -1,18 +1,18 @@
-# Mailane 0.2.5
+# Mailane 0.2.6
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and macOS Keychain. No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, plus a checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
 ## Update (Git only)
 
-Save `mailane-v0.2.5-layout-keychain.patch` to Downloads. From the existing v0.2.4 repository, commit or back up any other changes, then:
+Save `mailane-v0.2.6-editor.patch` to Downloads. From the existing v0.2.5 repository, commit or back up any other changes, then:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git apply --check ~/Downloads/mailane-v0.2.5-layout-keychain.patch
-git apply ~/Downloads/mailane-v0.2.5-layout-keychain.patch
+git apply --check ~/Downloads/mailane-v0.2.6-editor.patch
+git apply ~/Downloads/mailane-v0.2.6-editor.patch
 git add -A
-git commit -m "Refine layout and account credential cleanup"
+git commit -m "Replace rich text editor and improve Persian composing"
 git push origin main
 ```
 
@@ -20,7 +20,7 @@ Stop if the compatibility check fails. Do not force the patch or overwrite your 
 
 ## Build and install
 
-Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.2.5-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.2.6-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
 Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. When CI is green:
 
@@ -28,8 +28,8 @@ Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the 
 git add package-lock.json src-tauri/Cargo.lock
 git commit -m "Lock Mailane build dependencies"
 git push origin main
-git tag v0.2.5
-git push origin v0.2.5
+git tag v0.2.6
+git push origin v0.2.6
 ```
 
 Skip the lockfile commit if there are no changes. The GitHub release contains only the universal DMG and SHA-256 checksum. It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
@@ -38,7 +38,7 @@ Skip the lockfile commit if there are no changes. The GitHub release contains on
 
 - Onboarding without a sample inbox; account switcher; editable accounts; connection testing with a 30-second network deadline; no autocorrection of technical inputs.
 - Consistent form controls, dark mode, read/unread icons, Settings Done and explicit Cancel/Send. Compact message density hides previews. Drag the dividers to resize sidebar/message list; double-click to reset. Cmd+Shift+S/R toggles sidebar/reader; Cmd+Shift+A/F opens Reply All/Forward, respectively.
-- Rich-text composer with automatic bidirectional direction, paragraph styles, fonts, size, colors, emphasis, lists, indentation, alignment, links, local inline images and emojis. Sends HTML and plain-text MIME alternatives. Formatting uses native WebKit editing APIs rather than an extra rich-editor framework. Plain-text paste is deliberate.
+- Rich-text composer with automatic bidirectional direction, paragraph styles, fonts, size, colors, emphasis, lists, indentation, alignment, links, local inline images and emojis. Sends HTML and plain-text MIME alternatives. Formatting uses the locally bundled open-source Tiptap 3 editor, with sanitized rich-text paste, paragraph-level automatic direction and a bundled Vazirmatn Arabic-script font subset. No hosted editor service or font requests. Link and emoji controls open in-app panels. Inline pictures use a native picker that returns cancellation separately from the composer.
 - Cc and Bcc are hidden for new messages. They can be revealed beside To; a populated recipient field cannot be hidden. Reply All excludes own accounts and duplicates; replies include message ID and references. Forward includes quoted original text and headers (original attachments must be attached separately). Bcc is included in the SMTP envelope and removed from transmitted message headers by lettre; a native MIME regression test checks this.
 - Rich signatures per account in Settings → Signature, including enable/disable and inclusion in replies/forwards. Changing From changes the signature preview separately from the user's draft. Embedded signature images become CID attachments when sending.
 - Attach local files using native file picker or drag/drop. Incoming files have on-demand saving with native save dialogs; Download All saves each in turn. Raster previews require permission. Sending: up to 30 files, 10 MiB combined, including embedded pictures. Inline image picker: PNG/JPEG/GIF/WebP, up to 750 KB each. Receiving: up to 25 MiB raw MIME and 16 MiB per saved attachment. Opening an email currently fetches its full MIME payload into memory to parse metadata; raw attachments are not cached to disk. Saving refetches the requested MIME part. Provider limits may be lower.
@@ -61,3 +61,7 @@ The app keeps the original service and UUIDs. New items use the label Mailane �
 Settings → Remove Account offers Clear Keychain Credentials, checked by default. This deletes only generic passwords matching the exact Mailane service and selected account UUID. If unchecked, credentials remain in Keychain Access and are not reused automatically. Previously orphaned items without an associated UUID cannot be safely attributed and are not deleted. The local account, cache and drafts are removed regardless; no server mail is deleted.
 
 The list defaults to 35% of space remaining after the sidebar. Saved sizes remain respected within responsive limits; use Settings → Panel Widths → Reset to apply new defaults if you previously resized. Both dividers support drag, arrow keys and double-click reset. The reading pane header has only mail actions.
+
+## Editor in 0.2.6
+
+GitHub builds the offline editor bundle and Persian font before tests and packaging. Run `npm run build:editor` before opening the frontend or invoking Cargo locally. The generated `app/vendor` directory is intentionally not tracked. The npm lockfile is regenerated on CI if the dependency list changes; copy it back from the dependency-lockfiles artifact after the first successful build. Existing rich-text drafts and signatures are imported as sanitized HTML; unsupported HTML structures can be simplified by the new editor. The editor keeps language direction automatic, while alignment can be explicitly chosen or reset to Automatic Alignment. Font fallback is used in sent HTML; recipients may not have Vazirmatn installed. Image picker cancellation is guarded during and briefly after the native dialog; the smoke test uses a null-returning fixture, not a real interactive picker.

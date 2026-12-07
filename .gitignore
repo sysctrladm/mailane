@@ -5,3 +5,5 @@ dist/
 .env*
 
 /src-tauri/target/
+
+/app/vendor/

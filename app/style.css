@@ -98,3 +98,29 @@ button,.field input,.field select,.setting select{min-height:36px;border-radius:
 
 .resize-handle:hover,.resize-handle:focus-visible{background:transparent;outline:none}
 .resize-handle:hover::after,.resize-handle:focus-visible::after{content:'';position:absolute;left:3px;top:calc(50% - 22px);width:3px;height:44px;border-radius:3px;background:var(--muted)}
+
+/* Mailane 0.2.6: offline, script-specific typography and Tiptap toolbar. */
+@font-face{font-family:'Vazirmatn';src:url('vendor/vazirmatn-arabic.woff2') format('woff2');font-style:normal;font-weight:100 900;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+0870-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200D}
+.rich-editor,.rich-mail,.bodytext.bidi-text,.signature-content,.forward-quote,.subject[dir],.preview[dir],.message-title[dir],.field input[dir]{font-family:'Vazirmatn',-apple-system,BlinkMacSystemFont,'Geeza Pro',Tahoma,Arial,sans-serif;letter-spacing:normal}
+.rich-wrap{border-radius:11px;overflow:hidden;background:var(--card);isolation:isolate}
+.format-bar{padding:8px;gap:4px 5px;align-items:center;background:var(--bg);border-bottom:1px solid var(--line)}
+.format-group{display:flex;gap:2px;align-items:center;flex-wrap:wrap;padding:1px 6px 1px 0;border-right:1px solid var(--line);min-width:0}
+.format-group:last-child{border-right:0;padding-right:0}
+#modal .format-bar select{height:30px;min-height:30px;max-width:138px;font-size:12px;background-color:var(--card);border-radius:6px;padding-left:8px;padding-right:25px}
+#modal .format-bar .format-button{width:30px;height:30px;min-height:30px;border:1px solid transparent;border-radius:6px;display:grid;place-items:center;color:var(--soft);background:transparent}
+#modal .format-bar .format-button:hover,#modal .format-bar .format-button[aria-pressed=true]{background:var(--hover);color:var(--ink);border-color:var(--line)}
+#modal .format-bar .format-button svg{width:16px;height:16px;stroke-width:1.7;pointer-events:none}
+#modal .format-bar .color-control{height:28px;width:28px;padding:4px;border-radius:6px;background:var(--card)}
+.editor-host{min-width:0;min-height:180px;background:var(--card)}
+.rich-editor.ProseMirror{outline:none;position:relative;min-height:200px;padding:17px 18px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;font-size:14px;line-height:1.75;unicode-bidi:normal;text-align:start;caret-color:var(--ink);font-variant-ligatures:normal}
+.rich-editor.ProseMirror:focus-visible{outline:none;box-shadow:inset 0 0 0 1px var(--line)}
+.rich-editor.ProseMirror p,.rich-editor.ProseMirror h1,.rich-editor.ProseMirror h2,.rich-editor.ProseMirror h3,.rich-editor.ProseMirror li,.rich-editor.ProseMirror blockquote{unicode-bidi:isolate;min-width:0;overflow-wrap:anywhere;letter-spacing:normal}
+.rich-editor.ProseMirror p{margin:0 0 .6em;min-height:1.75em}.rich-editor.ProseMirror p:last-child{margin-bottom:0}
+.rich-editor.ProseMirror h1{font-size:1.55em}.rich-editor.ProseMirror h2{font-size:1.35em}.rich-editor.ProseMirror h3{font-size:1.15em}
+.rich-editor.ProseMirror ul,.rich-editor.ProseMirror ol{margin:.4em 0;padding-inline-start:1.7em}.rich-editor.ProseMirror blockquote{margin:0;padding-inline-start:12px;border-inline-start:2px solid var(--line);color:var(--soft)}
+.rich-editor.ProseMirror a{color:var(--ink);text-decoration:underline}.rich-editor.ProseMirror img{max-width:100%;height:auto;vertical-align:middle}.ProseMirror-selectednode{outline:2px solid var(--accent)}
+.ProseMirror-hideselection *::selection{background:transparent}.ProseMirror-hideselection{caret-color:transparent}.ProseMirror-separator{display:inline!important;border:none!important;margin:0!important}
+.editor-popover{display:grid;gap:9px;padding:12px;background:var(--card);border-bottom:1px solid var(--line);font-size:13px}
+.editor-popover input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);height:34px;border-radius:7px;padding:0 9px;min-width:0}.editor-popover-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:7px}
+.editor-popover .error:empty{display:none}.editor-feedback{padding:9px 12px;color:var(--danger,#b34343);font-size:12px;overflow-wrap:anywhere}.emoji-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(34px,1fr));gap:4px;max-height:155px;overflow:auto}
+#modal .emoji-grid .emoji-choice{font:20px 'Apple Color Emoji','Segoe UI Emoji',sans-serif;min-height:34px;height:34px;padding:2px;border:1px solid transparent;border-radius:6px}.emoji-choice:hover{background:var(--hover)}

@@ -1,14 +1,23 @@
 {
   "name": "mailane",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
   "description": "Mailane \u2014 lightweight macOS email",
   "scripts": {
-    "check": "node --check app/bridge.js && node --check app/ui.js && node --check app/demo.js && node --check app/smoke.js && node --check app/rich.js && node --check app/drafts.js",
+    "check": "node --check app/bridge.js && node --check app/ui.js && node --check app/demo.js && node --check app/smoke.js && node --check app/rich.js && node --check app/drafts.js && node --check build/editor-entry.mjs && node --check build/bundle-editor.mjs",
     "test": "node --test test/*.test.cjs",
-    "dist": "tauri build --target universal-apple-darwin --bundles app"
+    "dist": "npm run build:editor && tauri build --target universal-apple-darwin --bundles app",
+    "build:editor": "node build/bundle-editor.mjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.9.6"
+    "@tauri-apps/cli": "2.9.6",
+    "@tiptap/core": "3.31.3",
+    "@tiptap/pm": "3.31.3",
+    "@tiptap/starter-kit": "3.31.3",
+    "@tiptap/extension-text-style": "3.31.3",
+    "@tiptap/extension-text-align": "3.31.3",
+    "@tiptap/extension-image": "3.31.3",
+    "@fontsource-variable/vazirmatn": "5.2.8",
+    "esbuild": "0.25.12"
   }
 }
