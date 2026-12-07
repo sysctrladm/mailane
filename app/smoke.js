@@ -30,12 +30,13 @@
   const left=document.querySelector('#workspace').getBoundingClientRect(),right=document.querySelector('#reader').getBoundingClientRect();
   assert(Math.abs(left.top-right.top)<1&&Math.abs(left.bottom-right.bottom)<1,'Panel alignment failed');
   assert(right.width>left.width,'Default reader should be wider than list');
-  assert(document.querySelectorAll('.mail-filter button').length===2,'Message filters missing');
+  assert(document.querySelectorAll('.mail-filter button').length===2,'Message Filters missing');
   const sidebarHandle=document.querySelector('.resize-handle[data-target=sidebar]'),sideBefore=document.querySelector('#sidebar').getBoundingClientRect().width;sidebarHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));assert(document.querySelector('#sidebar').getBoundingClientRect().width>sideBefore,'Sidebar resizing failed');await setPref({sidebar_width:null});
-  settings();click('.account-buttons button[aria-label="Remove"]');assert(document.querySelector('.credential-cleanup input').checked,'Keychain cleanup not selected by default');click('.modal-foot button[aria-label="Cancel"]');document.querySelector('#modal').close();
-  click('.account-trigger');assert(!document.querySelector('.account-menu').hidden,'Account menu failed');assert(document.querySelectorAll('.account-option').length===2,'Account switch options missing');click('.account-menu .account-add');assert(document.querySelector('input[name="email"]'),'Add account missing');document.querySelector('#modal').close();
+  settings();click('.account-buttons button[aria-label="Remove"]');assert(document.querySelector('.credential-cleanup input').checked,'Keychain cleanup not selected by default');click('.modal-foot button[aria-label="Cancel"]');
+  stage='custom shortcut recording';click('.settings-tab[aria-label="Keyboard Shortcuts"]');const first=document.querySelector('.shortcut-key');first.click();const record=document.querySelector('.shortcut-record');record.dispatchEvent(new KeyboardEvent('keydown',{key:'n',code:'KeyN',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));for(let i=0;i<30&&document.querySelector('.shortcut-record');i++)await wait(100);assert((await window.mailAPI.state()).prefs.shortcuts.compose==='Meta+Shift+KeyN','Shortcut did not persist');await setPref({shortcuts:{}});document.querySelector('#modal').close();
+  click('.account-trigger');assert(!document.querySelector('.account-menu').hidden,'Account menu failed');assert(document.querySelectorAll('.account-option').length===2,'Account switch options missing');click('.account-menu .account-add');assert(document.querySelector('input[name="email"]'),'Add Account missing');document.querySelector('#modal').close();
   click('.sidebar-toggle');assert(document.querySelector('#sidebar').hidden,'Sidebar failed to hide');click('.sidebar-toggle');assert(!document.querySelector('#sidebar').hidden,'Sidebar failed to show');
-  click('.message');assert(document.querySelector('.reader-body h2'),'Reading pane failed');assert(!document.querySelector('.reader-tools button[aria-label="Hide Reading Pane"]'),'Redundant reader toggle remains');
+  click('.message');assert(document.querySelector('.reader-body h2'),'Reading Pane failed');assert(!document.querySelector('.reader-tools button[aria-label="Hide Reading Pane"]'),'Redundant reader toggle remains');
   // RTL fixtures run only during smoke tests, never in production mailboxes.
   const rtlText='سلام دنیا\nEnglish 123\nשלום עולם\nمرحبا بالعالم';
   selected={...selected,subject:'سلام دنیا',from:'علی رضایی',body:rtlText};list();reader();
@@ -71,11 +72,12 @@
   engine.commands.setTextSelection({from:1,to:5});click('.format-bar button[aria-label="Bold"]');assert(editor.querySelector('strong'),'Bold selection lost');
   click('.format-bar button[aria-label="Bold"]');
   engine.commands.setTextSelection(engine.state.doc.content.size-1);
+  stage='link popover escape';click('.format-bar button[aria-label="Insert Link"]');assert(!document.querySelector('.editor-popover').hidden&&getComputedStyle(document.querySelector('.editor-popover')).position==='absolute','Link popover not anchored');document.querySelector('[aria-label="Link URL"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));assert(document.querySelector('.editor-popover').hidden&&document.querySelector('#modal').open,'Escape closed composer or failed to dismiss popover');
   stage='link insertion';
-  click('.format-bar button[aria-label="Insert Link"]');const link=document.querySelector('[aria-label="Link URL"]');link.value='https://example.invalid';document.querySelector('[aria-label="Link text"]').value='Example';click('.editor-popover button[aria-label="Apply Link"]');
+  click('.format-bar button[aria-label="Insert Link"]');const link=document.querySelector('[aria-label="Link URL"]');link.value='https://example.invalid';document.querySelector('[aria-label="Link Text"]').value='Example';click('.editor-popover button[aria-label="Apply Link"]');
   assert(editor.querySelector('a[href="https://example.invalid"]')?.textContent==='Example','Link insertion failed');
   stage='emoji insertion';
-  click('.format-bar button[aria-label="Insert Emoji"]');const emojiSearch=document.querySelector('[aria-label="Search emoji"]');emojiSearch.value='thumbs up';emojiSearch.dispatchEvent(new Event('input'));click('.emoji-grid button[aria-label="thumbs up approval"]');assert(plain().includes('👍'),'Emoji insertion failed');
+  click('.format-bar button[aria-label="Insert Emoji"]');const emojiSearch=document.querySelector('[aria-label="Search Emoji"]');emojiSearch.value='thumbs up';emojiSearch.dispatchEvent(new Event('input'));click('.emoji-grid button[aria-label="thumbs up approval"]');assert(plain().includes('👍'),'Emoji insertion failed');
   stage='image picker cancellation';
   click('.format-bar button[aria-label="Insert Picture"]');document.querySelector('#modal').dispatchEvent(new Event('cancel',{cancelable:true}));await wait(600);
   assert(document.querySelector('#modal').open&&plain().includes('👍'),'Cancelling image picker closed or changed composer');
@@ -118,7 +120,7 @@
   assert(document.querySelector('button[aria-label="Show Images"]'),'Image permission missing');
   await setPref({compact:true});assert(getComputedStyle(document.querySelector('.message .preview')).display==='none','Compact layout failed');
   const handle=document.querySelector('.resize-handle[data-target=workspace]');handle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));assert(prefs.list_width>0,'Pane resizing failed');
-  click('#heading-actions button[aria-label="Hide reading pane"]');assert(document.querySelector('#reader').hidden,'Pane failed to hide');
+  click('#heading-actions button[aria-label="Hide Reading Pane"]');assert(document.querySelector('#reader').hidden,'Pane failed to hide');
   let saved=false;for(let i=0;i<40;i++){const p=(await window.mailAPI.state()).prefs;if(p.pane===false&&p.sidebar===true){saved=true;break;}await wait(100);}assert(saved,'Preferences were not saved');
   assert(document.querySelector('#rail img.logo')===logo&&logo.naturalWidth>0,'Logo changed');
   await invoke('smoke_finish',{error:null});

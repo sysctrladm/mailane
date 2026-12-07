@@ -5,38 +5,55 @@ use serde_json::{json, Value};
 use std::{collections::HashMap, path::PathBuf, sync::Mutex, time::Duration};
 use tauri::Manager;
 use security_framework::passwords::{delete_generic_password, generic_password, set_generic_password, set_generic_password_options, PasswordOptions};
-use security_framework::item::{update_item, ItemClass, ItemSearchOptions, ItemUpdateOptions};
 use zeroize::Zeroizing;
 type Res<T> = Result<T,String>;
 fn err(e: impl std::fmt::Display)->String{e.to_string().chars().take(500).collect()}
-// Never change the service or account UUID to rename an item.
+// Keep the UUID stable, but use the actual friendly service as well as the label.
 const SERVICE:&str="com.mailane.desktop.mail.v2";
-const CREDENTIAL_LABEL:&str="Mailane — Email Credentials";
-fn label_credential(id:&str)->security_framework::base::Result<()> {
-    let mut query=ItemSearchOptions::new();
-    query.class(ItemClass::generic_password()).service(SERVICE).account(id);
-    let mut update=ItemUpdateOptions::new();
-    update.set_label(CREDENTIAL_LABEL);
-    update_item(&query,&update)
+const SERVICE_PREFIX:&str="Mailane - Mail Credentials: ";
+fn credential_service(a:&Account)->String{format!("{}{}",SERVICE_PREFIX,a.label)}
+fn credential_services(a:&Account)->Vec<String>{
+    let mut names=Vec::new();
+    let target=credential_service(a);let legacy=SERVICE.to_owned();
+    for name in a.credential_active.iter().chain((a.credential_active.is_none()).then_some(&legacy)).chain(std::iter::once(&target)).chain(a.credential_aliases.iter()).chain(std::iter::once(&legacy)){
+        if (name==SERVICE||name.starts_with(SERVICE_PREFIX))&&!names.contains(name){names.push(name.clone());}
+    }names
 }
-fn write_credential(id:&str,password:&[u8],existing:bool)->security_framework::base::Result<()> {
-    if existing { set_generic_password(SERVICE,id,password) }
-    else {let mut options=PasswordOptions::new_generic_password(SERVICE,id);options.set_label(CREDENTIAL_LABEL);set_generic_password_options(password,options)}
+fn read_credential(a:&Account)->security_framework::base::Result<(String,Zeroizing<Vec<u8>>)> {
+    let mut missing=None;
+    for service in credential_services(a).into_iter().filter(|s|a.credential_active.as_ref().map_or(s==SERVICE||s==&credential_service(a),|active|s==active||s==&credential_service(a))){match generic_password(PasswordOptions::new_generic_password(&service,&a.id)){
+        Ok(p)=>return Ok((service,Zeroizing::new(p))),Err(e) if e.code()==-25300=>missing=Some(e),Err(e)=>return Err(e),
+    }} Err(missing.expect("at least one service"))
 }
-fn clear_credential(id:&str)->Res<()> {
-    // Exact Mailane service and account UUID only; no email/label-wide deletion.
-    match delete_generic_password(SERVICE,id){Ok(())=>Ok(()),Err(e) if e.code()==-25300=>Ok(()),Err(_)=>Err("Could not clear this account's Keychain credentials. The account was not removed. Allow access and retry.".into())}
+fn write_credential(service:&str,id:&str,password:&[u8],existing:bool)->security_framework::base::Result<()> {
+    if existing {set_generic_password(service,id,password)} else {let mut options=PasswordOptions::new_generic_password(service,id);options.set_label(service);options.set_description(service);set_generic_password_options(password,options)}
+}
+// Create a new item with a fresh, human-readable service and label; the old
+// credential remains usable until the new one has been read back and committed.
+fn prepare_credential_migration(a:&Account,password:&[u8])->Res<String> {
+    let target=credential_service(a);
+    let existing=match generic_password(PasswordOptions::new_generic_password(&target,&a.id)){
+        Ok(p)=>{let _p=Zeroizing::new(p);true},Err(e) if e.code()==-25300=>false,Err(e)=>return Err(err(e)),
+    };
+    write_credential(&target,&a.id,password,existing).map_err(err)?;
+    let verified=Zeroizing::new(generic_password(PasswordOptions::new_generic_password(&target,&a.id)).map_err(err)?);
+    if verified.as_slice()!=password{return Err("Keychain verification failed".into());}
+    Ok(target)
+}
+fn clear_credential(a:&Account)->Res<()> {
+    for service in credential_services(a).into_iter().rev(){match delete_generic_password(&service,&a.id){Ok(())=>(),Err(e) if e.code()==-25300=>(),Err(_)=>return Err("Could not clear all of this account's Keychain credentials. Allow access and retry.".into())}}
+    Ok(())
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all="camelCase")]
-struct Account {id:String,email:String,label:String,display_name:String,username:String,imap_host:String,imap_port:u16,smtp_host:String,smtp_port:u16,smtp_secure:bool, #[serde(default)] signature:String, #[serde(default)] signature_replies:bool, #[serde(default="sidebar_default")] signature_enabled:bool}
+struct Account {id:String,email:String,label:String,display_name:String,username:String,imap_host:String,imap_port:u16,smtp_host:String,smtp_port:u16,smtp_secure:bool, #[serde(default)] signature:String, #[serde(default)] signature_replies:bool, #[serde(default="sidebar_default")] signature_enabled:bool, #[serde(default)] credential_aliases:Vec<String>, #[serde(default)] credential_active:Option<String>}
 #[derive(Clone,Debug,Deserialize)]
 #[serde(rename_all="camelCase")]
 struct MessageRef {account_id:String,folder:String,uid:u32,uid_validity:String}
 #[derive(Clone,Serialize,Deserialize)]
-struct Prefs {ai:bool,pane:bool,#[serde(default="sidebar_default")]sidebar:bool,theme:String, #[serde(default)] compact:bool, #[serde(default)] list_width:Option<u32>, #[serde(default)] sidebar_width:Option<u32>}
+struct Prefs {ai:bool,pane:bool,#[serde(default="sidebar_default")]sidebar:bool,theme:String, #[serde(default)] compact:bool, #[serde(default)] list_width:Option<u32>, #[serde(default)] sidebar_width:Option<u32>, #[serde(default)] shortcuts:HashMap<String,String>, #[serde(default="sidebar_default")] custom_shortcuts:bool}
 fn sidebar_default()->bool{true}
-impl Default for Prefs {fn default()->Self{Self{ai:false,pane:true,sidebar:true,theme:"system".into(),compact:false,list_width:None,sidebar_width:None}}}
+impl Default for Prefs {fn default()->Self{Self{ai:false,pane:true,sidebar:true,theme:"system".into(),compact:false,list_width:None,sidebar_width:None,shortcuts:HashMap::new(),custom_shortcuts:true}}}
 #[derive(Clone,Default,Serialize,Deserialize)]
 struct Data {accounts:Vec<Account>,prefs:Prefs,cache:HashMap<String,Value>}
 struct Store{db:rusqlite::Connection,data:Data, session_passwords:HashMap<String,Zeroizing<String>>}
@@ -54,7 +71,7 @@ fn validate_account(v:&Value,id:String)->Res<Account>{
     let default=|k|{let s=clean(text(v,k),200);if s.is_empty(){email.clone()}else{s}};
     let label=default("label");let username=default("username");let display_name=clean(text(v,"displayName"),200);
     if control(&username)||control(&label)||control(&display_name){return Err("Invalid account name or login".into());}
-    Ok(Account{id,email,label,display_name,username,imap_host:host("imapHost")?,imap_port:port("imapPort")?,smtp_host:host("smtpHost")?,smtp_port:port("smtpPort")?,smtp_secure:v["smtpSecure"].as_bool().unwrap_or(false),signature:String::new(),signature_replies:false,signature_enabled:true})
+    Ok(Account{id,email,label,display_name,username,imap_host:host("imapHost")?,imap_port:port("imapPort")?,smtp_host:host("smtpHost")?,smtp_port:port("smtpPort")?,smtp_secure:v["smtpSecure"].as_bool().unwrap_or(false),signature:String::new(),signature_replies:false,signature_enabled:true,credential_aliases:Vec::new(),credential_active:None})
 }
 fn bucket(id:&str,folder:&str)->String{json!([id,folder]).to_string()}
 fn key(m:&Value)->String{json!([m["accountId"],m["folder"],m["uidValidity"],m["uid"]]).to_string()}
@@ -80,16 +97,22 @@ impl Store{
         drop(rows);drop(stmt);Ok(Self{db,data,session_passwords:HashMap::new()})
     }
     fn mark_label(&self,id:&str){let _=self.db.execute("INSERT OR IGNORE INTO credential_labels(account) VALUES(?1)",[id]);}
-    fn ensure_label(&self,id:&str){
-        let already=self.db.query_row("SELECT EXISTS(SELECT 1 FROM credential_labels WHERE account=?1)",[id],|r|r.get::<_,bool>(0)).unwrap_or(false);
-        // An unsuccessful label migration must not prevent mail access. Try again on a future launch.
-        if !already && label_credential(id).is_ok(){self.mark_label(id);}
+    fn migrate_credential(&mut self,a:&Account,source:&str,password:&[u8])->Res<()> {
+        let target=prepare_credential_migration(a,password)?;
+        let mut next=self.data.clone();
+        let stored=next.accounts.iter_mut().find(|x|x.id==a.id).ok_or("Account not found")?;
+        stored.credential_aliases=credential_services(a);
+        if !stored.credential_aliases.contains(&source.to_owned()){stored.credential_aliases.push(source.to_owned());}
+        stored.credential_active=Some(target.clone());
+        self.save(next)?;
+        if source!=target{match delete_generic_password(source,&a.id){Ok(())=>(),Err(e) if e.code()==-25300=>(),Err(e)=>eprintln!("Legacy credential cleanup deferred: {}",err(e))}}
+        Ok(())
     }
     fn password(&mut self,a:&Account)->Res<Zeroizing<String>>{
         if let Some(p)=self.session_passwords.get(&a.id){return Ok(p.clone());}
-        let raw=generic_password(PasswordOptions::new_generic_password(SERVICE,&a.id)).map_err(|_|"Password not available in macOS Keychain. Edit this account and re-enter it.".to_string())?;
-        let p=Zeroizing::new(String::from_utf8(raw).map_err(err)?);
-        self.ensure_label(&a.id);
+        let (service,raw)=read_credential(a).map_err(|_|"Password not available in macOS Keychain. Edit this account and re-enter it.".to_string())?;
+        let p=Zeroizing::new(String::from_utf8(raw.to_vec()).map_err(err)?);
+        if service!=credential_service(a){if let Err(e)=self.migrate_credential(a,&service,p.as_bytes()){eprintln!("Keychain naming migration not completed: {}",e);}}
         self.session_passwords.insert(a.id.clone(),p.clone());Ok(p)
     }
     fn save(&mut self,next:Data)->Res<()>{let raw=serde_json::to_string(&next).map_err(err)?;self.db.execute("INSERT INTO state(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",[raw]).map_err(err)?;self.data=next;Ok(())}
@@ -108,21 +131,23 @@ impl Store{
         let mut next=self.data.clone();
         match op{
             "state"=>Ok(json!({"accounts":self.data.accounts,"prefs":self.data.prefs})),
-            "prefs"=>{if let Some(b)=v["ai"].as_bool(){next.prefs.ai=b;}if let Some(b)=v["pane"].as_bool(){next.prefs.pane=b;}if let Some(b)=v["sidebar"].as_bool(){next.prefs.sidebar=b;}if let Some(b)=v["compact"].as_bool(){next.prefs.compact=b;} for k in ["list_width","sidebar_width"]{if let Some(val)=v.get(k){let width=val.as_u64().map(|x|x.clamp(120,1200) as u32);if k=="list_width"{next.prefs.list_width=width;}else{next.prefs.sidebar_width=width;}}}let theme=text(&v,"theme");if matches!(theme,"system"|"light"|"dark"){next.prefs.theme=theme.into();}self.save(next)?;Ok(json!(self.data.prefs))},
+            "prefs"=>{if let Some(b)=v["custom_shortcuts"].as_bool(){next.prefs.custom_shortcuts=b;}if let Some(map)=v["shortcuts"].as_object(){if map.len()>64||map.iter().any(|(k,v)|k.len()>64||v.as_str().map_or(true,|s|s.len()>64)){return Err("Invalid keyboard shortcuts".into());}next.prefs.shortcuts=map.iter().map(|(k,v)|(k.clone(),v.as_str().unwrap().to_owned())).collect();}if let Some(b)=v["ai"].as_bool(){next.prefs.ai=b;}if let Some(b)=v["pane"].as_bool(){next.prefs.pane=b;}if let Some(b)=v["sidebar"].as_bool(){next.prefs.sidebar=b;}if let Some(b)=v["compact"].as_bool(){next.prefs.compact=b;} for k in ["list_width","sidebar_width"]{if let Some(val)=v.get(k){let width=val.as_u64().map(|x|x.clamp(120,1200) as u32);if k=="list_width"{next.prefs.list_width=width;}else{next.prefs.sidebar_width=width;}}}let theme=text(&v,"theme");if matches!(theme,"system"|"light"|"dark"){next.prefs.theme=theme.into();}self.save(next)?;Ok(json!(self.data.prefs))},
             "saveAccount"=>{
                 let old=if let Some(id)=v["id"].as_str(){Some(self.account(id)?)}else{None};
                 let id=old.as_ref().map(|a|a.id.clone()).unwrap_or_else(||uuid::Uuid::new_v4().to_string());
-                let mut a=validate_account(&v,id.clone())?; if let Some(o)=&old{a.signature=o.signature.clone();a.signature_replies=o.signature_replies;a.signature_enabled=o.signature_enabled;}
+                let mut a=validate_account(&v,id.clone())?; if let Some(o)=&old{a.signature=o.signature.clone();a.signature_replies=o.signature_replies;a.signature_enabled=o.signature_enabled;a.credential_aliases=credential_services(o);}
                 let supplied=text(&v,"password");
                 let p=if supplied.is_empty(){let old=old.as_ref().ok_or("Enter your password")?;if !same_endpoint(&a,old){return Err("Re-enter the password when changing email server or login details".into());}self.password(old)?}else{Zeroizing::new(supplied.to_owned())};
                 if p.len()>4096||control(&p){return Err("Invalid password".into());}
                 mail::verify(&a,&p)?;
+                let previous=if old.is_some(){let latest=self.account(&id)?;a.credential_aliases=credential_services(&latest);match read_credential(&latest){Ok(value)=>Some(value),Err(e) if e.code()==-25300=>None,Err(_)=>return Err("Allow access to the existing Keychain credential before updating it.".into())}}else{None};
+                let service=previous.as_ref().map(|(s,_)|s.clone()).unwrap_or_else(||credential_service(&a));
+                a.credential_active=Some(service.clone());
                 if let Some(o)=&old{if !same_mailbox(&a,o){Self::clear_cache(&mut next,&id);}if let Some(x)=next.accounts.iter_mut().find(|x|x.id==id){*x=a.clone();}}
                 else{next.accounts.push(a.clone());}
-                let previous=if old.is_some(){match self.session_passwords.get(&id){Some(p)=>Some(Zeroizing::new(p.as_bytes().to_vec())),None=>match generic_password(PasswordOptions::new_generic_password(SERVICE,&id)){Ok(p)=>Some(Zeroizing::new(p)),Err(e) if e.code()==-25300=>None,Err(_)=>return Err("Allow access to the existing Keychain credential before updating it.".into())}}}else{None};
-                write_credential(&id,p.as_bytes(),previous.is_some()).map_err(|_|"Could not save password to macOS Keychain".to_string())?;
-                if let Err(e)=self.save(next){if let Some(prev)=previous{let _=set_generic_password(SERVICE,&id,&prev);}else{let _=delete_generic_password(SERVICE,&id);}return Err(e);}
-                if previous.is_some(){self.ensure_label(&id);}else{self.mark_label(&id);}
+                write_credential(&service,&id,p.as_bytes(),previous.is_some()).map_err(|_|"Could not save password to macOS Keychain".to_string())?;
+                if let Err(e)=self.save(next){if let Some((_,prev))=previous{let _=set_generic_password(&service,&id,&prev);}else{let _=delete_generic_password(&service,&id);}return Err(e);}
+                if service!=credential_service(&a){if let Err(e)=self.migrate_credential(&a,&service,p.as_bytes()){eprintln!("Keychain naming migration not completed: {}",e);}}
                 self.session_passwords.insert(id,p);
                 Ok(json!(self.data.accounts))
             },
@@ -137,7 +162,7 @@ impl Store{
                 tx.execute("INSERT INTO state(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",[raw]).map_err(err)?;
                 tx.execute("DELETE FROM drafts WHERE account=?1",[&a.id]).map_err(err)?;
                 tx.execute("DELETE FROM credential_labels WHERE account=?1",[&a.id]).map_err(err)?;
-                if clear{clear_credential(&a.id)?;}
+                if clear{clear_credential(&a)?;}
                 self.session_passwords.remove(&a.id);
                 tx.commit().map_err(|e|format!("Could not finish local account removal: {}. If the password was cleared, re-enter it or retry removal.",err(e)))?;
                 self.data=next;Ok(json!(self.data.accounts))
@@ -147,9 +172,9 @@ impl Store{
             "sync"=>{let a=self.account(text(&v,"id"))?;let f=checked_folder(text(&v,"folder"))?;let k=bucket(&a.id,f);let mut fresh=mail::recent(&a,&self.password(&a)?,f)?;
                 if let (Some(old),Some(rows))=(next.cache.get(&k).and_then(|c|c["rows"].as_array()),fresh["rows"].as_array_mut()){
                     let index:HashMap<_,_>=old.iter().map(|m|(key(m),m)).collect();for r in rows {if let Some(o)=index.get(&key(r)){for f in ["preview","body","attachments","replyTo","html","to","cc","references","mimeVersion"]{if o.get("mimeVersion").is_some(){if let Some(x)=o.get(f){r[f]=x.clone();}}}}}
-                }next.cache.insert(k,fresh.clone());self.save(next)?;Ok(fresh)},
-            "read"=>{let m=reference(v.clone())?;let a=self.account(&m.account_id)?;let data=mail::read(&a,&self.password(&a)?,&m)?;Self::patch_row(&mut next,&v,data.clone(),false);self.save(next)?;Ok(data)},
-            "action"=>{let m=reference(v["message"].clone())?;let a=self.account(&m.account_id)?;let action=text(&v,"action");mail::action(&a,&self.password(&a)?,&m,action)?;let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};Self::patch_row(&mut next,&v["message"],patch,matches!(action,"archive"|"trash"));self.save(next)?;Ok(json!(true))},
+                }next.accounts=self.data.accounts.clone();next.cache.insert(k,fresh.clone());self.save(next)?;Ok(fresh)},
+            "read"=>{let m=reference(v.clone())?;let a=self.account(&m.account_id)?;let data=mail::read(&a,&self.password(&a)?,&m)?;next.accounts=self.data.accounts.clone();Self::patch_row(&mut next,&v,data.clone(),false);self.save(next)?;Ok(data)},
+            "action"=>{let m=reference(v["message"].clone())?;let a=self.account(&m.account_id)?;let action=text(&v,"action");mail::action(&a,&self.password(&a)?,&m,action)?;let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};next.accounts=self.data.accounts.clone();Self::patch_row(&mut next,&v["message"],patch,matches!(action,"archive"|"trash"));self.save(next)?;Ok(json!(true))},
             "attachment"=>{let m=reference(v["message"].clone())?;let a=self.account(&m.account_id)?;let index=v["index"].as_u64().ok_or("Invalid attachment")? as usize;let (name,mime,bytes)=mail::attachment(&a,&self.password(&a)?,&m,index)?;use base64::Engine;Ok(json!({"name":name,"mime":mime,"data":base64::engine::general_purpose::STANDARD.encode(bytes)}))},
             "send"=>{let a=self.account(text(&v,"id"))?;mail::send(&a,&self.password(&a)?,&v["message"])},
             _=>Err("Unknown request".into())
@@ -229,6 +254,7 @@ fn main(){
     #[test]fn bad_port(){let mut v=input();v["imapPort"]=json!(65536);assert!(validate_account(&v,"id".into()).is_err());}
     #[test]fn microsoft_oauth(){let mut v=input();v["email"]=json!("me@outlook.com");assert!(validate_account(&v,"id".into()).is_err());}
     #[test]fn uid_validation(){assert!(reference(json!({"accountId":"id","folder":"INBOX","uid":0,"uidValidity":"1"})).is_err());}
+    #[test]fn credential_names_preserve_uuid_and_legacy_cleanup(){let mut a=validate_account(&input(),"same-uuid".into()).unwrap();a.label="Work".into();assert_eq!(credential_service(&a),"Mailane - Mail Credentials: Work");assert_eq!(credential_services(&a)[0],SERVICE);a.credential_active=Some(credential_service(&a));a.credential_aliases=credential_services(&a);a.label="Personal".into();let names=credential_services(&a);assert_eq!(names[0],"Mailane - Mail Credentials: Work");assert!(names.contains(&"Mailane - Mail Credentials: Personal".into()));assert!(names.contains(&SERVICE.into()));assert_eq!(a.id,"same-uuid");}
     #[test]fn credentials_not_in_state(){let a=validate_account(&input(),"id".into()).unwrap();assert!(!serde_json::to_string(&a).unwrap().contains("password"));}
     #[test]fn existing_preferences_default_sidebar(){let p:Prefs=serde_json::from_value(json!({"ai":false,"pane":true,"theme":"system"})).unwrap();assert!(p.sidebar);}
     #[test]fn account_removal_preserves_other_accounts_without_touching_keychain(){
@@ -241,5 +267,5 @@ fn main(){
          assert_eq!(s.db.query_row("SELECT COUNT(*) FROM credential_labels WHERE account='a'",[],|r|r.get::<_,i64>(0)).unwrap(),0);}
         std::fs::remove_dir_all(dir).unwrap();
     }
-    #[test]fn sqlite_prefs_roundtrip(){let dir=std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());{let mut s=Store::open(dir.clone()).unwrap();s.request("prefs",json!({"pane":false,"sidebar":false}),true).unwrap();}{let s=Store::open(dir.clone()).unwrap();assert!(!s.data.prefs.pane);assert!(!s.data.prefs.sidebar);}std::fs::remove_dir_all(dir).unwrap();}
+    #[test]fn sqlite_prefs_roundtrip(){let dir=std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());{let mut s=Store::open(dir.clone()).unwrap();s.request("prefs",json!({"pane":false,"sidebar":false,"shortcuts":{"compose":"Meta+Shift+KeyN"},"custom_shortcuts":false}),true).unwrap();}{let s=Store::open(dir.clone()).unwrap();assert!(!s.data.prefs.pane);assert!(!s.data.prefs.sidebar);assert!(!s.data.prefs.custom_shortcuts);assert_eq!(s.data.prefs.shortcuts.get("compose").map(String::as_str),Some("Meta+Shift+KeyN"));}std::fs::remove_dir_all(dir).unwrap();}
 }

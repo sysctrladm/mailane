@@ -1,0 +1,8 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const {shortcutDefs,shortcutValue,shortcutCode,shortcutValid,shortcutConflict,shortcutDisplay,shortcutMatch}=require('../app/shortcuts.js');
+const event=(code,extra={})=>({code,metaKey:true,...extra});
+test('all default assignments are valid and context-unique',()=>{for(const d of shortcutDefs){assert.ok(shortcutValid(d[3]),d[1]);assert.equal(shortcutConflict(d[1],d[3],{}),undefined);}});
+test('same key searches inbox and inserts links in composer',()=>{assert.equal(shortcutMatch(event('KeyK'),{},'mail')[1],'search');assert.equal(shortcutMatch(event('KeyK'),{},'composer')[1],'link');});
+test('record physical keys in Persian layout and ignore IME composition',()=>{assert.equal(shortcutCode(event('KeyK',{key:'ن'})),'Meta+KeyK');assert.equal(shortcutCode(event('KeyK',{isComposing:true})),'');});
+test('custom settings override defaults, can clear and restore',()=>{const d=shortcutDefs[0],prefs={shortcuts:{compose:'Meta+Shift+KeyN'}};assert.equal(shortcutMatch(event('KeyN',{shiftKey:true}),prefs,'mail')[1],'compose');assert.equal(shortcutMatch(event('KeyN'),prefs,'mail'),undefined);assert.equal(shortcutValue(d,{shortcuts:{compose:''}}),'');assert.equal(shortcutValue(d,{...prefs,custom_shortcuts:false}),d[3]);});
+test('detect conflicts and reject plain typing and system shortcuts',()=>{assert.equal(shortcutConflict('compose','Meta+KeyK',{})[1],'search');assert.ok(!shortcutValid('KeyN'));assert.ok(!shortcutValid('Alt+KeyN'));assert.ok(!shortcutValid('Meta+KeyQ'));assert.equal(shortcutDisplay('Meta+Shift+KeyN'),'⌘ ⇧ N');});
