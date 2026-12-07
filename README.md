@@ -1,18 +1,18 @@
-# Mailane 0.2.3
+# Mailane 0.2.4
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and macOS Keychain. No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, plus a checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
 ## Update (Git only)
 
-Save `mailane-v0.2.3-update.patch` to Downloads. From the existing v0.2.2 repository, commit or back up any other changes, then:
+Save `mailane-v0.2.4-drafts.patch` to Downloads. From the existing v0.2.3 repository, commit or back up any other changes, then:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git apply --check ~/Downloads/mailane-v0.2.3-update.patch
-git apply ~/Downloads/mailane-v0.2.3-update.patch
+git apply --check ~/Downloads/mailane-v0.2.4-drafts.patch
+git apply ~/Downloads/mailane-v0.2.4-drafts.patch
 git add -A
-git commit -m "Add rich mail, signatures, attachments and refined layout"
+git commit -m "Add local draft autosave and discard"
 git push origin main
 ```
 
@@ -20,7 +20,7 @@ Stop if the compatibility check fails. Do not force the patch or overwrite your 
 
 ## Build and install
 
-Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.2.3-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.2.4-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
 Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. When CI is green:
 
@@ -28,8 +28,8 @@ Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the 
 git add package-lock.json src-tauri/Cargo.lock
 git commit -m "Lock Mailane build dependencies"
 git push origin main
-git tag v0.2.3
-git push origin v0.2.3
+git tag v0.2.4
+git push origin v0.2.4
 ```
 
 Skip the lockfile commit if there are no changes. The GitHub release contains only the universal DMG and SHA-256 checksum. It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
@@ -43,6 +43,8 @@ Skip the lockfile commit if there are no changes. The GitHub release contains on
 - Rich signatures per account in Settings → Signature, including enable/disable and inclusion in replies/forwards. Changing From changes the signature preview separately from the user's draft. Embedded signature images become CID attachments when sending.
 - Attach local files using native file picker or drag/drop. Incoming files have on-demand saving with native save dialogs; Download All saves each in turn. Raster previews require permission. Sending: up to 30 files, 10 MiB combined, including embedded pictures. Inline image picker: PNG/JPEG/GIF/WebP, up to 750 KB each. Receiving: up to 25 MiB raw MIME and 16 MiB per saved attachment. Opening an email currently fetches its full MIME payload into memory to parse metadata; raw attachments are not cached to disk. Saving refetches the requested MIME part. Provider limits may be lower.
 - Incoming HTML is parsed in an inert template and reconstructed with an allowlist of tags/attributes and restricted styling, not inserted raw. Scripts, forms, frames, external styles, SVG, active objects and embedded resource URLs are discarded. Images, including CID and data images, require per-message permission; remote images only use HTTPS and may expose your IP or notify a sender. Permission is session-only. Link opening asks for confirmation before opening outside the app. Advanced HTML newsletters may display simplified layouts. Attached files are never automatically executed.
+
+- Drafts autosave locally after 650 ms of inactivity (or every three seconds during continuous editing), and Save and Close or Escape flushes pending changes before closing. The local Drafts folder is per account; provider-side Drafts remain accessible under More folders, but local drafts are not uploaded to IMAP. Discard permanently deletes the local draft, after confirmation, and closes the editor. Recipients, formatting, attachments, signature choice and reply/forward context are restored. Successful SMTP acceptance removes the local draft; uncertain delivery retains it with a warning. Drafts are stored in the existing private SQLite database, not independently encrypted. Native window close requests flush pending drafts; abrupt force-quit, power loss or an OS quit that bypasses the window handler can lose the most recent unsaved edits.
 
 ## Data and limits
 

@@ -6,6 +6,8 @@ if (window.__TAURI__?.core?.invoke) {
     catch (error) { throw new Error(typeof error === 'string' ? error : error?.message || 'Native request failed'); }
   };
   window.mailAPI = Object.freeze({
+    draftSave: draft => call('draftSave',draft), draftList: accountId => call('draftList',{accountId}),
+    draftGet: (accountId,draftId) => call('draftGet',{accountId,draftId}), draftDelete: (accountId,draftId) => call('draftDelete',{accountId,draftId}),
     state: () => call('state'), prefs: p => call('prefs', p),
     saveAccount: a => call('saveAccount', a), removeAccount: id => call('removeAccount', {id}),
     folders: id => call('folders', {id}), cache: (id, folder) => call('cache', {id, folder}),

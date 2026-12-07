@@ -51,7 +51,18 @@
   const bcc=document.querySelector('input[name=bcc]');bcc.value='blind@example.invalid';click('.recipient-controls button[aria-label="Bcc"]');assert(!bcc.parentElement.hidden,'Bcc recipients silently hidden');
   const sender=document.querySelector('.compose-form select');sender.value='other';sender.dispatchEvent(new Event('change'));assert(document.querySelector('.signature-preview').hidden,'Previous account signature remained');
   assert(editor.textContent===rtlText,'Changing account changed message');
-  document.querySelector('#modal').close();
+  // Draft save, re-open and discard are exercised against the native SQLite store.
+  click('.draft-footer button[aria-label="Save and Close"]');
+  for(let i=0;i<60&&document.querySelector('#modal').open;i++)await wait(100);
+  assert(!document.querySelector('#modal').open,'Save and Close did not close');
+  const drafts=await window.mailAPI.draftList('other');assert(drafts.length===1,'Draft was not stored for selected account');
+  const savedDraft=await window.mailAPI.draftGet('other',drafts[0].draftId);assert(savedDraft.bcc==='blind@example.invalid'&&savedDraft.html.includes('سلام'),'Draft lost private recipients or RTL text');
+  compose(savedDraft.original,savedDraft.mode,savedDraft);assert(document.querySelector('input[name=bcc]').value==='blind@example.invalid','Bcc was not restored');
+  assert(document.querySelector('.rich-editor').textContent===rtlText,'Draft did not restore editor');
+  // Discard confirmation is bypassed only inside this isolated smoke fixture.
+  const oldConfirm=window.confirm;window.confirm=()=>true;click('.draft-footer button[aria-label="Discard"]');window.confirm=oldConfirm;
+  for(let i=0;i<60&&document.querySelector('#modal').open;i++)await wait(100);
+  assert(!document.querySelector('#modal').open&&(await window.mailAPI.draftList('other')).length===0,'Discard did not remove draft');
   selected={...selected,html:'<p>Safe</p><img src="https://images.example.invalid/blocked.png" onerror="throw new Error(1)"><script>throw new Error(2)</script>'};reader();
   assert(!document.querySelector('.rich-mail img')&&!document.querySelector('.rich-mail script'),'Remote or active HTML was inserted before consent');
   assert(document.querySelector('button[aria-label="Show Images"]'),'Image permission missing');

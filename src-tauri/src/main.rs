@@ -1,4 +1,5 @@
 mod mail;
+mod drafts;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::PathBuf, sync::Mutex, time::Duration};
@@ -20,7 +21,7 @@ impl Default for Prefs {fn default()->Self{Self{ai:false,pane:true,sidebar:true,
 #[derive(Clone,Default,Serialize,Deserialize)]
 struct Data {accounts:Vec<Account>,prefs:Prefs,cache:HashMap<String,Value>}
 struct Store{db:rusqlite::Connection,data:Data}
-struct Backend{store:Mutex<Store>,smoke:bool}
+struct Backend{store:Mutex<Store>,drafts:Mutex<drafts::DraftStore>,smoke:bool}
 fn text<'a>(v:&'a Value,k:&str)->&'a str{v[k].as_str().unwrap_or("")}
 fn clean(s:&str,n:usize)->String{s.trim().chars().take(n).collect()}
 fn control(s:&str)->bool{s.chars().any(char::is_control)}
@@ -51,6 +52,8 @@ impl Store{
         let path=dir.join("mailane.sqlite3");let db=rusqlite::Connection::open(&path).map_err(err)?;
         std::fs::set_permissions(&path,std::fs::Permissions::from_mode(0o600)).map_err(err)?;
         db.execute_batch("PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);").map_err(err)?;
+        drafts::schema(&db)?;
+        db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
         let mut stmt=db.prepare("SELECT data FROM state WHERE id=1").map_err(err)?;
         let mut rows=stmt.query([]).map_err(err)?;
         let data=if let Some(row)=rows.next().map_err(err)?{let raw:String=row.get(0).map_err(err)?;serde_json::from_str(&raw).map_err(err)?}else{Data::default()};
@@ -89,7 +92,7 @@ impl Store{
                 Ok(json!(self.data.accounts))
             },
             "signature"=>{let a=next.accounts.iter_mut().find(|a|a.id==text(&v,"id")).ok_or("Account not found")?;let sig=text(&v,"signature");if sig.len()>1_500_000{return Err("Signature exceeds size limit".into());}a.signature=sig.to_owned();a.signature_replies=v["replies"].as_bool().unwrap_or(false);a.signature_enabled=v["enabled"].as_bool().unwrap_or(true);self.save(next)?;Ok(json!(self.data.accounts))},
-            "removeAccount"=>{let a=self.account(text(&v,"id"))?;match delete_generic_password(SERVICE,&a.id){Ok(())=>(),Err(e) if e.code()==-25300=>(),Err(_)=>return Err("Could not remove password from Keychain".into())};next.accounts.retain(|x|x.id!=a.id);Self::clear_cache(&mut next,&a.id);self.save(next)?;Ok(json!(self.data.accounts))},
+            "removeAccount"=>{let a=self.account(text(&v,"id"))?;match delete_generic_password(SERVICE,&a.id){Ok(())=>(),Err(e) if e.code()==-25300=>(),Err(_)=>return Err("Could not remove password from Keychain".into())};next.accounts.retain(|x|x.id!=a.id);Self::clear_cache(&mut next,&a.id);self.save(next)?;self.db.execute("DELETE FROM drafts WHERE account=?1",[&a.id]).map_err(err)?;Ok(json!(self.data.accounts))},
             "folders"=>{let a=self.account(text(&v,"id"))?;Ok(json!(mail::folders(&a,&password(&a)?)?))},
             "cache"=>{let a=self.account(text(&v,"id"))?;let f=checked_folder(text(&v,"folder"))?;Ok(self.data.cache.get(&bucket(&a.id,f)).cloned().unwrap_or(Value::Null))},
             "sync"=>{let a=self.account(text(&v,"id"))?;let f=checked_folder(text(&v,"folder"))?;let k=bucket(&a.id,f);let mut fresh=mail::recent(&a,&password(&a)?,f)?;
@@ -106,7 +109,7 @@ impl Store{
 }
 #[tauri::command]
 async fn mail_request(app:tauri::AppHandle,op:String,data:Value)->Res<Value>{
-    tauri::async_runtime::spawn_blocking(move||{let backend=app.state::<Backend>();let mut store=if op=="saveAccount" { backend.store.try_lock().map_err(|_|"Mailane is busy with another mail operation. Try again when it finishes.".to_string())? } else { backend.store.lock().map_err(|_|"Local store unavailable".to_string())? };store.request(&op,data,backend.smoke)}).await.map_err(err)?
+    tauri::async_runtime::spawn_blocking(move||{let backend=app.state::<Backend>();if matches!(op.as_str(),"draftSave"|"draftList"|"draftGet"|"draftDelete"){let mut drafts=backend.drafts.lock().map_err(|_|"Draft store unavailable".to_string())?;return drafts.request(&op,data);}let mut store=if op=="saveAccount" { backend.store.try_lock().map_err(|_|"Mailane is busy with another mail operation. Try again when it finishes.".to_string())? } else { backend.store.lock().map_err(|_|"Local store unavailable".to_string())? };store.request(&op,data,backend.smoke)}).await.map_err(err)?
 }
 #[tauri::command]
 async fn open_mail_link(app:tauri::AppHandle,url:String)->Res<()> {
@@ -139,8 +142,9 @@ fn main(){
     if smoke{std::thread::spawn(||{std::thread::sleep(Duration::from_secs(45));eprintln!("Smoke test timed out");std::process::exit(1);});}
     tauri::Builder::default().plugin(tauri_plugin_dialog::init()).setup(move|app|{
         let dir=if smoke{std::env::temp_dir().join(format!("mailane-smoke-{}",uuid::Uuid::new_v4()))}else{app.path().app_data_dir()?.join("v2")};
-        let store=Store::open(dir).map_err(std::io::Error::other)?;
-        app.manage(Backend{store:Mutex::new(store),smoke});Ok(())
+        let store=Store::open(dir.clone()).map_err(std::io::Error::other)?;
+        let drafts=drafts::DraftStore::open(&dir.join("mailane.sqlite3")).map_err(std::io::Error::other)?;
+        app.manage(Backend{store:Mutex::new(store),drafts:Mutex::new(drafts),smoke});Ok(())
     }).invoke_handler(tauri::generate_handler![mail_request,save_attachment,open_mail_link,smoke_mode,smoke_finish]).run(tauri::generate_context!()).expect("Could not start Mailane");
 }
 #[cfg(test)]mod tests{
