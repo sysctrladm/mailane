@@ -39,7 +39,7 @@ jobs:
           test -d "$APP"
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Contents/Info.plist")
           BIN="$APP/Contents/MacOS/$EXEC"
-          lipo -verify_arch arm64 x86_64 "$BIN"
+          lipo "$BIN" -verify_arch arm64 x86_64
           codesign --verify --deep --strict "$APP"
           # Ensure there is no Electron or Chromium framework in the bundle.
           test -z "$(find "$APP" \( -iname '*electron*' -o -iname '*chromium*' \) -print -quit)"
@@ -57,7 +57,7 @@ jobs:
             chmod +x "$TEMP/Mailane.app/Contents/MacOS/$EXEC"
             codesign --force --sign - "$TEMP/Mailane.app"
             codesign --verify --deep --strict "$TEMP/Mailane.app"
-            lipo -verify_arch "$ARCH" "$TEMP/Mailane.app/Contents/MacOS/$EXEC"
+            lipo "$TEMP/Mailane.app/Contents/MacOS/$EXEC" -verify_arch "$ARCH"
             if [[ "$ARCH" == arm64 ]]; then "$TEMP/Mailane.app/Contents/MacOS/$EXEC" --smoke-test; fi
             LABEL=$ARCH; if [[ "$ARCH" == x86_64 ]]; then LABEL=x64; fi
             ditto -c -k --keepParent "$TEMP/Mailane.app" "release/Mailane-$VERSION-$LABEL.zip"
