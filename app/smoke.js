@@ -5,6 +5,7 @@
  const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
  const click=sel=>{const el=document.querySelector(sel);assert(el,'Missing '+sel);el.click();};
+ let stage='first launch';
  try{
   for(let i=0;i<100&&document.body.classList.contains('starting');i++)await wait(100);
   assert(document.title==='Mailane','Wrong title');
@@ -19,6 +20,7 @@
   assert(getComputedStyle(document.querySelector('input[name="smtpSecure"]')).appearance==='none','TLS switch is not styled');
   document.querySelector('#modal').close();
   // In-memory fixtures are enabled only in the native --smoke-test run; no real mail or Keychain access.
+  stage='connected mailbox and settings';
   window.__mailaneSmoke=true;
   await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='demo.js';script.onload=resolve;script.onerror=reject;document.head.append(script);});
   accounts=[{id:'demo',label:'Work',email:'work@example.invalid',signature:'<p>Work signature</p>',signatureReplies:true},{id:'other',label:'Personal',email:'personal@example.invalid'}];
@@ -41,15 +43,23 @@
   assert(rtlBody.textContent===rtlText&&getComputedStyle(rtlBody).unicodeBidi==='plaintext','RTL reading lost text or paragraph direction');
   assert(getComputedStyle(document.querySelector('.message-title')).direction==='rtl','RTL subject failed');
   assert(getComputedStyle(document.querySelector('main')).direction==='ltr','RTL mail changed navigation');
+  stage='open editor after previous dialog closes';
   click('.reader-tools button[aria-label="Reply"]');
   const editor=document.querySelector('.rich-editor'),engine=editor.mailaneEditor;
   assert(engine&&!engine.isDestroyed,'Tiptap editor not mounted');
+  // Deliberately deliver a stale close event from a previous dialog. The new
+  // composer must stay alive even after WebKit processes queued close events.
+  document.querySelector('#modal').dispatchEvent(new Event('close'));
+  await wait(100);
+  assert(document.querySelector('#modal').open&&!engine.isDestroyed&&!!engine.schema,'Stale close event destroyed active editor');
+  stage='mixed-direction editor and font';
   engine.commands.setContent(rtlText.split('\n').map(t=>`<p dir="auto">${t}</p>`).join(''));
   const plain=()=>engine.getText({blockSeparator:'\n'});
   const direction=[...editor.querySelectorAll('p')].map(p=>getComputedStyle(p).direction);
   assert(direction.join(',')==='rtl,ltr,rtl,rtl','Mixed paragraph direction failed: '+direction);
   const fonts=await document.fonts.load('14px Vazirmatn','سلام');assert(fonts.length>0&&fonts.every(f=>f.status==='loaded'),'Persian font failed to load');
   assert(plain()===rtlText,'Editor changed Unicode text');
+  stage='indentation and alignment';
   // Execute commands through the visible toolbar, not browser editing APIs.
   engine.commands.setTextSelection(1);
   click('.format-bar button[aria-label="Indent"]');assert(editor.querySelector('p').style.marginInlineStart==='24px','Paragraph indent failed');
@@ -57,17 +67,22 @@
   click('.format-bar button[aria-label="Outdent"]');assert(!editor.querySelector('p').style.marginInlineStart,'Outdent failed');
   click('.format-bar button[aria-label="Center"]');assert(editor.querySelector('p').style.textAlign==='center','Alignment failed');
   click('.format-bar button[aria-label="Automatic Alignment"]');assert(!editor.querySelector('p').style.textAlign,'Automatic alignment reset failed');
+  stage='bold selection';
   engine.commands.setTextSelection({from:1,to:5});click('.format-bar button[aria-label="Bold"]');assert(editor.querySelector('strong'),'Bold selection lost');
   click('.format-bar button[aria-label="Bold"]');
   engine.commands.setTextSelection(engine.state.doc.content.size-1);
+  stage='link insertion';
   click('.format-bar button[aria-label="Insert Link"]');const link=document.querySelector('[aria-label="Link URL"]');link.value='https://example.invalid';document.querySelector('[aria-label="Link text"]').value='Example';click('.editor-popover button[aria-label="Apply Link"]');
   assert(editor.querySelector('a[href="https://example.invalid"]')?.textContent==='Example','Link insertion failed');
+  stage='emoji insertion';
   click('.format-bar button[aria-label="Insert Emoji"]');const emojiSearch=document.querySelector('[aria-label="Search emoji"]');emojiSearch.value='thumbs up';emojiSearch.dispatchEvent(new Event('input'));click('.emoji-grid button[aria-label="thumbs up approval"]');assert(plain().includes('👍'),'Emoji insertion failed');
+  stage='image picker cancellation';
   click('.format-bar button[aria-label="Insert Picture"]');document.querySelector('#modal').dispatchEvent(new Event('cancel',{cancelable:true}));await wait(600);
   assert(document.querySelector('#modal').open&&plain().includes('👍'),'Cancelling image picker closed or changed composer');
   engine.commands.setContent(rtlText.split('\n').map(t=>`<p dir="auto">${t}</p>`).join(''));
   engine.commands.setTextSelection(1);click('.format-bar button[aria-label="Indent"]');click('.format-bar button[aria-label="Align Right"]');
   assert(plain()===rtlText,'Formatting changed message text');
+  stage='HTML sanitization and export';
   const safe=safeTree('<p style="margin-inline-start:24px;text-align:center;background-color:rgb(245,240,100);font-size:18px" onclick="alert(1)">سلام Debian</p><p>English 123</p><img src="https://example.invalid/tracker"><script>alert(1)</script>',{outgoing:true,image:(src,alt)=>rasterData.test(src)?imageNode(src,alt):null});
   assert(!safe.querySelector('img,script,[onclick]')&&safe.firstChild.style.marginInlineStart==='24px'&&safe.firstChild.style.textAlign==='center'&&safe.firstChild.style.backgroundColor&&safe.firstChild.style.fontSize==='18px','HTML sanitizer lost formatting or allowed active content');
   const exported=outgoingContent(safe.innerHTML,'',[]),template=document.createElement('template');template.innerHTML=exported.html;const exportedParagraphs=template.content.querySelectorAll('p');
@@ -83,6 +98,7 @@
   const bcc=document.querySelector('input[name=bcc]');bcc.value='blind@example.invalid';click('.recipient-controls button[aria-label="Bcc"]');assert(!bcc.parentElement.hidden,'Bcc recipients silently hidden');
   const sender=document.querySelector('.compose-form select');sender.value='other';sender.dispatchEvent(new Event('change'));assert(document.querySelector('.signature-preview').hidden,'Previous account signature remained');
   assert(plain()===rtlText,'Changing account changed message');
+  stage='draft save and reopen';
   // Draft save, re-open and discard are exercised against the native SQLite store.
   click('.draft-footer button[aria-label="Save and Close"]');
   for(let i=0;i<60&&document.querySelector('#modal').open;i++)await wait(100);
@@ -91,10 +107,12 @@
   const savedDraft=await window.mailAPI.draftGet('other',drafts[0].draftId);assert(savedDraft.bcc==='blind@example.invalid'&&savedDraft.html.includes('سلام'),'Draft lost private recipients or RTL text');
   compose(savedDraft.original,savedDraft.mode,savedDraft);assert(document.querySelector('input[name=bcc]').value==='blind@example.invalid','Bcc was not restored');
   const restored=document.querySelector('.rich-editor');assert(restored.mailaneEditor.getText({blockSeparator:'\n'})===rtlText,'Draft did not restore editor');assert(restored.querySelector('p').style.marginInlineStart==='24px'&&restored.querySelector('p').style.textAlign==='right','Draft lost indentation or alignment');
+  stage='draft discard';
   // Discard confirmation is bypassed only inside this isolated smoke fixture.
   const oldConfirm=window.confirm;window.confirm=()=>true;click('.draft-footer button[aria-label="Discard"]');window.confirm=oldConfirm;
   for(let i=0;i<60&&document.querySelector('#modal').open;i++)await wait(100);
   assert(!document.querySelector('#modal').open&&(await window.mailAPI.draftList('other')).length===0,'Discard did not remove draft');
+  stage='image privacy and preferences';
   selected={...selected,html:'<p>Safe</p><img src="https://images.example.invalid/blocked.png" onerror="throw new Error(1)"><script>throw new Error(2)</script>'};reader();
   assert(!document.querySelector('.rich-mail img')&&!document.querySelector('.rich-mail script'),'Remote or active HTML was inserted before consent');
   assert(document.querySelector('button[aria-label="Show Images"]'),'Image permission missing');
@@ -104,5 +122,5 @@
   let saved=false;for(let i=0;i<40;i++){const p=(await window.mailAPI.state()).prefs;if(p.pane===false&&p.sidebar===true){saved=true;break;}await wait(100);}assert(saved,'Preferences were not saved');
   assert(document.querySelector('#rail img.logo')===logo&&logo.naturalWidth>0,'Logo changed');
   await invoke('smoke_finish',{error:null});
- }catch(e){await invoke('smoke_finish',{error:String(e.message||e)});}
+ }catch(e){await invoke('smoke_finish',{error:stage+': '+String(e.stack||e.message||e)});}
 })();

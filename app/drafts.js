@@ -10,4 +10,14 @@ function draftWriter({snapshot,save,remove,report,delay=650,existing=false}){
  function stop(){cancelTimer();closed=true;}
  return {touch,flush,discard,stop,hasChanges:()=>changed};
 }
-if(typeof module!=='undefined')module.exports={draftWriter};
+// A dialog's close event is queued by WebKit. It may arrive after the shared
+// dialog has already been reopened for a different composer. Ignore that event
+// while this form is still the active, connected contents of an open dialog.
+function watchComposerClose(dialog,form,cleanup){
+ let watching=true;
+ function stop(){if(!watching)return;watching=false;dialog.removeEventListener('close',onClose);}
+ function onClose(){if(!watching||(dialog.open&&form.isConnected))return;stop();cleanup();}
+ dialog.addEventListener('close',onClose);
+ return stop;
+}
+if(typeof module!=='undefined')module.exports={draftWriter,watchComposerClose};

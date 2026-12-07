@@ -145,13 +145,13 @@ function compose(m,mode=m?'reply':'new',draft=null){if(!accounts.length){account
  updateFiles();
  if(deliveryPending)err.textContent='A previous send may have reached your provider. Check Sent before trying again to avoid duplicate delivery.';
  const refreshDrafts=()=>{if(view==='drafts')load();};
- function finish(){writer.stop();closeActiveComposer=null;window.removeEventListener('focus',resetPicker);editor.dispose();d.close();refreshDrafts();}
+ function finish(){stopWatchingClose();writer.stop();closeActiveComposer=null;window.removeEventListener('focus',resetPicker);editor.dispose();d.close();refreshDrafts();}
  function lock(on){working=on;f.inert=on;send.disabled=keep.disabled=discard.disabled=add.disabled=on;if(on)d.setAttribute('aria-busy','true');else d.removeAttribute('aria-busy');}
  function canLeave(){if(working)return false;if(attachmentPicker||readingFiles||editor.pending?.()){err.textContent='Wait for the attachments or inline picture to finish loading.';return false;}return true;}
  const saveClose=async()=>{if(!canLeave())return false;lock(true);try{await writer.flush();finish();return true;}catch(e){err.textContent='Could not save draft: '+e.message;return false;}finally{lock(false);}};
  const discard=button('Discard','trash',async()=>{if(!canLeave())return;if(writer.hasChanges()&&!confirm('Permanently discard this unsent draft?'))return;lock(true);try{if(writer.hasChanges())await writer.discard();finish();}catch(e){err.textContent='Could not discard draft: '+e.message;}finally{lock(false);}},'outline danger');
  const keep=button('Save and Close',null,saveClose,'outline');closeActiveComposer=saveClose;
- d.oncancel=e=>{e.preventDefault();if(!attachmentPicker&&Date.now()>=attachmentGrace&&!editor.dismissTransient())saveClose();};d.addEventListener('close',()=>{window.removeEventListener('focus',resetPicker);editor.dispose();writer.stop();if(closeActiveComposer===saveClose)closeActiveComposer=null;},{once:true});
+ d.oncancel=e=>{e.preventDefault();if(!attachmentPicker&&Date.now()>=attachmentGrace&&!editor.dismissTransient())saveClose();};const stopWatchingClose=watchComposerClose(d,f,()=>{window.removeEventListener('focus',resetPicker);editor.dispose();writer.stop();if(closeActiveComposer===saveClose)closeActiveComposer=null;});
  add.classList.add('footer-attach');foot.append(saveStatus,add,discard,keep,send);$('modal-content').append(foot);
  f.onsubmit=async e=>{e.preventDefault();if(!api||s.value==='demo'){err.textContent='Connect a real mail account first.';return;}if(!canLeave())return;
  const input=Object.fromEntries(new FormData(f));delete input[''];const attachments=files.map(x=>({...x}));const quoteHtml=mode==='forward'?quote.innerHTML:'';Object.assign(input,outgoingContent(editor.html(),sigContent.innerHTML+quoteHtml,attachments),{attachments});if(!input.to.trim()&&!input.cc.trim()&&!input.bcc.trim()){err.textContent='Enter at least one recipient.';return;}if(mode==='reply'||mode==='replyAll'){input.inReplyTo=m?.messageId;input.references=m?.references;}
