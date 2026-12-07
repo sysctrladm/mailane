@@ -149,3 +149,23 @@ button,.field input,.field select,.setting select{min-height:36px;border-radius:
 
 /* Selected account: quiet tonal treatment, no checkmark. */
 .account-option.current-account{background:var(--hover);box-shadow:inset 0 0 0 1px var(--line)}.account-option .account-active-label{flex:none;font-size:10px;color:var(--muted);font-weight:500}.account-option .folder-count:empty{display:none}.account-option.current-account:hover{background:var(--hover)}
+
+/* 0.2.9: one visual system for in-app popovers and quiet mailbox controls. */
+:root{--popover-radius:12px;--popover-shadow:0 8px 28px #00000024,0 2px 6px #0000000c;--popover-pad:10px;--sync-good:#20804d;--sync-fail:#a85e24}
+html[data-theme=dark]{--popover-shadow:0 10px 32px #00000070,0 2px 6px #00000025;--sync-good:#76c99a;--sync-fail:#efad71}
+.app-popover,#modal .app-popover.emoji-popup{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:var(--popover-radius);box-shadow:var(--popover-shadow);padding:var(--popover-pad);font-size:12px;scrollbar-width:thin;scrollbar-color:var(--line) transparent;overscroll-behavior:contain}
+.app-popover .popover-heading{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;padding:0 2px 5px;border-bottom:1px solid var(--line);min-width:0}
+.app-popover input:focus-visible,.app-popover button:focus-visible{outline:1px solid var(--accent);outline-offset:1px}
+.app-popover input:not([type=color]){border-radius:7px;background:var(--bg);border:1px solid var(--line);font-size:12px}
+.app-popover::-webkit-scrollbar,.app-popover .emoji-grid::-webkit-scrollbar,.app-popover .popover-choices::-webkit-scrollbar{width:6px}
+.app-popover::-webkit-scrollbar-thumb,.app-popover .emoji-grid::-webkit-scrollbar-thumb,.app-popover .popover-choices::-webkit-scrollbar-thumb{background:var(--line);border-radius:6px}
+.account-menu.app-popover{padding:5px;width:270px;max-height:calc(100vh - 70px);overflow-y:auto}
+.account-option .folder-count:empty{display:none}.account-trigger{max-width:min(260px,40vw)}
+.sync-details-popover{position:fixed;z-index:20;width:min(270px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;display:grid;gap:8px}.sync-details-popover .notice,.sync-details-popover .error{margin:0}.sync-details-popover .error{overflow-wrap:anywhere}.sync-details-popover button{justify-self:end}
+.sync-status{gap:6px;min-width:0;padding:6px 5px;font-size:11px}.sync-status svg,.sync-toolbar-status svg{width:15px;height:15px;flex:none}.sync-status-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sync-status[data-sync-state=current] svg,.sync-toolbar-status[data-sync-state=current] svg,.popover-heading[data-sync-state=current] svg{color:var(--sync-good)}[data-sync-state=failed] svg{color:var(--sync-fail)}[data-sync-state=syncing] svg{animation:mailane-sync-spin 1.2s linear infinite}@keyframes mailane-sync-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){[data-sync-state=syncing] svg{animation:none}}
+.heading>div:first-child{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}.heading #count{display:block;font-size:11px;line-height:1.3;color:var(--muted);white-space:normal;font-weight:400;margin:0}.heading h1{margin:0}.listhead .mail-filter button{padding:0 12px;gap:0}
+#modal .editor-popover.app-popover{width:min(296px,calc(100% - 10px));overflow-y:auto;align-content:start;gap:8px;max-height:280px;z-index:12;box-sizing:border-box}
+#modal .editor-popover.emoji-popup{width:min(300px,calc(100% - 10px));max-height:300px;grid-template-rows:auto auto auto auto minmax(0,1fr);overflow:hidden;align-content:stretch}
+.emoji-popup .emoji-grid{max-height:none;min-height:0}.emoji-popup .emoji-heading{padding:0 2px}.emoji-popup .emoji-search{min-height:30px!important;height:30px}
+#modal .format-bar .format-dropdown{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:0 8px;min-height:30px;height:30px;background:var(--card);font-size:12px;border:1px solid var(--line);border-radius:7px;max-width:150px}.format-dropdown svg{width:12px;height:12px}.format-dropdown span{overflow:hidden;text-overflow:ellipsis}.format-dropdown[aria-expanded=true],#modal .format-bar .format-dropdown:hover{background:var(--hover)}
+#modal .editor-popover.choice-popup{width:min(220px,calc(100% - 10px))}.popover-choices{display:grid;gap:2px;min-width:0}.popover-choice{justify-content:flex-start;text-align:left;white-space:normal;font-size:12px;padding:6px 9px}.popover-choice[aria-pressed=true]{background:var(--hover);font-weight:600}

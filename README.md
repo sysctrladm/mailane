@@ -1,16 +1,16 @@
-# Mailane 0.2.8
+# Mailane 0.2.9
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and macOS Keychain. No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, plus a checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
 ## Update (Git only)
 
-Save `mailane-v0.2.8-sync-folders.patch` to Downloads. From the existing v0.2.7 repository, commit or back up any other changes, then:
+Save `mailane-v0.2.9-popovers.patch` to Downloads. From the existing v0.2.8 repository, commit or back up any other changes, then:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git apply --check ~/Downloads/mailane-v0.2.8-sync-folders.patch
-git apply ~/Downloads/mailane-v0.2.8-sync-folders.patch
+git apply --check ~/Downloads/mailane-v0.2.9-popovers.patch
+git apply ~/Downloads/mailane-v0.2.9-popovers.patch
 git add -A
 git commit -m "Improve sync, notifications, emoji and folder management"
 git push origin main
@@ -20,7 +20,7 @@ Stop if the compatibility check fails. Do not force the patch or overwrite your 
 
 ## Build and install
 
-Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.2.8-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.2.9-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
 Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. When CI is green:
 
@@ -28,8 +28,8 @@ Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the 
 git add package-lock.json src-tauri/Cargo.lock
 git commit -m "Lock Mailane build dependencies"
 git push origin main
-git tag v0.2.8
-git push origin v0.2.8
+git tag v0.2.9
+git push origin v0.2.9
 ```
 
 Skip the lockfile commit if there are no changes. The GitHub release contains only the universal DMG and SHA-256 checksum. It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
@@ -79,3 +79,7 @@ Notifications use the Tauri notification plugin, with per-account preferences, o
 Junk is a permanent navigation item. Manage Folders excludes built-in folders; custom folders may be created, renamed, opened, hidden or shown per account, or deleted after confirmation and an empty-mailbox check. IMAP does not provide an atomic check-and-delete transaction, so avoid changing a folder concurrently in another client. Provider-managed special folders are protected. Folder changes require a server connection; hiding changes only local visibility.
 
 The emoji picker has a fixed seven-column grid, categories, search, recents and internal scrolling. The new native smoke assertions verify layout and insertion after bundling. No actual native build, notification delivery, or live IMAP folder mutation has been executed in this environment.
+
+## Interface polish in 0.2.9
+
+The account selector no longer displays unread counts in the toolbar; nonzero counts remain inside its menu and sidebar. All and Unread are the only filters; counts sit beneath the folder name. New mail tracking still drives notifications. Sync status uses distinct icons and opens an anchored details popover. In-app popovers share theme-aware borders, radius, spacing and shadows. Composer popovers always open beneath the entire formatting toolbar, adapt to the available height, and scroll within the panel or reserve writing space if needed. Font, size and paragraph controls use the same custom popover style. Native operating-system dialogs and native settings selects remain native.
