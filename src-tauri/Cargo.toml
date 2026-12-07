@@ -1,6 +1,6 @@
 [package]
 name = "mailane"
-version = "0.2.7"
+version = "0.2.8"
 edition = "2021"
 
 [build-dependencies]
@@ -10,6 +10,7 @@ tauri-build = { version = "2", features = [] }
 base64 = "0.22"
 zeroize = "1"
 tauri-plugin-dialog = "2"
+tauri-plugin-notification = "=2.8.1"
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -76,35 +76,79 @@ pub fn verify(a:&Account,p:&str)->Res<()> {
 
 fn role(path: &str, attrs: &[NameAttribute<'_>])->String {
     for attr in attrs { if let NameAttribute::Custom(v)=attr {for r in ["\\Sent","\\Trash","\\Archive","\\Drafts","\\All","\\Junk"] {if v.eq_ignore_ascii_case(r){return r.into();}}} }
-    let lower=path.to_ascii_lowercase(); let leaf=lower.rsplit('/').next().unwrap_or(&lower);
-    match leaf {"sent"|"sent items"|"sent mail"=>"\\Sent", "trash"|"deleted items"|"deleted messages"=>"\\Trash", "archive"=>"\\Archive", "drafts"=>"\\Drafts", "all mail"=>"\\All", _=>""}.into()
+    let lower=path.to_ascii_lowercase(); let leaf=lower.rsplit(['/','.']).next().unwrap_or(&lower);
+    match leaf {"sent"|"sent items"|"sent mail"=>"\\Sent", "trash"|"deleted items"|"deleted messages"=>"\\Trash", "archive"=>"\\Archive", "drafts"=>"\\Drafts", "all mail"=>"\\All", "junk"|"junk mail"|"spam"|"bulk mail"=>"\\Junk", _=>""}.into()
 }
 fn list(s:&mut Session)->Res<Vec<Value>> {
     let names=s.list(Some(""),Some("*")).map_err(err)?;
     Ok(names.iter().filter(|n| !n.attributes().contains(&NameAttribute::NoSelect)).map(|n| {
         let path=n.name(); let name=n.delimiter().and_then(|d|path.rsplit(d).next()).unwrap_or(path);
-        json!({"path":path,"name":name,"specialUse":role(path,n.attributes())})
+        json!({"path":path,"name":decode_folder_name(name),"specialUse":role(path,n.attributes()),"delimiter":n.delimiter()})
     }).collect())
 }
 pub fn folders(a:&Account,p:&str)->Res<Vec<Value>>{with_session(a,p,list)}
+// Only editable, non-special folders can be renamed or deleted. Use exact wire names
+// from LIST; never interpolate a user-supplied IMAP command.
+fn custom_folder(f:&Value)->bool {
+    let path=f["path"].as_str().unwrap_or("");
+    !path.is_empty()&&!path.eq_ignore_ascii_case("INBOX")&&f["specialUse"].as_str()==Some("")
+}
+fn folder_leaf(name:&str,delimiter:&str)->Res<String>{
+    use base64::Engine;
+    let name=name.trim();
+    if name.is_empty()||name.len()>240||name.chars().any(char::is_control)||(!delimiter.is_empty()&&name.contains(delimiter))||name.contains(['/', '\\'])||name.contains(['*','%'])||name.eq_ignore_ascii_case("INBOX")||!role(name,&[]).is_empty(){return Err("Enter a custom folder name without hierarchy separators or reserved names.".into());}
+    // RFC 3501 modified UTF-7 for non-ASCII mailbox names.
+    let mut out=String::new();let mut buf=Vec::new();
+    fn flush(out:&mut String,buf:&mut Vec<u8>){if !buf.is_empty(){out.push('&');out.push_str(&base64::engine::general_purpose::STANDARD_NO_PAD.encode(&*buf).replace('/',","));out.push('-');buf.clear();}}
+    for ch in name.chars(){if ch.is_ascii(){flush(&mut out,&mut buf);if ch=='&'{out.push_str("&-");}else{out.push(ch);}}else{let mut units=[0u16;2];for u in ch.encode_utf16(&mut units){buf.extend_from_slice(&u.to_be_bytes());}}}flush(&mut out,&mut buf);Ok(out)
+}
+fn decode_folder_name(name:&str)->String{
+    use base64::Engine;
+    let mut out=String::new();let mut rest=name;
+    while let Some((head,tail))=rest.split_once('&'){out.push_str(head);let Some((encoded,next))=tail.split_once('-')else{return name.into()};if encoded.is_empty(){out.push('&');}else{let Ok(bytes)=base64::engine::general_purpose::STANDARD_NO_PAD.decode(encoded.replace(',',"/"))else{return name.into()};if bytes.len()%2!=0{return name.into()}let units:Vec<u16>=bytes.chunks_exact(2).map(|b|u16::from_be_bytes([b[0],b[1]])).collect();let Ok(decoded)=String::from_utf16(&units)else{return name.into()};out.push_str(&decoded);}rest=next;}out.push_str(rest);out
+}
+pub fn manage_folder(a:&Account,p:&str,op:&str,path:&str,name:&str)->Res<(Vec<Value>,Option<String>)>{with_session(a,p,|s|{
+    let existing=list(s)?;
+    let old=existing.iter().find(|f|f["path"].as_str()==Some(path));
+    let mut new_path=None;
+    match op{
+        "createFolder"=>{let delimiter=existing.iter().find_map(|f|f["delimiter"].as_str()).unwrap_or("/");let target=folder_leaf(name,delimiter)?;if existing.iter().any(|f|f["path"].as_str()==Some(target.as_str())){return Err("That folder already exists.".into());}s.create(&target).map_err(err)?;new_path=Some(target);},
+        "renameFolder"|"deleteFolder"=>{let old=old.filter(|f|custom_folder(f)).ok_or("This folder cannot be modified.")?;let delim=old["delimiter"].as_str().unwrap_or("");
+            if !delim.is_empty()&&existing.iter().any(|f|f["path"].as_str().is_some_and(|p|p.starts_with(&format!("{path}{delim}")))){return Err("Move or remove child folders first.".into());}
+            if op=="renameFolder"{let leaf=folder_leaf(name,delim)?;let target=if delim.is_empty(){leaf}else if let Some((parent,_))=path.rsplit_once(delim){format!("{parent}{delim}{leaf}")}else{leaf};if target==path{return Ok((existing,Some(target)));}if existing.iter().any(|f|f["path"].as_str()==Some(target.as_str())){return Err("That folder already exists.".into());}s.rename(path,&target).map_err(err)?;new_path=Some(target);}
+            else{let b=s.examine(path).map_err(err)?;if b.exists!=0{return Err("Only empty folders can be deleted. Move the messages out first.".into());}s.delete(path).map_err(err)?;}
+        },_=>return Err("Invalid folder operation".into())
+    }
+    Ok((list(s)?,new_path))
+})}
+#[cfg(test)]mod folder_tests{use super::*;#[test]fn names_roundtrip(){for n in ["Projects","R&D","پروژه","仕事"]{assert_eq!(decode_folder_name(&folder_leaf(n,"/").unwrap()),n);}for n in ["INBOX","Junk","Spam","Sent","a/b","a%"]{assert!(folder_leaf(n,"/").is_err());}}}
+
 fn address(headers:&[mailparse::MailHeader<'_>], key:&str)->(String,String){
     if let Some(h)=headers.get_first_header(key){ if let Ok(addrs)=mailparse::addrparse_header(h){ for addr in addrs.iter(){ if let MailAddr::Single(v)=addr {return (v.display_name.clone().unwrap_or_else(||v.addr.clone()),v.addr.clone());}} }}
     (String::new(),String::new())
 }
-pub fn recent(a:&Account,p:&str,folder:&str)->Res<Value>{with_session(a,p,|s|{
-    let b=s.select(folder).map_err(err)?; let validity=b.uid_validity.ok_or("Server did not report UIDVALIDITY")?.to_string();
-    if b.exists==0{return Ok(json!({"total":0,"rows":[]}));}
-    let messages=s.fetch(format!("{}:*",b.exists.saturating_sub(149).max(1)),"(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])").map_err(err)?;
-    let mut rows=Vec::new();
-    for m in messages.iter(){
-        if m.flags().contains(&Flag::Deleted){continue;} let Some(uid)=m.uid else{continue};
-        let (h,_)=mailparse::parse_headers(m.header().unwrap_or(b"\r\n")).unwrap_or_default();
-        let (name,email)=address(&h,"From");
-        let date=m.internal_date().map(|d|d.to_rfc3339()).unwrap_or_else(||"1970-01-01T00:00:00Z".into());
-        rows.push(json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown sender".into()}else{name},"address":email,"subject":h.get_first_value("Subject").unwrap_or_else(||"(No subject)".into()),"date":date,"unread":!m.flags().contains(&Flag::Seen),"star":m.flags().contains(&Flag::Flagged),"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default()}));
+// Reconcile server UID sets/flags, and retrieve headers only for uncached messages.
+// Keep the newest 150 plus up to 1,000 unread and 150 flagged messages.
+pub fn incremental(a:&Account,p:&str,folder:&str,old:&Value)->Res<(Value,std::collections::HashSet<u64>)>{with_session(a,p,|s|{
+    use std::collections::{HashMap,HashSet};
+    let b=s.select(folder).map_err(err)?;let validity=b.uid_validity.ok_or("Server did not report UIDVALIDITY")?.to_string();
+    let mut all:Vec<u32>=s.uid_search("UNDELETED").map_err(err)?.into_iter().collect();all.sort_unstable_by(|a,b|b.cmp(a));
+    let unseen:HashSet<u32>=s.uid_search("UNSEEN UNDELETED").map_err(err)?;
+    let flagged:HashSet<u32>=s.uid_search("FLAGGED UNDELETED").map_err(err)?;
+    let previous=if old["uidValidity"].as_str()==Some(validity.as_str()){old["highWater"].as_u64().unwrap_or(0)}else{0};
+    let high=previous.max(b.uid_next.map(|n|n.saturating_sub(1) as u64).unwrap_or(0)).max(all.first().copied().unwrap_or(0) as u64);
+    let wanted:HashSet<u32>=all.iter().take(150).chain(all.iter().filter(|&&u|unseen.contains(&u)).take(1000)).chain(all.iter().filter(|&&u|flagged.contains(&u)).take(150)).copied().collect();
+    let mut rows:HashMap<u32,Value>=HashMap::new();
+    if old["uidValidity"].as_str()==Some(validity.as_str()){for r in old["rows"].as_array().into_iter().flatten(){if let Some(uid)=r["uid"].as_u64().and_then(|n|u32::try_from(n).ok()){if wanted.contains(&uid){rows.insert(uid,r.clone());}}}}
+    let missing:Vec<_>=wanted.iter().filter(|&&u|!rows.contains_key(&u)).copied().collect();
+    for chunk in missing.chunks(100){let set=chunk.iter().map(u32::to_string).collect::<Vec<_>>().join(",");let messages=s.uid_fetch(set,"(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])").map_err(err)?;
+        for m in messages.iter(){let Some(uid)=m.uid else{continue};if !wanted.contains(&uid)||m.flags().contains(&Flag::Deleted){continue;}
+            let (h,_)=mailparse::parse_headers(m.header().unwrap_or(b"\r\n")).unwrap_or_default();let (name,email)=address(&h,"From");let date=m.internal_date().map(|d|d.to_rfc3339()).unwrap_or_else(||"1970-01-01T00:00:00Z".into());
+            rows.insert(uid,json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":h.get_first_value("Subject").unwrap_or_else(||"(No Subject)".into()),"date":date,"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default()}));
+        }
     }
-    rows.sort_by_key(|m|std::cmp::Reverse(m["uid"].as_u64().unwrap_or(0)));
-    Ok(json!({"total":b.exists,"rows":rows}))
+    let mut rows:Vec<_>=rows.into_iter().map(|(uid,mut r)|{r["unread"]=json!(unseen.contains(&uid));r["star"]=json!(flagged.contains(&uid));r}).collect();rows.sort_by_key(|r|std::cmp::Reverse(r["uid"].as_u64().unwrap_or(0)));
+    Ok((json!({"total":all.len(),"unread":unseen.len(),"uidValidity":validity,"highWater":high,"rows":rows}),unseen.into_iter().map(u64::from).collect()))
 })}
 fn select_ref(s:&mut Session,m:&MessageRef)->Res<()> {
     let b=s.select(&m.folder).map_err(err)?;

@@ -1,18 +1,18 @@
-# Mailane 0.2.7
+# Mailane 0.2.8
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and macOS Keychain. No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, plus a checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
 ## Update (Git only)
 
-Save `mailane-v0.2.7-refinements.patch` to Downloads. From the existing v0.2.6 repository with the editor startup fix applied, commit or back up any other changes, then:
+Save `mailane-v0.2.8-sync-folders.patch` to Downloads. From the existing v0.2.7 repository, commit or back up any other changes, then:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git apply --check ~/Downloads/mailane-v0.2.7-refinements.patch
-git apply ~/Downloads/mailane-v0.2.7-refinements.patch
+git apply --check ~/Downloads/mailane-v0.2.8-sync-folders.patch
+git apply ~/Downloads/mailane-v0.2.8-sync-folders.patch
 git add -A
-git commit -m "Refine Keychain names, composer and keyboard shortcuts"
+git commit -m "Improve sync, notifications, emoji and folder management"
 git push origin main
 ```
 
@@ -20,7 +20,7 @@ Stop if the compatibility check fails. Do not force the patch or overwrite your 
 
 ## Build and install
 
-Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.2.7-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.2.8-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
 Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. When CI is green:
 
@@ -28,8 +28,8 @@ Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the 
 git add package-lock.json src-tauri/Cargo.lock
 git commit -m "Lock Mailane build dependencies"
 git push origin main
-git tag v0.2.7
-git push origin v0.2.7
+git tag v0.2.8
+git push origin v0.2.8
 ```
 
 Skip the lockfile commit if there are no changes. The GitHub release contains only the universal DMG and SHA-256 checksum. It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
@@ -44,11 +44,11 @@ Skip the lockfile commit if there are no changes. The GitHub release contains on
 - Attach local files using native file picker or drag/drop. Incoming files have on-demand saving with native save dialogs; Download All saves each in turn. Raster previews require permission. Sending: up to 30 files, 10 MiB combined, including embedded pictures. Inline image picker: PNG/JPEG/GIF/WebP, up to 750 KB each. Receiving: up to 25 MiB raw MIME and 16 MiB per saved attachment. Opening an email currently fetches its full MIME payload into memory to parse metadata; raw attachments are not cached to disk. Saving refetches the requested MIME part. Provider limits may be lower.
 - Incoming HTML is parsed in an inert template and reconstructed with an allowlist of tags/attributes and restricted styling, not inserted raw. Scripts, forms, frames, external styles, SVG, active objects and embedded resource URLs are discarded. Images, including CID and data images, require per-message permission; remote images only use HTTPS and may expose your IP or notify a sender. Permission is session-only. Link opening asks for confirmation before opening outside the app. Advanced HTML newsletters may display simplified layouts. Attached files are never automatically executed.
 
-- Drafts autosave locally after 650 ms of inactivity (or every three seconds during continuous editing), and Save and Close or Escape flushes pending changes before closing. The local Drafts folder is per account; provider-side Drafts remain accessible under More folders, but local drafts are not uploaded to IMAP. Discard permanently deletes the local draft, after confirmation, and closes the editor. Recipients, formatting, attachments, signature choice and reply/forward context are restored. Successful SMTP acceptance removes the local draft; uncertain delivery retains it with a warning. Drafts are stored in the existing private SQLite database, not independently encrypted. Native window close requests flush pending drafts; abrupt force-quit, power loss or an OS quit that bypasses the window handler can lose the most recent unsaved edits.
+- Drafts autosave locally after 650 ms of inactivity (or every three seconds during continuous editing), and Save and Close or Escape flushes pending changes before closing. The local Drafts folder is per account; provider-side Drafts are not listed separately in this release; local drafts are not uploaded to IMAP. Discard permanently deletes the local draft, after confirmation, and closes the editor. Recipients, formatting, attachments, signature choice and reply/forward context are restored. Successful SMTP acceptance removes the local draft; uncertain delivery retains it with a warning. Drafts are stored in the existing private SQLite database, not independently encrypted. Native window close requests flush pending drafts; abrupt force-quit, power loss or an OS quit that bypasses the window handler can lose the most recent unsaved edits.
 
 ## Data and limits
 
-Existing v2 accounts and Keychain credentials are preserved; the SQLite schema defaults new preferences and signatures when loading older data. The cache is local and not independently encrypted; FileVault is recommended for disk encryption. Only the most recent 150 messages of a folder are cached. Gmail, iCloud, Yahoo, Fastmail and custom IMAP/SMTP app-password authentication are supported when permitted by providers. Microsoft OAuth, background synchronization, automatic updates and full conversation threading are not implemented. SMTP acceptance is not proof of final delivery; Sent storage depends on your provider. Local assistance is optional, off by default.
+Existing v2 accounts and Keychain credentials are preserved; the SQLite schema defaults new preferences and signatures when loading older data. The cache is local and not independently encrypted; FileVault is recommended for disk encryption. The cache keeps the latest 150 messages plus up to 1,000 unread and 150 starred messages. Server counts cover the entire folder; the displayed list remains bounded. Gmail, iCloud, Yahoo, Fastmail and custom IMAP/SMTP app-password authentication are supported when permitted by providers. Microsoft OAuth, automatic updates and full conversation threading are not implemented. SMTP acceptance is not proof of final delivery; Sent storage depends on your provider. Local assistance is optional, off by default.
 
 ## Verification
 
@@ -69,3 +69,13 @@ GitHub builds the offline editor bundle and Persian font before tests and packag
 ## Keyboard shortcuts and composer in 0.2.7
 
 Settings now has separate pages. Keyboard Shortcuts lets you record Command/Control combinations, clear individual assignments, reset defaults and disable custom mappings. Conflicts are checked within the mail or composer context; physical key codes allow use with Persian keyboard layouts. Reserved system commands remain native. Application tooltips reflect assignments; the native macOS menu itself is not customised in this release. Cc and Bcc remain hidden by default and are exposed by controls inside To. Link, emoji, color and highlight use compact toolbar-anchored popovers; Escape dismisses the popover before the composer. The emoji picker uses a curated local set with recent items, categories, search and arrow-key navigation. No additional npm dependencies were introduced. Native Keychain migration and real WebKit integration still require verification.
+
+## Synchronisation, notifications and folders in 0.2.8
+
+Folder navigation displays cached mail first. A recent cache skips IMAP refresh until the configured interval elapses; manual Refresh bypasses freshness. A Rust worker checks inboxes while the app is running (including minimised when background sync is enabled). It fetches server UID sets and unread/starred flags and only fetches headers missing from the cache. This is polling, not IMAP IDLE, and does not run after quitting. First sync and UIDVALIDITY resets establish a silent baseline. New counts track newly discovered unread UIDs until read or cleared; the All and Unread counts come from the server. Other folders refresh when opened or manually refreshed. Very large mailboxes may require substantial UID searches. The cache is bounded, so not every unread or starred message is necessarily displayed.
+
+Notifications use the Tauri notification plugin, with per-account preferences, optional sounds, grouping, and a Dock badge. Message previews default to off. Native permissions, notification delivery and notification-click behaviour depend on macOS; live tests are pending. Notification previews contain sender and subject, not body text. The selected account uses a tinted row and Active label rather than a tick.
+
+Junk is a permanent navigation item. Manage Folders excludes built-in folders; custom folders may be created, renamed, opened, hidden or shown per account, or deleted after confirmation and an empty-mailbox check. IMAP does not provide an atomic check-and-delete transaction, so avoid changing a folder concurrently in another client. Provider-managed special folders are protected. Folder changes require a server connection; hiding changes only local visibility.
+
+The emoji picker has a fixed seven-column grid, categories, search, recents and internal scrolling. The new native smoke assertions verify layout and insertion after bundling. No actual native build, notification delivery, or live IMAP folder mutation has been executed in this environment.

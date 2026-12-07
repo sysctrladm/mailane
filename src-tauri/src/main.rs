@@ -1,8 +1,11 @@
 mod mail;
 mod drafts;
+mod sync;
+use tauri::Emitter;
+use tauri_plugin_notification::NotificationExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::PathBuf, sync::Mutex, time::Duration};
+use std::{collections::{HashMap,HashSet}, path::PathBuf, sync::Mutex, time::Duration};
 use tauri::Manager;
 use security_framework::passwords::{delete_generic_password, generic_password, set_generic_password, set_generic_password_options, PasswordOptions};
 use zeroize::Zeroizing;
@@ -51,13 +54,14 @@ struct Account {id:String,email:String,label:String,display_name:String,username
 #[serde(rename_all="camelCase")]
 struct MessageRef {account_id:String,folder:String,uid:u32,uid_validity:String}
 #[derive(Clone,Serialize,Deserialize)]
-struct Prefs {ai:bool,pane:bool,#[serde(default="sidebar_default")]sidebar:bool,theme:String, #[serde(default)] compact:bool, #[serde(default)] list_width:Option<u32>, #[serde(default)] sidebar_width:Option<u32>, #[serde(default)] shortcuts:HashMap<String,String>, #[serde(default="sidebar_default")] custom_shortcuts:bool}
+struct Prefs {ai:bool,pane:bool,#[serde(default="sidebar_default")]sidebar:bool,theme:String, #[serde(default)] compact:bool, #[serde(default)] list_width:Option<u32>, #[serde(default)] sidebar_width:Option<u32>, #[serde(default)] shortcuts:HashMap<String,String>, #[serde(default="sidebar_default")] custom_shortcuts:bool, #[serde(default="sidebar_default")] auto_sync:bool, #[serde(default="sidebar_default")] background_sync:bool, #[serde(default="default_sync_minutes")] sync_minutes:u64, #[serde(default="sidebar_default")] notifications:bool, #[serde(default="sidebar_default")] notification_sound:bool, #[serde(default="sidebar_default")] dock_badge:bool, #[serde(default)] notification_preview:bool, #[serde(default="sidebar_default")] group_notifications:bool, #[serde(default)] muted_accounts:Vec<String>, #[serde(default)] hidden_folders:HashMap<String,Vec<String>>}
 fn sidebar_default()->bool{true}
-impl Default for Prefs {fn default()->Self{Self{ai:false,pane:true,sidebar:true,theme:"system".into(),compact:false,list_width:None,sidebar_width:None,shortcuts:HashMap::new(),custom_shortcuts:true}}}
+fn default_sync_minutes()->u64{1}
+impl Default for Prefs {fn default()->Self{Self{ai:false,pane:true,sidebar:true,theme:"system".into(),compact:false,list_width:None,sidebar_width:None,shortcuts:HashMap::new(),custom_shortcuts:true,auto_sync:true,background_sync:true,sync_minutes:1,notifications:true,notification_sound:true,dock_badge:true,notification_preview:false,group_notifications:true,muted_accounts:Vec::new(),hidden_folders:HashMap::new()}}}
 #[derive(Clone,Default,Serialize,Deserialize)]
-struct Data {accounts:Vec<Account>,prefs:Prefs,cache:HashMap<String,Value>}
+struct Data {accounts:Vec<Account>,prefs:Prefs,cache:HashMap<String,Value>,#[serde(default)] folder_lists:HashMap<String,Value>}
 struct Store{db:rusqlite::Connection,data:Data, session_passwords:HashMap<String,Zeroizing<String>>}
-struct Backend{store:Mutex<Store>,drafts:Mutex<drafts::DraftStore>,smoke:bool}
+struct Backend{store:Mutex<Store>,drafts:Mutex<drafts::DraftStore>,smoke:bool,sync_active:Mutex<HashSet<String>>}
 fn text<'a>(v:&'a Value,k:&str)->&'a str{v[k].as_str().unwrap_or("")}
 fn clean(s:&str,n:usize)->String{s.trim().chars().take(n).collect()}
 fn control(s:&str)->bool{s.chars().any(char::is_control)}
@@ -117,21 +121,27 @@ impl Store{
     }
     fn save(&mut self,next:Data)->Res<()>{let raw=serde_json::to_string(&next).map_err(err)?;self.db.execute("INSERT INTO state(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",[raw]).map_err(err)?;self.data=next;Ok(())}
     fn account(&self,id:&str)->Res<Account>{self.data.accounts.iter().find(|a|a.id==id).cloned().ok_or_else(||"Account not found".into())}
-    fn clear_cache(next:&mut Data,id:&str){next.cache.retain(|k,_|serde_json::from_str::<Vec<String>>(k).ok().and_then(|x|x.first().cloned()).as_deref()!=Some(id));}
+    fn clear_cache(next:&mut Data,id:&str){next.folder_lists.remove(id);next.cache.retain(|k,_|serde_json::from_str::<Vec<String>>(k).ok().and_then(|x|x.first().cloned()).as_deref()!=Some(id));}
     fn patch_row(next:&mut Data,m:&Value,patch:Value,remove:bool){
         if let Some(c)=next.cache.get_mut(&bucket(text(m,"accountId"),text(m,"folder"))){
+            let mut delta=0i64;let mut clear_new=false;let mut removed=false;
             if let Some(rows)=c["rows"].as_array_mut(){if let Some(i)=rows.iter().position(|r|key(r)==key(m)){
-                if remove{rows.remove(i);c["total"]=json!(c["total"].as_u64().unwrap_or(0).saturating_sub(1));}
-                else if let (Some(dst),Some(src))=(rows[i].as_object_mut(),patch.as_object()){dst.extend(src.clone());}
+                let was=rows[i]["unread"].as_bool().unwrap_or(false);
+                if remove{rows.remove(i);removed=true;if was{delta=-1;}clear_new=true;}
+                else if let (Some(dst),Some(src))=(rows[i].as_object_mut(),patch.as_object()){if let Some(unread)=patch["unread"].as_bool(){delta=unread as i64-was as i64;clear_new=!unread;}dst.extend(src.clone());}
             }}
+            if removed{c["total"]=json!(c["total"].as_u64().unwrap_or(0).saturating_sub(1));}
+            if let Some(n)=c["unread"].as_u64(){c["unread"]=json!((n as i64+delta).max(0));}
+            if clear_new{if let Some(uids)=c["newUids"].as_array_mut(){uids.retain(|u|u!=&m["uid"]);let n=uids.len();c["newCount"]=json!(n);}}
         }
     }
     fn request(&mut self,op:&str,v:Value,smoke:bool)->Res<Value>{
         if smoke&&!matches!(op,"state"|"prefs"){return Err("Network disabled during smoke test".into());}
         let mut next=self.data.clone();
         match op{
-            "state"=>Ok(json!({"accounts":self.data.accounts,"prefs":self.data.prefs})),
-            "prefs"=>{if let Some(b)=v["custom_shortcuts"].as_bool(){next.prefs.custom_shortcuts=b;}if let Some(map)=v["shortcuts"].as_object(){if map.len()>64||map.iter().any(|(k,v)|k.len()>64||v.as_str().map_or(true,|s|s.len()>64)){return Err("Invalid keyboard shortcuts".into());}next.prefs.shortcuts=map.iter().map(|(k,v)|(k.clone(),v.as_str().unwrap().to_owned())).collect();}if let Some(b)=v["ai"].as_bool(){next.prefs.ai=b;}if let Some(b)=v["pane"].as_bool(){next.prefs.pane=b;}if let Some(b)=v["sidebar"].as_bool(){next.prefs.sidebar=b;}if let Some(b)=v["compact"].as_bool(){next.prefs.compact=b;} for k in ["list_width","sidebar_width"]{if let Some(val)=v.get(k){let width=val.as_u64().map(|x|x.clamp(120,1200) as u32);if k=="list_width"{next.prefs.list_width=width;}else{next.prefs.sidebar_width=width;}}}let theme=text(&v,"theme");if matches!(theme,"system"|"light"|"dark"){next.prefs.theme=theme.into();}self.save(next)?;Ok(json!(self.data.prefs))},
+            "state"=>Ok(json!({"accounts":self.data.accounts,"prefs":self.data.prefs,"summaries":sync::summaries(self)})),
+            "syncSummary"=>Ok(sync::summaries(self)),
+            "prefs"=>{for (key,target) in [("auto_sync",&mut next.prefs.auto_sync),("background_sync",&mut next.prefs.background_sync),("notifications",&mut next.prefs.notifications),("notification_sound",&mut next.prefs.notification_sound),("dock_badge",&mut next.prefs.dock_badge),("notification_preview",&mut next.prefs.notification_preview),("group_notifications",&mut next.prefs.group_notifications)]{if let Some(b)=v[key].as_bool(){*target=b;}}if let Some(n)=v["sync_minutes"].as_u64(){if [1,5,10,15,30].contains(&n){next.prefs.sync_minutes=n;}}if let Some(ids)=v["muted_accounts"].as_array(){next.prefs.muted_accounts=ids.iter().filter_map(Value::as_str).filter(|id|next.accounts.iter().any(|a|a.id==*id)).map(str::to_owned).collect();}if let Some(b)=v["custom_shortcuts"].as_bool(){next.prefs.custom_shortcuts=b;}if let Some(map)=v["shortcuts"].as_object(){if map.len()>64||map.iter().any(|(k,v)|k.len()>64||v.as_str().map_or(true,|s|s.len()>64)){return Err("Invalid keyboard shortcuts".into());}next.prefs.shortcuts=map.iter().map(|(k,v)|(k.clone(),v.as_str().unwrap().to_owned())).collect();}if let Some(b)=v["ai"].as_bool(){next.prefs.ai=b;}if let Some(b)=v["pane"].as_bool(){next.prefs.pane=b;}if let Some(b)=v["sidebar"].as_bool(){next.prefs.sidebar=b;}if let Some(b)=v["compact"].as_bool(){next.prefs.compact=b;} for k in ["list_width","sidebar_width"]{if let Some(val)=v.get(k){let width=val.as_u64().map(|x|x.clamp(120,1200) as u32);if k=="list_width"{next.prefs.list_width=width;}else{next.prefs.sidebar_width=width;}}}let theme=text(&v,"theme");if matches!(theme,"system"|"light"|"dark"){next.prefs.theme=theme.into();}self.save(next)?;Ok(json!(self.data.prefs))},
             "saveAccount"=>{
                 let old=if let Some(id)=v["id"].as_str(){Some(self.account(id)?)}else{None};
                 let id=old.as_ref().map(|a|a.id.clone()).unwrap_or_else(||uuid::Uuid::new_v4().to_string());
@@ -167,12 +177,10 @@ impl Store{
                 tx.commit().map_err(|e|format!("Could not finish local account removal: {}. If the password was cleared, re-enter it or retry removal.",err(e)))?;
                 self.data=next;Ok(json!(self.data.accounts))
             },
-            "folders"=>{let a=self.account(text(&v,"id"))?;Ok(json!(mail::folders(&a,&self.password(&a)?)?))},
+            "folderVisibility"=>{let a=self.account(text(&v,"id"))?;let path=checked_folder(text(&v,"path"))?;let allowed=next.folder_lists.get(&a.id).and_then(Value::as_array).is_some_and(|fs|fs.iter().any(|f|f["path"].as_str()==Some(path)&&!path.eq_ignore_ascii_case("INBOX")&&f["specialUse"].as_str()==Some("")));if !allowed{return Err("Only custom folders can be hidden.".into());}let hidden=next.prefs.hidden_folders.entry(a.id).or_default();hidden.retain(|x|x!=path);if v["hidden"].as_bool()==Some(true){hidden.push(path.into());}self.save(next)?;Ok(json!(self.data.prefs.hidden_folders))},
+            "cachedFolders"=>{let a=self.account(text(&v,"id"))?;Ok(self.data.folder_lists.get(&a.id).cloned().unwrap_or(Value::Null))},
             "cache"=>{let a=self.account(text(&v,"id"))?;let f=checked_folder(text(&v,"folder"))?;Ok(self.data.cache.get(&bucket(&a.id,f)).cloned().unwrap_or(Value::Null))},
-            "sync"=>{let a=self.account(text(&v,"id"))?;let f=checked_folder(text(&v,"folder"))?;let k=bucket(&a.id,f);let mut fresh=mail::recent(&a,&self.password(&a)?,f)?;
-                if let (Some(old),Some(rows))=(next.cache.get(&k).and_then(|c|c["rows"].as_array()),fresh["rows"].as_array_mut()){
-                    let index:HashMap<_,_>=old.iter().map(|m|(key(m),m)).collect();for r in rows {if let Some(o)=index.get(&key(r)){for f in ["preview","body","attachments","replyTo","html","to","cc","references","mimeVersion"]{if o.get("mimeVersion").is_some(){if let Some(x)=o.get(f){r[f]=x.clone();}}}}}
-                }next.accounts=self.data.accounts.clone();next.cache.insert(k,fresh.clone());self.save(next)?;Ok(fresh)},
+            "ackNew"=>{let a=self.account(text(&v,"id"))?;let f=checked_folder(text(&v,"folder"))?;if let Some(c)=next.cache.get_mut(&bucket(&a.id,f)){c["newUids"]=json!([]);c["newCount"]=json!(0);}self.save(next)?;Ok(json!(true))},
             "read"=>{let m=reference(v.clone())?;let a=self.account(&m.account_id)?;let data=mail::read(&a,&self.password(&a)?,&m)?;next.accounts=self.data.accounts.clone();Self::patch_row(&mut next,&v,data.clone(),false);self.save(next)?;Ok(data)},
             "action"=>{let m=reference(v["message"].clone())?;let a=self.account(&m.account_id)?;let action=text(&v,"action");mail::action(&a,&self.password(&a)?,&m,action)?;let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};next.accounts=self.data.accounts.clone();Self::patch_row(&mut next,&v["message"],patch,matches!(action,"archive"|"trash"));self.save(next)?;Ok(json!(true))},
             "attachment"=>{let m=reference(v["message"].clone())?;let a=self.account(&m.account_id)?;let index=v["index"].as_u64().ok_or("Invalid attachment")? as usize;let (name,mime,bytes)=mail::attachment(&a,&self.password(&a)?,&m,index)?;use base64::Engine;Ok(json!({"name":name,"mime":mime,"data":base64::engine::general_purpose::STANDARD.encode(bytes)}))},
@@ -183,7 +191,26 @@ impl Store{
 }
 #[tauri::command]
 async fn mail_request(app:tauri::AppHandle,op:String,data:Value)->Res<Value>{
-    tauri::async_runtime::spawn_blocking(move||{let backend=app.state::<Backend>();if matches!(op.as_str(),"draftSave"|"draftList"|"draftGet"|"draftDelete"){let mut drafts=backend.drafts.lock().map_err(|_|"Draft store unavailable".to_string())?;return drafts.request(&op,data);}let mut store=if matches!(op.as_str(),"saveAccount"|"removeAccount") { backend.store.try_lock().map_err(|_|"Mailane is busy with another mail operation. Try again when it finishes.".to_string())? } else { backend.store.lock().map_err(|_|"Local store unavailable".to_string())? };let credential_id=match op.as_str(){"folders"|"sync"|"send"=>text(&data,"id"),"read"=>text(&data,"accountId"),"action"|"attachment"=>text(&data["message"],"accountId"),_=>""}.to_owned();let result=store.request(&op,data,backend.smoke);if result.is_err()&&!credential_id.is_empty(){store.session_passwords.remove(&credential_id);}result}).await.map_err(err)?
+    tauri::async_runtime::spawn_blocking(move||{
+        let backend=app.state::<Backend>();
+        if matches!(op.as_str(),"draftSave"|"draftList"|"draftGet"|"draftDelete"){let mut drafts=backend.drafts.lock().map_err(|_|"Draft store unavailable".to_string())?;return drafts.request(&op,data);}
+        if op=="sync"{let f=checked_folder(text(&data,"folder"))?;return sync::run(&app,text(&data,"id"),f);}
+        if matches!(op.as_str(),"createFolder"|"renameFolder"|"deleteFolder"){
+            if backend.smoke{return Err("Network disabled during smoke test".into());}
+            let path=text(&data,"path");if op!="createFolder"{checked_folder(path)?;}
+            let (a,p)={let mut store=backend.store.lock().map_err(err)?;let a=store.account(text(&data,"id"))?;let p=store.password(&a)?;(a,p)};
+            let (list,new_path)=mail::manage_folder(&a,&p,&op,path,text(&data,"name"))?;
+            let mut store=backend.store.lock().map_err(err)?;if !same_mailbox(&a,&store.account(&a.id)?){return Err("Account Changed; Refresh Folders".into());}
+            let mut next=store.data.clone();next.folder_lists.insert(a.id.clone(),json!(list));
+            if op!="createFolder"{next.cache.remove(&bucket(&a.id,path));let hidden=next.prefs.hidden_folders.entry(a.id.clone()).or_default();let was_hidden=hidden.iter().any(|x|x==path);hidden.retain(|x|x!=path);if was_hidden{if let Some(ref n)=new_path{hidden.push(n.clone());}}}
+            store.save(next)?;return Ok(json!({"folders":list,"path":new_path,"hiddenFolders":store.data.prefs.hidden_folders}));
+        }
+        if op=="folders"{if backend.smoke{return Err("Network disabled during smoke test".into());}let (a,p)={let mut store=backend.store.lock().map_err(err)?;let a=store.account(text(&data,"id"))?;let p=store.password(&a)?;(a,p)};let list=json!(mail::folders(&a,&p)?);let mut store=backend.store.lock().map_err(err)?;if !same_mailbox(&a,&store.account(&a.id)?){return Err("Account Changed".into());}let mut next=store.data.clone();next.folder_lists.insert(a.id,list.clone());store.save(next)?;return Ok(list);}
+        let mut store=if matches!(op.as_str(),"saveAccount"|"removeAccount") {backend.store.try_lock().map_err(|_|"Mailane is busy with another mail operation. Try again when it finishes.".to_string())?}else{backend.store.lock().map_err(|_|"Local store unavailable".to_string())?};
+        let result=store.request(&op,data,backend.smoke);drop(store);
+        if result.is_ok()&&!backend.smoke&&matches!(op.as_str(),"prefs"|"action"|"removeAccount"|"saveAccount"){sync::badge(&app);}
+        result
+    }).await.map_err(err)?
 }
 #[tauri::command]
 async fn open_mail_link(app:tauri::AppHandle,url:String)->Res<()> {
@@ -239,11 +266,13 @@ fn smoke_finish(app:tauri::AppHandle,state:tauri::State<'_,Backend>,error:Option
 fn main(){
     let smoke=std::env::args().any(|a|a=="--smoke-test");
     if smoke{std::thread::spawn(||{std::thread::sleep(Duration::from_secs(45));eprintln!("Smoke test timed out");std::process::exit(1);});}
-    tauri::Builder::default().plugin(tauri_plugin_dialog::init()).setup(move|app|{
+    tauri::Builder::default().plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_notification::init()).setup(move|app|{
         let dir=if smoke{std::env::temp_dir().join(format!("mailane-smoke-{}",uuid::Uuid::new_v4()))}else{app.path().app_data_dir()?.join("v2")};
         let store=Store::open(dir.clone()).map_err(std::io::Error::other)?;
         let drafts=drafts::DraftStore::open(&dir.join("mailane.sqlite3")).map_err(std::io::Error::other)?;
-        app.manage(Backend{store:Mutex::new(store),drafts:Mutex::new(drafts),smoke});Ok(())
+        app.manage(Backend{store:Mutex::new(store),drafts:Mutex::new(drafts),smoke,sync_active:Mutex::new(HashSet::new())});
+        if !smoke{let handle=app.handle().clone();let click_handle=handle.clone();app.notification().on_action(move|action|{if action.action_id()!="tap"{return;}if let Some(w)=click_handle.get_webview_window("main"){let _=w.show();let _=w.unminimize();let _=w.set_focus();}if let Some(n)=action.notification(){let _=click_handle.emit("mail-notification-open",n.extra());}}).map_err(std::io::Error::other)?;sync::badge(&handle);sync::start(handle);}
+        Ok(())
     }).invoke_handler(tauri::generate_handler![mail_request,save_attachment,open_mail_link,pick_inline_image,smoke_mode,smoke_finish]).run(tauri::generate_context!()).expect("Could not start Mailane");
 }
 #[cfg(test)]mod tests{
