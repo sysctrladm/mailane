@@ -1,0 +1,130 @@
+mod mail;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{collections::HashMap, path::PathBuf, sync::Mutex, time::Duration};
+use tauri::Manager;
+use security_framework::passwords::{delete_generic_password, generic_password, set_generic_password};
+type Res<T> = Result<T,String>;
+fn err(e: impl std::fmt::Display)->String{e.to_string().chars().take(500).collect()}
+const SERVICE:&str="com.mailane.desktop.mail.v2";
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all="camelCase")]
+struct Account {id:String,email:String,label:String,display_name:String,username:String,imap_host:String,imap_port:u16,smtp_host:String,smtp_port:u16,smtp_secure:bool}
+#[derive(Clone,Debug,Deserialize)]
+#[serde(rename_all="camelCase")]
+struct MessageRef {account_id:String,folder:String,uid:u32,uid_validity:String}
+#[derive(Clone,Serialize,Deserialize)]
+struct Prefs {ai:bool,pane:bool,theme:String}
+impl Default for Prefs {fn default()->Self{Self{ai:false,pane:true,theme:"system".into()}}}
+#[derive(Clone,Default,Serialize,Deserialize)]
+struct Data {accounts:Vec<Account>,prefs:Prefs,cache:HashMap<String,Value>}
+struct Store{db:rusqlite::Connection,data:Data}
+struct Backend{store:Mutex<Store>,smoke:bool}
+fn text<'a>(v:&'a Value,k:&str)->&'a str{v[k].as_str().unwrap_or("")}
+fn clean(s:&str,n:usize)->String{s.trim().chars().take(n).collect()}
+fn control(s:&str)->bool{s.chars().any(char::is_control)}
+fn validate_account(v:&Value,id:String)->Res<Account>{
+    let email=clean(text(v,"email"),200).to_lowercase();
+    let (_,domain)=email.split_once('@').ok_or("Enter a valid email address")?;
+    if domain.starts_with("outlook.")||domain.starts_with("hotmail.")||domain.starts_with("live.")||domain.starts_with("msn."){return Err("Microsoft accounts require OAuth, which is not supported yet".into());}
+    if email.parse::<lettre::Address>().is_err()||!domain.contains('.')||control(&email){return Err("Enter a valid email address".into());}
+    let host=|k|->Res<String>{let h=clean(text(v,k),253);if h.is_empty()||!h.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'.'||c==b'-'){return Err("Invalid mail server hostname".into());}Ok(h)};
+    let port=|k:&str|->Res<u16>{v[k].as_u64().or_else(||v[k].as_str().and_then(|x|x.parse().ok())).and_then(|x|u16::try_from(x).ok()).filter(|x|*x>0).ok_or_else(||"Invalid mail server port".into())};
+    let default=|k|{let s=clean(text(v,k),200);if s.is_empty(){email.clone()}else{s}};
+    let label=default("label");let username=default("username");let display_name=clean(text(v,"displayName"),200);
+    if control(&username)||control(&label)||control(&display_name){return Err("Invalid account name or login".into());}
+    Ok(Account{id,email,label,display_name,username,imap_host:host("imapHost")?,imap_port:port("imapPort")?,smtp_host:host("smtpHost")?,smtp_port:port("smtpPort")?,smtp_secure:v["smtpSecure"].as_bool().unwrap_or(false)})
+}
+fn bucket(id:&str,folder:&str)->String{json!([id,folder]).to_string()}
+fn key(m:&Value)->String{json!([m["accountId"],m["folder"],m["uidValidity"],m["uid"]]).to_string()}
+fn checked_folder(f:&str)->Res<&str>{if f.is_empty()||f.len()>4096||control(f){Err("Invalid mailbox name".into())}else{Ok(f)}}
+fn reference(v:Value)->Res<MessageRef>{let m:MessageRef=serde_json::from_value(v).map_err(|_|"Invalid message reference".to_string())?;checked_folder(&m.folder)?;if m.uid==0||m.uid_validity.parse::<u32>().ok().filter(|x|*x>0).is_none(){return Err("Invalid message UID".into());}Ok(m)}
+fn password(a:&Account)->Res<String>{String::from_utf8(generic_password(SERVICE,&a.id).map_err(|_|"Password not available in macOS Keychain. Edit this account and re-enter it.".to_string())?).map_err(err)}
+fn same_mailbox(a:&Account,b:&Account)->bool{a.email==b.email&&a.username==b.username&&a.imap_host==b.imap_host&&a.imap_port==b.imap_port}
+fn same_endpoint(a:&Account,b:&Account)->bool{same_mailbox(a,b)&&a.smtp_host==b.smtp_host&&a.smtp_port==b.smtp_port&&a.smtp_secure==b.smtp_secure}
+impl Store{
+    fn open(dir:PathBuf)->Res<Self>{
+        use std::os::unix::fs::{DirBuilderExt,PermissionsExt};
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(err)?;
+        std::fs::set_permissions(&dir,std::fs::Permissions::from_mode(0o700)).map_err(err)?;
+        let path=dir.join("mailane.sqlite3");let db=rusqlite::Connection::open(&path).map_err(err)?;
+        std::fs::set_permissions(&path,std::fs::Permissions::from_mode(0o600)).map_err(err)?;
+        db.execute_batch("PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);").map_err(err)?;
+        let mut stmt=db.prepare("SELECT data FROM state WHERE id=1").map_err(err)?;
+        let mut rows=stmt.query([]).map_err(err)?;
+        let data=if let Some(row)=rows.next().map_err(err)?{let raw:String=row.get(0).map_err(err)?;serde_json::from_str(&raw).map_err(err)?}else{Data::default()};
+        drop(rows);drop(stmt);Ok(Self{db,data})
+    }
+    fn save(&mut self,next:Data)->Res<()>{let raw=serde_json::to_string(&next).map_err(err)?;self.db.execute("INSERT INTO state(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",[raw]).map_err(err)?;self.data=next;Ok(())}
+    fn account(&self,id:&str)->Res<Account>{self.data.accounts.iter().find(|a|a.id==id).cloned().ok_or_else(||"Account not found".into())}
+    fn clear_cache(next:&mut Data,id:&str){next.cache.retain(|k,_|serde_json::from_str::<Vec<String>>(k).ok().and_then(|x|x.first().cloned()).as_deref()!=Some(id));}
+    fn patch_row(next:&mut Data,m:&Value,patch:Value,remove:bool){
+        if let Some(c)=next.cache.get_mut(&bucket(text(m,"accountId"),text(m,"folder"))){
+            if let Some(rows)=c["rows"].as_array_mut(){if let Some(i)=rows.iter().position(|r|key(r)==key(m)){
+                if remove{rows.remove(i);c["total"]=json!(c["total"].as_u64().unwrap_or(0).saturating_sub(1));}
+                else if let (Some(dst),Some(src))=(rows[i].as_object_mut(),patch.as_object()){dst.extend(src.clone());}
+            }}
+        }
+    }
+    fn request(&mut self,op:&str,v:Value,smoke:bool)->Res<Value>{
+        if smoke&&!matches!(op,"state"|"prefs"){return Err("Network disabled during smoke test".into());}
+        let mut next=self.data.clone();
+        match op{
+            "state"=>Ok(json!({"accounts":self.data.accounts,"prefs":self.data.prefs})),
+            "prefs"=>{if let Some(b)=v["ai"].as_bool(){next.prefs.ai=b;}if let Some(b)=v["pane"].as_bool(){next.prefs.pane=b;}let theme=text(&v,"theme");if matches!(theme,"system"|"light"|"dark"){next.prefs.theme=theme.into();}self.save(next)?;Ok(json!(self.data.prefs))},
+            "saveAccount"=>{
+                let old=if let Some(id)=v["id"].as_str(){Some(self.account(id)?)}else{None};
+                let id=old.as_ref().map(|a|a.id.clone()).unwrap_or_else(||uuid::Uuid::new_v4().to_string());
+                let a=validate_account(&v,id.clone())?;
+                let supplied=text(&v,"password");
+                let p=if supplied.is_empty(){let old=old.as_ref().ok_or("Enter an app password")?;if !same_endpoint(&a,old){return Err("Re-enter the password when changing email server or login details".into());}password(old)?}else{supplied.to_owned()};
+                if p.len()>4096||control(&p){return Err("Invalid password".into());}
+                mail::verify(&a,&p)?;
+                if let Some(o)=&old{if !same_mailbox(&a,o){Self::clear_cache(&mut next,&id);}if let Some(x)=next.accounts.iter_mut().find(|x|x.id==id){*x=a.clone();}}
+                else{next.accounts.push(a.clone());}
+                let previous=if old.is_some(){generic_password(SERVICE,&id).ok()}else{None};
+                set_generic_password(SERVICE,&id,p.as_bytes()).map_err(|_|"Could not save password to macOS Keychain".to_string())?;
+                if let Err(e)=self.save(next){if let Some(prev)=previous{let _=set_generic_password(SERVICE,&id,&prev);}else{let _=delete_generic_password(SERVICE,&id);}return Err(e);}
+                Ok(json!(self.data.accounts))
+            },
+            "removeAccount"=>{let a=self.account(text(&v,"id"))?;match delete_generic_password(SERVICE,&a.id){Ok(())=>(),Err(e) if e.code()==-25300=>(),Err(_)=>return Err("Could not remove password from Keychain".into())};next.accounts.retain(|x|x.id!=a.id);Self::clear_cache(&mut next,&a.id);self.save(next)?;Ok(json!(self.data.accounts))},
+            "folders"=>{let a=self.account(text(&v,"id"))?;Ok(json!(mail::folders(&a,&password(&a)?)?))},
+            "cache"=>{let a=self.account(text(&v,"id"))?;let f=checked_folder(text(&v,"folder"))?;Ok(self.data.cache.get(&bucket(&a.id,f)).cloned().unwrap_or(Value::Null))},
+            "sync"=>{let a=self.account(text(&v,"id"))?;let f=checked_folder(text(&v,"folder"))?;let k=bucket(&a.id,f);let mut fresh=mail::recent(&a,&password(&a)?,f)?;
+                if let (Some(old),Some(rows))=(next.cache.get(&k).and_then(|c|c["rows"].as_array()),fresh["rows"].as_array_mut()){
+                    let index:HashMap<_,_>=old.iter().map(|m|(key(m),m)).collect();for r in rows {if let Some(o)=index.get(&key(r)){for f in ["preview","body","attachments","replyTo"]{if let Some(x)=o.get(f){r[f]=x.clone();}}}}
+                }next.cache.insert(k,fresh.clone());self.save(next)?;Ok(fresh)},
+            "read"=>{let m=reference(v.clone())?;let a=self.account(&m.account_id)?;let data=mail::read(&a,&password(&a)?,&m)?;Self::patch_row(&mut next,&v,data.clone(),false);self.save(next)?;Ok(data)},
+            "action"=>{let m=reference(v["message"].clone())?;let a=self.account(&m.account_id)?;let action=text(&v,"action");mail::action(&a,&password(&a)?,&m,action)?;let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};Self::patch_row(&mut next,&v["message"],patch,matches!(action,"archive"|"trash"));self.save(next)?;Ok(json!(true))},
+            "send"=>{let a=self.account(text(&v,"id"))?;mail::send(&a,&password(&a)?,&v["message"])},
+            _=>Err("Unknown request".into())
+        }
+    }
+}
+#[tauri::command]
+async fn mail_request(app:tauri::AppHandle,op:String,data:Value)->Res<Value>{
+    tauri::async_runtime::spawn_blocking(move||{let backend=app.state::<Backend>();let mut store=backend.store.lock().map_err(|_|"Local store unavailable".to_string())?;store.request(&op,data,backend.smoke)}).await.map_err(err)?
+}
+#[tauri::command]
+fn smoke_mode(state:tauri::State<'_,Backend>)->bool{state.smoke}
+#[tauri::command]
+fn smoke_finish(app:tauri::AppHandle,state:tauri::State<'_,Backend>,error:Option<String>){if state.smoke{if let Some(e)=error{eprintln!("Smoke test failed: {e}");app.exit(1);}else{println!("Mailane native smoke test passed");app.exit(0);}}}
+fn main(){
+    let smoke=std::env::args().any(|a|a=="--smoke-test");
+    if smoke{std::thread::spawn(||{std::thread::sleep(Duration::from_secs(45));eprintln!("Smoke test timed out");std::process::exit(1);});}
+    tauri::Builder::default().setup(move|app|{
+        let dir=if smoke{std::env::temp_dir().join(format!("mailane-smoke-{}",uuid::Uuid::new_v4()))}else{app.path().app_data_dir()?.join("v2")};
+        let store=Store::open(dir).map_err(std::io::Error::other)?;
+        app.manage(Backend{store:Mutex::new(store),smoke});Ok(())
+    }).invoke_handler(tauri::generate_handler![mail_request,smoke_mode,smoke_finish]).run(tauri::generate_context!()).expect("Could not start Mailane");
+}
+#[cfg(test)]mod tests{
+    use super::*;
+    fn input()->Value{json!({"email":"me@example.com","label":"Work","imapHost":"imap.example.com","imapPort":"993","smtpHost":"smtp.example.com","smtpPort":"587","smtpSecure":false})}
+    #[test]fn account_defaults(){let a=validate_account(&input(),"id".into()).unwrap();assert_eq!(a.label,"Work");assert_eq!(a.username,"me@example.com");assert_eq!(a.imap_port,993);}
+    #[test]fn bad_port(){let mut v=input();v["imapPort"]=json!(65536);assert!(validate_account(&v,"id".into()).is_err());}
+    #[test]fn microsoft_oauth(){let mut v=input();v["email"]=json!("me@outlook.com");assert!(validate_account(&v,"id".into()).is_err());}
+    #[test]fn uid_validation(){assert!(reference(json!({"accountId":"id","folder":"INBOX","uid":0,"uidValidity":"1"})).is_err());}
+    #[test]fn credentials_not_in_state(){let a=validate_account(&input(),"id".into()).unwrap();assert!(!serde_json::to_string(&a).unwrap().contains("password"));}
+    #[test]fn sqlite_prefs_roundtrip(){let dir=std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());{let mut s=Store::open(dir.clone()).unwrap();s.request("prefs",json!({"pane":false}),true).unwrap();}{let s=Store::open(dir.clone()).unwrap();assert!(!s.data.prefs.pane);}std::fs::remove_dir_all(dir).unwrap();}
+}

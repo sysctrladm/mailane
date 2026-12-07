@@ -9,50 +9,133 @@ permissions:
   contents: read
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Install dependencies on runner only
-        run: npm install --no-audit --no-fund
+      - name: Prepare Rust (runner only)
+        run: |
+          rustup update stable
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Install build tools (runner only)
+        run: |
+          if [[ -f package-lock.json ]]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
       - run: npm run check
       - run: npm test
-      - name: Package application
-        run: npm run dist -- --${{ matrix.arch }}
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - name: Check bundle and signature
+      - name: Rust tests
         run: |
-          APP=$(find dist -name 'Mailane.app' -type d -print -quit)
-          test -n "$APP"
+          if [[ -f src-tauri/Cargo.lock ]]; then cargo test --locked --manifest-path src-tauri/Cargo.toml; else cargo test --manifest-path src-tauri/Cargo.toml; fi
+      - name: Build universal native application
+        run: npm run dist
+      - name: Verify and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP=src-tauri/target/universal-apple-darwin/release/bundle/macos/Mailane.app
+          test -d "$APP"
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Contents/Info.plist")
+          BIN="$APP/Contents/MacOS/$EXEC"
+          lipo -verify_arch arm64 x86_64 "$BIN"
           codesign --verify --deep --strict "$APP"
-          test -n "$(find dist -name '*.dmg' -print -quit)"
-          test -n "$(find dist -name '*.zip' -print -quit)"
-      - name: Launch packaged app and verify renderer and IPC
-        run: |
-          APP=$(find dist -name 'Mailane.app' -type d -print -quit)
-          "$APP/Contents/MacOS/Mailane" --smoke-test
+          # Ensure there is no Electron or Chromium framework in the bundle.
+          test -z "$(find "$APP" \( -iname '*electron*' -o -iname '*chromium*' \) -print -quit)"
+          "$BIN" --smoke-test
+          VERSION=$(node -p 'require("./package.json").version')
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "$GITHUB_REF_NAME" = "v$VERSION"; fi
+          mkdir -p release
+          ditto -c -k --keepParent "$APP" "release/Mailane-$VERSION-universal.zip"
+          # Derive smaller per-architecture builds without compiling again.
+          for ARCH in arm64 x86_64; do
+            TEMP=$(mktemp -d)
+            ditto "$APP" "$TEMP/Mailane.app"
+            lipo "$BIN" -thin "$ARCH" -output "$TEMP/thin"
+            mv "$TEMP/thin" "$TEMP/Mailane.app/Contents/MacOS/$EXEC"
+            chmod +x "$TEMP/Mailane.app/Contents/MacOS/$EXEC"
+            codesign --force --sign - "$TEMP/Mailane.app"
+            codesign --verify --deep --strict "$TEMP/Mailane.app"
+            lipo -verify_arch "$ARCH" "$TEMP/Mailane.app/Contents/MacOS/$EXEC"
+            if [[ "$ARCH" == arm64 ]]; then "$TEMP/Mailane.app/Contents/MacOS/$EXEC" --smoke-test; fi
+            LABEL=$ARCH; if [[ "$ARCH" == x86_64 ]]; then LABEL=x64; fi
+            ditto -c -k --keepParent "$TEMP/Mailane.app" "release/Mailane-$VERSION-$LABEL.zip"
+            rm -rf "$TEMP"
+          done
+          (
+            echo '## Mailane download sizes (actual compressed bytes)'
+            echo '| Package | MB (decimal) |'
+            echo '| --- | ---: |'
+            for FILE in release/*.zip; do
+              BYTES=$(stat -f%z "$FILE")
+              MB=$(awk -v n="$BYTES" 'BEGIN{printf "%.2f",n/1000000}')
+              echo "| $(basename "$FILE") | $MB |"
+              if [[ "$FILE" == *universal.zip && "$BYTES" -gt 8000000 ]]; then
+                echo "::warning::Universal package exceeds the 8 MB target ($MB MB)" >&2
+              fi
+            done
+          ) | tee "$GITHUB_STEP_SUMMARY"
+          (cd release && shasum -a 256 *.zip > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: Mailane-${{ matrix.arch }}
-          path: |
-            dist/*.dmg
-            dist/*.zip
+          name: Mailane-universal
+          path: release/*-universal.zip
           if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mailane-arm64
+          path: release/*-arm64.zip
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mailane-x64
+          path: release/*-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mailane-checksums
+          path: release/SHA256SUMS.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-lockfiles
+          path: |
+            src-tauri/Cargo.lock
+            package-lock.json
+          if-no-files-found: error
+  intel-test:
+    needs: build
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Mailane-universal
+          path: downloads/universal
+      - uses: actions/download-artifact@v4
+        with:
+          name: Mailane-x64
+          path: downloads/x64
+      - name: Native Intel smoke tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for TYPE in universal x64; do
+            ZIP=$(find "downloads/$TYPE" -name '*.zip' -print -quit)
+            test -n "$ZIP"
+            ditto -x -k "$ZIP" "downloads/$TYPE/unpacked"
+            APP="downloads/$TYPE/unpacked/Mailane.app"
+            codesign --verify --deep --strict "$APP"
+            EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Contents/Info.plist")
+            "$APP/Contents/MacOS/$EXEC" --smoke-test
+          done
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, intel-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -66,4 +149,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release/*.dmg release/*.zip --repo "$GITHUB_REPOSITORY" --generate-notes
+          cd release
+          sha256sum -c SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --generate-notes
