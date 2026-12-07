@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::PathBuf, sync::Mutex, time::Duration};
 use tauri::Manager;
-use security_framework::passwords::{delete_generic_password, generic_password, set_generic_password};
+use security_framework::passwords::{delete_generic_password, generic_password, set_generic_password, PasswordOptions};
 type Res<T> = Result<T,String>;
 fn err(e: impl std::fmt::Display)->String{e.to_string().chars().take(500).collect()}
 const SERVICE:&str="com.mailane.desktop.mail.v2";
@@ -39,7 +39,7 @@ fn bucket(id:&str,folder:&str)->String{json!([id,folder]).to_string()}
 fn key(m:&Value)->String{json!([m["accountId"],m["folder"],m["uidValidity"],m["uid"]]).to_string()}
 fn checked_folder(f:&str)->Res<&str>{if f.is_empty()||f.len()>4096||control(f){Err("Invalid mailbox name".into())}else{Ok(f)}}
 fn reference(v:Value)->Res<MessageRef>{let m:MessageRef=serde_json::from_value(v).map_err(|_|"Invalid message reference".to_string())?;checked_folder(&m.folder)?;if m.uid==0||m.uid_validity.parse::<u32>().ok().filter(|x|*x>0).is_none(){return Err("Invalid message UID".into());}Ok(m)}
-fn password(a:&Account)->Res<String>{String::from_utf8(generic_password(SERVICE,&a.id).map_err(|_|"Password not available in macOS Keychain. Edit this account and re-enter it.".to_string())?).map_err(err)}
+fn password(a:&Account)->Res<String>{String::from_utf8(generic_password(PasswordOptions::new_generic_password(SERVICE,&a.id)).map_err(|_|"Password not available in macOS Keychain. Edit this account and re-enter it.".to_string())?).map_err(err)}
 fn same_mailbox(a:&Account,b:&Account)->bool{a.email==b.email&&a.username==b.username&&a.imap_host==b.imap_host&&a.imap_port==b.imap_port}
 fn same_endpoint(a:&Account,b:&Account)->bool{same_mailbox(a,b)&&a.smtp_host==b.smtp_host&&a.smtp_port==b.smtp_port&&a.smtp_secure==b.smtp_secure}
 impl Store{
@@ -82,7 +82,7 @@ impl Store{
                 mail::verify(&a,&p)?;
                 if let Some(o)=&old{if !same_mailbox(&a,o){Self::clear_cache(&mut next,&id);}if let Some(x)=next.accounts.iter_mut().find(|x|x.id==id){*x=a.clone();}}
                 else{next.accounts.push(a.clone());}
-                let previous=if old.is_some(){generic_password(SERVICE,&id).ok()}else{None};
+                let previous=if old.is_some(){generic_password(PasswordOptions::new_generic_password(SERVICE,&id)).ok()}else{None};
                 set_generic_password(SERVICE,&id,p.as_bytes()).map_err(|_|"Could not save password to macOS Keychain".to_string())?;
                 if let Err(e)=self.save(next){if let Some(prev)=previous{let _=set_generic_password(SERVICE,&id,&prev);}else{let _=delete_generic_password(SERVICE,&id);}return Err(e);}
                 Ok(json!(self.data.accounts))
