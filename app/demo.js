@@ -1,0 +1,10 @@
+window.demoMessages=[
+ ['Maya Chen','maya@example.invalid','A few thoughts on the new direction','Hey, I’ve been looking through the latest designs and I think we’re really close. Could we make the navigation a little quieter?','2026-12-07T09:24:00Z','MC',true],
+ ['Studio North','hello@example.invalid','December studio notes','A small update from the studio. This month we’re sharing our favourite projects and a few things we’ve learned along the way.','2026-12-07T08:16:00Z','SN',true],
+ ['Alex Morgan','alex@example.invalid','Re: Friday’s meeting','Thanks for sending this over. Friday works perfectly for me. I’ll bring the updated notes and we can go through them together.','2026-12-06T16:21:00Z','AM',false],
+ ['Linear','updates@example.invalid','Your weekly workspace digest','Here’s what happened in your workspace this week. A handful of projects moved forward and two milestones are coming up.','2026-12-06T12:00:00Z','L',false],
+ ['Oliver James','oliver@example.invalid','Quick question about the files','Could you share the final export when you have a moment? No rush, just want to make sure I have the latest version.','2026-12-05T10:00:00Z','OJ',false],
+ ['Field Notes','notes@example.invalid','A quieter way to work','A collection of ideas on making space for meaningful work. This week: the simple pleasure of doing one thing at a time.','2026-12-04T12:00:00Z','FN',false],
+ ['Sofia Patel','sofia@example.invalid','Coffee next week?','It’s been ages! Let me know if you’re free next week. There’s a new place I’ve been meaning to try.','2026-12-03T15:00:00Z','SP',false],
+ ['Design Weekly','digest@example.invalid','Things worth looking at','A handful of new releases, thoughtful interfaces and independent projects for your reading list.','2026-12-02T12:00:00Z','DW',false]
+].map((x,i)=>({accountId:'demo',folder:'INBOX',uid:i+1,uidValidity:'1',from:x[0],address:x[1],subject:x[2],preview:x[3],body:`Hi there,\n\n${x[3]}\n\nBest,\n${x[0]}`,date:x[4],initials:x[5],unread:x[6],star:i===2}));
