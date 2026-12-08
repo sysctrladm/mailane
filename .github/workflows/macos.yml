@@ -1,5 +1,5 @@
 name: Build macOS
-run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.4.3 - Secure Enclave Touch ID and vault security improvements' }}
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.4.4 - Touch ID modal layering and settings navigation icons' }}
 on:
   push:
     branches: [main]

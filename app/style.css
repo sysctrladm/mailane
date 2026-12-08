@@ -271,3 +271,12 @@ html[data-theme=dark] #modal .popover-choice[aria-pressed=true]{color:#19191b}
 
 /* Native WebKit password masking must not inherit Persian/custom font glyphs. */
 input[type="password"]{font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:normal;font-variant:normal;direction:ltr;text-align:left;}
+
+/* 0.4.4: uniform settings icons and independent, compact vault overlays. */
+.settings-layout{grid-template-columns:180px minmax(0,1fr)}
+.settings-nav .settings-tab{gap:8px;min-height:34px;white-space:nowrap;text-align:left}
+.settings-nav .settings-tab svg{width:16px;height:16px;flex:none;stroke-width:1.65}
+.settings-vault-dialog .vault-form:empty{display:none}
+.settings-vault-dialog .modal-body>svg{width:38px;height:38px;justify-self:center;color:var(--soft)}
+.settings-vault-dialog::backdrop{background:#0005}
+@media(max-width:620px){.settings-layout{grid-template-columns:1fr}}

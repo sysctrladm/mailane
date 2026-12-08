@@ -1,4 +1,4 @@
-# Mailane 0.4.3
+# Mailane 0.4.4
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and a local encrypted credential vault (with optional macOS Keychain). No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, plus a checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
@@ -12,7 +12,7 @@ git pull --ff-only origin main
 git apply --check ~/Downloads/mailane-v042-update.patch
 git apply ~/Downloads/mailane-v042-update.patch
 git add -A
-git commit -m "Mailane v0.4.3 - Secure Enclave Touch ID and vault security improvements"
+git commit -m "Mailane v0.4.4 - Touch ID modal layering and settings navigation icons"
 git push origin main
 ```
 
@@ -20,7 +20,7 @@ Stop if the compatibility check fails. Do not force the patch or overwrite your 
 
 ## Build and install
 
-Releases → Mailane v0.4.3 (or Actions → successful run → `Mailane-v0.4.3-universal`). GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.4.3-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Releases → Mailane v0.4.4 (or Actions → successful run → `Mailane-v0.4.4-universal`). GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.4.4-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
 Successful pushes to `main` (or manual runs on `main`) automatically publish the version after both native architecture tests and DMG verification succeed. The release job verifies the checksum and tags the tested commit without forcing any existing tag. Published versions are skipped, not overwritten. A conflicting unpublished tag or existing draft release requires manual review. An outdated build is skipped if `main` has advanced. Pull requests and tag-triggered builds only test/package. No personal access token is needed; the repository must permit the release job's `contents: write` token and tag creation.
 
@@ -134,3 +134,7 @@ Generate these using your own Apple Developer account and authorized certificate
 ## Secure Enclave in 0.4.3
 
 The native Swift bridge is compiled for each Rust target on the macOS runner. Ad-hoc signing remains supported; optional Developer ID signing is retained for distribution. Old biometric Keychain enrollment is not used for unlock; use your password and enroll again. Old portable backups omit biometric records. Other local processes with access to the hardware-sealed blob may request authentication; do not approve unexpected Touch ID prompts.
+
+## Settings overlays in 0.4.4
+
+Vault actions use a separate native HTML dialog above Settings. Cancel leaves the existing Settings view and scroll position in place; successful operations update only the vault section. Touch ID uses the existing Secure Enclave implementation, with macOS controlling the actual biometric prompt. All Settings categories use matching outline icons.
