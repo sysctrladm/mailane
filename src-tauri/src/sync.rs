@@ -1,4 +1,4 @@
-use crate::{bucket, err, mail, same_mailbox, text, Account, Backend, Prefs, Res, Store};
+use crate::{bucket, err, mail, text, Account, Backend, Prefs, Res, Store};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -206,26 +206,15 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
     }
     {
         let mut store = backend.store.lock().map_err(err)?;
-        store.enforce_vault_lock();
-        let latest = store.account(id)?;
-        if !same_mailbox(&a, &latest)
-            || (a.credential_storage == "vault" && !store.vault.unlocked())
-            || (a.credential_storage == "session" && !store.session_passwords.contains_key(id))
-        {
-            return Err("Account Locked or Changed; Sync Deferred".into());
-        }
+        store.check_mail_snapshot(&a, &password)?;
     }
     let (mut fresh, unseen) = mail::incremental(&a, &password, folder, &old)?;
     let arrived = track_new(&old, &mut fresh, &unseen);
     fresh["syncedAt"] = json!(now());
     let prefs = {
         let mut store = backend.store.lock().map_err(err)?;
-        store.enforce_vault_lock();
-        let latest = store.account(id)?;
-        if a.credential_storage == "vault" && !store.vault.unlocked() {
-            return Err("Credential Vault Locked During Sync".into());
-        }
-        if !same_mailbox(&a, &latest) || store.data.cache.get(&k).unwrap_or(&Value::Null) != &old {
+        store.check_mail_snapshot(&a, &password)?;
+        if store.data.cache.get(&k).unwrap_or(&Value::Null) != &old {
             return Err("Mailbox Changed During Sync; Retry".into());
         }
         let mut next = store.data.clone();

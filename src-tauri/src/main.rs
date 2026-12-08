@@ -149,7 +149,7 @@ struct Prefs {
     cache_body_mib: u64,
     #[serde(default = "sidebar_default")]
     auto_mark_read: bool,
-    #[serde(default = "sidebar_default")]
+    #[serde(default)]
     group_conversations: bool,
     #[serde(default = "vault_timeout")]
     vault_timeout: u64,
@@ -222,7 +222,7 @@ impl Default for Prefs {
         Self {
             cache_body_mib: 64,
             auto_mark_read: true,
-            group_conversations: true,
+            group_conversations: false,
             vault_timeout: 15,
             vault_screen_lock: true,
             debug_logging: false,
@@ -515,6 +515,21 @@ impl Store {
         }
         self.session_passwords.insert(a.id.clone(), p.clone());
         Ok(p)
+    }
+    // Check an already-authorized network request after the blocking call, without
+    // prompting Keychain again. Discard read results after a lock or credential change.
+    fn check_mail_snapshot(&mut self, a: &Account, password: &str) -> Res<()> {
+        self.enforce_vault_lock();
+        let current = self.account(&a.id)?;
+        let valid = same_mailbox(a, &current)
+            && a.credential_storage == current.credential_storage
+            && if a.credential_storage == "vault" {
+                self.vault.get(&a.id).is_ok_and(|p| p.as_str() == password)
+            } else {
+                self.session_passwords.get(&a.id).is_some_and(|p| p.as_str() == password)
+            };
+        if !valid { return Err("Account Locked or Changed; Refresh Mail".into()); }
+        Ok(())
     }
     fn save(&mut self, mut next: Data) -> Res<()> {
         let start = std::time::Instant::now();
@@ -815,16 +830,18 @@ impl Store {
             }
             "conversationHeaders" => {
                 let a = self.account(text(&v, "id"))?;
+                let values = v["ids"].as_array().ok_or("Missing message identifiers")?;
+                if values.len() > 512 { return Err("Too many message identifiers".into()); }
+                let seeds = values.iter().map(|value| value.as_str().filter(|s| s.len() <= 1000).map(str::to_owned).ok_or_else(|| "Invalid message identifier".to_string())).collect::<Res<Vec<_>>>()?;
+                let candidates: Vec<&Value> = self.data.cache.values().flat_map(|mailbox| mailbox["rows"].as_array().into_iter().flatten()).filter(|r| r["accountId"].as_str() == Some(a.id.as_str())).collect();
                 let mut rows = Vec::new();
-                for mailbox in self.data.cache.values() {
-                    for r in mailbox["rows"].as_array().into_iter().flatten() {
-                        if r["accountId"].as_str() != Some(a.id.as_str()) { continue; }
-                        let mut header = serde_json::Map::new();
-                        for k in ["accountId", "folder", "uid", "uidValidity", "from", "address", "subject", "date", "preview", "unread", "star", "messageId", "references", "inReplyTo", "headerVersion"] {
-                            if let Some(value) = r.get(k) { header.insert(k.to_owned(), value.clone()); }
-                        }
-                        rows.push(Value::Object(header));
+                for i in headers::related_indices(&candidates, &seeds) {
+                    let r = candidates[i];
+                    let mut header = serde_json::Map::new();
+                    for k in ["accountId", "folder", "uid", "uidValidity", "from", "address", "subject", "date", "preview", "unread", "star", "messageId", "references", "inReplyTo", "headerVersion"] {
+                        if let Some(value) = r.get(k) { header.insert(k.to_owned(), value.clone()); }
                     }
+                    rows.push(Value::Object(header));
                 }
                 return Ok(json!(rows));
             }
@@ -1071,8 +1088,7 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
             };
             let result = mail::conversation_search(&a,&p,&ids)?;
             let mut store = backend.store.lock().map_err(err)?;
-            store.enforce_vault_lock();
-            if !same_mailbox(&a,&store.account(&a.id)?) || (a.credential_storage == "vault" && !store.vault.unlocked()) || (a.credential_storage == "session" && !store.session_passwords.contains_key(&a.id)) { return Err("Account Locked or Changed".into()); }
+            store.check_mail_snapshot(&a, &p)?;
             return Ok(result);
         }
         if op == "starredPage" || op == "starredCache" {
@@ -1086,11 +1102,11 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
             if backend.smoke { return Err("Network disabled during smoke test".into()); }
             let (a, p) = { let mut s = backend.store.lock().map_err(err)?; let a = s.account(account)?; let p = s.password(&a)?; (a,p) };
             let result = mail::starred_page(&a, &p, &data["cursors"], text(&data,"query"), data["unread"].as_bool().unwrap_or(false))?;
-            let s = backend.store.lock().map_err(err)?;
-            if !same_mailbox(&a, &s.account(&a.id)?) { return Err("Account Changed".into()); }
+            let mut s = backend.store.lock().map_err(err)?;
+            s.check_mail_snapshot(&a, &p)?;
             return Ok(result);
         }
-        if op=="page"{if backend.smoke{return Err("Network disabled during smoke test".into());}let f=checked_folder(text(&data,"folder"))?;let (a,p)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(text(&data,"id"))?;let p=s.password(&a)?;(a,p)};let before=data["before"].as_u64().and_then(|n|u32::try_from(n).ok()).unwrap_or(0);let result=mail::page(&a,&p,f,before,text(&data,"validity"),text(&data,"query"),text(&data,"filter"))?;let s=backend.store.lock().map_err(err)?;if !same_mailbox(&a,&s.account(&a.id)?){return Err("Account Changed".into());}return Ok(result);}
+        if op=="page"{if backend.smoke{return Err("Network disabled during smoke test".into());}let f=checked_folder(text(&data,"folder"))?;let (a,p)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(text(&data,"id"))?;let p=s.password(&a)?;(a,p)};let before=data["before"].as_u64().and_then(|n|u32::try_from(n).ok()).unwrap_or(0);let result=mail::page(&a,&p,f,before,text(&data,"validity"),text(&data,"query"),text(&data,"filter"))?;let mut s=backend.store.lock().map_err(err)?;s.check_mail_snapshot(&a,&p)?;return Ok(result);}
         if op=="bulkAction"{if backend.smoke{return Err("Network disabled during smoke test".into());}let refs=data["messages"].as_array().ok_or("Missing Messages")?;if refs.is_empty()||refs.len()>2000{return Err("Select Between 1 and 2000 Messages".into());}let items=refs.iter().cloned().map(reference).collect::<Res<Vec<_>>>()?;let (a,p)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(&items[0].account_id)?;if items.iter().any(|m|m.account_id!=a.id){return Err("Select Messages From One Account".into());}let p=s.password(&a)?;(a,p)};let action=text(&data,"action");let results=mail::bulk(&a,&p,&items,action,text(&data,"destination"))?;let mut failed=Vec::new();let mut next;let mut s=backend.store.lock().map_err(err)?;if !same_mailbox(&a,&s.account(&a.id)?){return Err("Account Changed; Refresh Mail".into());}next=s.data.clone();for (i,r) in results.into_iter().enumerate(){match r{Ok(dest)=>{let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};Store::patch_row(&mut next,&refs[i],patch,matches!(action,"trash"|"archive"|"junk"|"move"));if let Some(dest)=dest{if let Some(c)=next.cache.get_mut(&bucket(&a.id,&dest)){c["syncedAt"]=Value::Null;}}},Err(_)=>failed.push(i)}}let cache_saved=s.save(next).is_ok();drop(s);sync::badge(&app);return Ok(json!({"failed":failed,"cacheSaved":cache_saved}));}
         if matches!(op.as_str(),"createFolder"|"renameFolder"|"deleteFolder"){
             if backend.smoke{return Err("Network disabled during smoke test".into());}
@@ -1107,20 +1123,20 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
         if matches!(op.as_str(),"read"|"action"|"attachment"|"forwardAttachments"|"send") {
             if backend.smoke{return Err("Network disabled during smoke test".into());}
             let (a,p,m)={let mut store=backend.store.lock().map_err(err)?;let m=if op=="send"{None}else{Some(reference(if op=="read"{data.clone()}else{data["message"].clone()})?)};let a=store.account(if let Some(ref m)=m{&m.account_id}else{text(&data,"id")})?;let p=store.password(&a).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;(a,p,m)};
-            if op=="send"{let (email,accepted,id,raw)=mail::prepare_send(&a,&data["message"])?;let endpoint=delivery::endpoint(&a);{let s=backend.store.lock().map_err(err)?;if !same_endpoint(&a,&s.account(&a.id)?){return Err("Not Sent: Account Changed".into());}delivery::start(&s.db,&id,&a.id,&endpoint,&raw).map_err(|e|format!("Not Sent: {e}"))?;}
+            if op=="send"{let (email,accepted,id,raw)=mail::prepare_send(&a,&data["message"])?;let endpoint=delivery::endpoint(&a);{let mut s=backend.store.lock().map_err(err)?;s.check_mail_snapshot(&a,&p).map_err(|e|format!("Not Sent: {e}"))?;if !same_endpoint(&a,&s.account(&a.id)?){return Err("Not Sent: Account Changed".into());}delivery::start(&s.db,&id,&a.id,&endpoint,&raw).map_err(|e|format!("Not Sent: {e}"))?;}
               let result=mail::submit(&a,&p,&email);let s=backend.store.lock().map_err(err)?;match result{Ok(())=>{let persisted=delivery::finish(&s.db,&id,"accepted").is_ok();return Ok(json!({"accepted":accepted,"rejected":[],"sentCopyPending":persisted,"deliveryRecorded":persisted}));},Err(e)=>{let _=delivery::finish(&s.db,&id,if e.starts_with("Not Sent: "){"failed"}else{"uncertain"});return Err(e);}}}
             let m=m.unwrap();
             if op == "forwardAttachments" {
                 let result = mail::forward_attachments(&a, &p, &m)?;
-                let store = backend.store.lock().map_err(err)?;
-                if !same_mailbox(&a, &store.account(&a.id)?) { return Err("Account Changed".into()); }
+                let mut store = backend.store.lock().map_err(err)?;
+                store.check_mail_snapshot(&a, &p)?;
                 return Ok(result);
             }
-            if op=="attachment"{let index=data["index"].as_u64().ok_or("Invalid attachment")? as usize;let (name,mime,bytes)=mail::attachment(&a,&p,&m,index)?;use base64::Engine;return Ok(json!({"name":name,"mime":mime,"data":base64::engine::general_purpose::STANDARD.encode(bytes)}));}
+            if op=="attachment"{let index=data["index"].as_u64().ok_or("Invalid attachment")? as usize;let (name,mime,bytes)=mail::attachment(&a,&p,&m,index)?;let mut store=backend.store.lock().map_err(err)?;store.check_mail_snapshot(&a,&p)?;use base64::Engine;return Ok(json!({"name":name,"mime":mime,"data":base64::engine::general_purpose::STANDARD.encode(bytes)}));}
             let (patch,moved,remove)=if op=="read"{({let mut v=mail::read(&a,&p,&m)?;v["bodyCachedAt"]=json!(sync::now());v},None,false)}else{let action=text(&data,"action");let moved=mail::action(&a,&p,&m,action,text(&data,"destination"))?;let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};(patch,moved,matches!(action,"archive"|"trash"|"junk"|"move"|"permanentDelete"))};
             let mut store=backend.store.lock().map_err(err)?;
-            if !same_mailbox(&a,&store.account(&a.id)?){return Err("Account Changed; Refresh Mail".into());}
-            let mut next=store.data.clone();Store::patch_row(&mut next,if op=="read"{&data}else{&data["message"]},patch.clone(),remove);if let Some(dest)=moved{if let Some(c)=next.cache.get_mut(&bucket(&a.id,&dest)){c["syncedAt"]=Value::Null;}}store.save(next)?;drop(store);if op=="action"{sync::badge(&app);return Ok(json!(true));}return Ok(patch);
+            if let Err(e)=store.check_mail_snapshot(&a,&p){if op=="action"{return Ok(json!({"cacheSaved":false}));}return Err(e);}
+            let mut next=store.data.clone();Store::patch_row(&mut next,if op=="read"{&data}else{&data["message"]},patch.clone(),remove);if let Some(dest)=moved{if let Some(c)=next.cache.get_mut(&bucket(&a.id,&dest)){c["syncedAt"]=Value::Null;}}let cache_saved=store.save(next).is_ok();drop(store);if op=="action"{sync::badge(&app);return Ok(json!({"cacheSaved":cache_saved}));}return Ok(patch);
         }
         let mut store=if matches!(op.as_str(),"saveAccount"|"removeAccount") {backend.store.try_lock().map_err(|_|"Mailane is busy with another mail operation. Try again when it finishes.".to_string())?}else{backend.store.lock().map_err(|_|"Local store unavailable".to_string())?};
         let result=store.request(&op,data,backend.smoke);if op=="prefs"&&result.is_ok(){backend.diagnostics.configure(&store.data.prefs);}drop(store);
@@ -1541,7 +1557,7 @@ mod tests {
         let p: Prefs =
             serde_json::from_value(json!({"ai":false,"pane":true,"theme":"system"})).unwrap();
         assert!(p.sidebar);
-        assert!(p.group_conversations);
+        assert!(!p.group_conversations);
     }
     #[test]
     fn account_removal_preserves_other_accounts_without_touching_keychain() {

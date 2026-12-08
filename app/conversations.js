@@ -18,9 +18,16 @@ function relatedMessages(anchor,messages){
  const candidates=new Map(messages.filter(m=>m.accountId===anchor.accountId&&!m.draftId).map(m=>[conversationKey(m),m]));candidates.set(conversationKey(anchor),anchor);
  return (groupMessages([...candidates.values()]).find(g=>g.some(m=>conversationKey(m)===conversationKey(anchor)))||[anchor]).sort((a,b)=>(Date.parse(b.date)||0)-(Date.parse(a.date)||0)||conversationKey(a).localeCompare(conversationKey(b)));
 }
-function conversationRows(messages,enabled,collapsed,forceExpanded=false){
- if(!enabled)return messages.map(m=>({m,count:1,first:true,key:conversationKey(m)}));
- return groupMessages(messages).flatMap(group=>{const key=conversationKey(group[0]),closed=!forceExpanded&&collapsed.has(key);return (closed?group.slice(0,1):group).map((m,i)=>({m,count:group.length,first:i===0,key,closed}));});
+function threadKey(group){
+ // The root reference is stable when a new reply becomes the representative.
+ const oldest=[...group].sort((a,b)=>(Date.parse(a.date)||0)-(Date.parse(b.date)||0)||conversationKey(a).localeCompare(conversationKey(b)));
+ const roots=oldest.map(m=>headerIds(m.references)[0]||headerIds(m.inReplyTo)[0]||headerIds(m.messageId)[0]).filter(Boolean);
+ return roots.length?JSON.stringify([oldest[0].accountId,roots[0]]):conversationKey(oldest[0]);
+}
+function conversationRows(messages,enabled,expanded,forceExpanded=false,visible=messages){
+ if(!enabled)return visible.map(m=>({m,count:1,first:true,key:conversationKey(m)}));
+ const match=new Set(visible.map(conversationKey));
+ return groupMessages(messages).flatMap(group=>{const shown=group.filter(m=>match.has(conversationKey(m)));if(!shown.length)return [];const key=threadKey(group),closed=!forceExpanded&&!expanded.has(key);return (closed?shown.slice(0,1):shown).map((m,i)=>({m,count:group.length,first:i===0,key,closed,visibleCount:shown.length}));});
 }
 // Fold only conventional quote blocks/explicit original-message separators, never
 // discard content or guess that similar body text is a duplicate.
@@ -29,4 +36,4 @@ function splitPlainQuotes(value){
  for(const line of lines){if(/^\s*-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}\s*$/i.test(line))original=true;const quoted=original||/^\s*>/.test(line);const last=parts.at(-1);if(last&&last.quoted===quoted)last.lines.push(line);else parts.push({quoted,lines:[line]});}
  return parts.map(({quoted,lines})=>({quoted,text:lines.join('\n')}));
 }
-if(typeof module!=='undefined')module.exports={headerIds,conversationIds,groupMessages,relatedMessages,conversationRows,splitPlainQuotes};
+if(typeof module!=='undefined')module.exports={headerIds,conversationIds,groupMessages,relatedMessages,conversationRows,threadKey,splitPlainQuotes};

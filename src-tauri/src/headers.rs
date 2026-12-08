@@ -103,6 +103,58 @@ pub fn subject(headers: &[MailHeader<'_>]) -> String {
         .to_owned()
 }
 
+// Strict, bounded RFC Message-ID extraction used only for linking cached headers.
+fn ids(value: &str) -> Vec<String> {
+    let mut result = Vec::new();
+    let mut rest = value;
+    while let Some(start) = rest.find('<') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('>') else { break; };
+        let inner = &after[..end];
+        if let Some(nested) = inner.rfind('<') {
+            rest = &after[nested..];
+            continue;
+        }
+        if inner.len() <= 998 && inner.contains('@') && !inner.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            result.push(format!("<{inner}>"));
+            if result.len() >= 256 { break; }
+        }
+        rest = &after[end + 1..];
+    }
+    result
+}
+
+// Traverse exact reply links, not subjects. Only return connected rows to the UI.
+pub fn related_indices(rows: &[&serde_json::Value], seeds: &[String]) -> Vec<usize> {
+    use std::collections::{HashMap, HashSet, VecDeque};
+    let mut links = HashMap::<String, Vec<usize>>::new();
+    let row_ids: Vec<Vec<String>> = rows.iter().enumerate().map(|(i, r)| {
+        let mut keys = ids(r["messageId"].as_str().unwrap_or_default());
+        keys.truncate(1);
+        for field in ["references", "inReplyTo"] {
+            keys.extend(ids(r[field].as_str().unwrap_or_default()));
+        }
+        keys.sort();
+        keys.dedup();
+        for key in &keys { links.entry(key.clone()).or_default().push(i); }
+        keys
+    }).collect();
+    let mut queue: VecDeque<String> = seeds.iter().flat_map(|s| ids(s)).collect();
+    let mut seen_ids = HashSet::new();
+    let mut seen_rows = HashSet::new();
+    while let Some(key) = queue.pop_front() {
+        if !seen_ids.insert(key.clone()) { continue; }
+        if let Some(indices) = links.get(&key) {
+            for &i in indices {
+                if seen_rows.insert(i) { queue.extend(row_ids[i].iter().cloned()); }
+            }
+        }
+    }
+    let mut matches: Vec<_> = seen_rows.into_iter().collect();
+    matches.sort_unstable();
+    matches
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +165,16 @@ mod tests {
     fn adjacent_and_folded_utf8_words() {
         assert_eq!(parse("Subject: RE:=?utf-8?q?=D8=B3=D9=84=D8=A7=D9=85?==?UTF-8?B?2K/ZhtuM2Kc=?=\r\n\r\n"), "RE:سلامدنیا");
         assert_eq!(parse("Subject: RE: =?UTF-8?Q?=D8=B3=D9=84=D8=A7=D9=85?=\r\n\t=?utf-8?q?_=D8=AF=D9=86=DB=8C=D8=A7?=\r\n\r\n"), "RE: سلام دنیا");
+    }
+    #[test]
+    fn cached_links_are_transitive_and_ignore_subject() {
+        use serde_json::json;
+        let a = json!({"messageId":"<a@x>","subject":"Report"});
+        let b = json!({"messageId":"<b@x>","inReplyTo":"<a@x>"});
+        let c = json!({"references":"<b@x> <missing@x>"});
+        let d = json!({"messageId":"<d@x>","subject":"Report"});
+        assert_eq!(related_indices(&[&a,&b,&c,&d], &["<a@x>".into()]), vec![0,1,2]);
+        assert_eq!(related_indices(&[&a,&b,&c,&d], &[]), Vec::<usize>::new());
     }
     #[test]
     fn plain_and_invalid_input() {

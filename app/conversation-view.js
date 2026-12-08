@@ -1,13 +1,13 @@
 'use strict';
 function conversationCurrent(state){return conversation===state&&selected&&id(selected)===state.key&&accountId===state.accountId;}
 function conversationMembers(state,anchor){
- const merged=new Map([...state.headers,...rows,...state.loaded.values()].filter(m=>!state.removed.has(id(m))).map(m=>[id(m),m]));
+ const merged=new Map();for(const m of [...state.headers,...state.loaded.values(),...rows]){const k=id(m);if(!state.removed.has(k))merged.set(k,{...merged.get(k),...m});}
  return relatedMessages(anchor,[...merged.values()]);
 }
 async function startConversation(anchor){
- const state={key:id(anchor),accountId:anchor.accountId,headers:[],loaded:new Map(),removed:new Set(),expanded:new Set([id(anchor)]),pending:new Set(),loading:true,searching:false,scope:'Cached and loaded messages · other folders may contain more replies.'};
+ const state={key:id(anchor),accountId:anchor.accountId,headers:[],loaded:new Map(),removed:new Set(),expanded:new Set([id(anchor)]),pending:new Set(),loading:true,searching:false,quotes:new Map(),scope:'Cached and loaded messages · other folders may contain more replies.'};
  conversation=state;reader();
- try{state.headers=isDemo()?window.demoMessages:(await api.conversationHeaders(anchor.accountId)||[]);}
+ try{state.headers=isDemo()?window.demoMessages:(await api.conversationHeaders(anchor.accountId,relatedMessages(anchor,rows).flatMap(conversationIds))||[]);}
  catch(e){state.scope='Other cached folders could not be loaded.';}
  finally{state.loading=false;if(conversationCurrent(state))reader();}
 }
@@ -16,7 +16,7 @@ async function searchConversationServer(state){
  const ids=[...new Set(conversationMembers(state,selected).flatMap(conversationIds))];
  if(!ids.length){state.scope='No usable Message-ID or reply headers were found.';reader();return;}
  state.searching=true;reader();
- try{if(!await authoriseMailAccount(state.accountId)||!conversationCurrent(state))return;const result=await api.conversationSearch(state.accountId,ids.slice(0,8));if(!conversationCurrent(state))return;state.headers=[...new Map([...state.headers,...(result.rows||[])].map(m=>[id(m),m])).values()];state.scope=`Cached and server results · ${result.foldersSearched||0} folders searched; search is bounded and may not find every reply.`;}
+ try{if(!await authoriseMailAccount(state.accountId)||!conversationCurrent(state))return;const result=await api.conversationSearch(state.accountId,ids.slice(0,8));if(!conversationCurrent(state))return;state.headers=[...new Map([...state.headers,...(result.rows||[])].map(m=>[id(m),m])).values()];state.scope=`Cached and server results · ${result.foldersSearched||0} folders searched${result.failedFolders?` · ${result.failedFolders} failed`:''}${result.limited?' · Search limit reached':''}. Search may not find every reply.`;}
  catch(e){state.scope='Server search could not finish. Cached conversation is still available.';toast(e.message||String(e));}
  finally{state.searching=false;if(conversationCurrent(state))reader();}
 }
@@ -36,11 +36,11 @@ async function conversationMessageAction(state,m,action){
  const moving=action==='archive'||action==='trash';
  if(moving&&!confirm((action==='archive'?'Archive':'Move to Trash')+' this message only?'))return;
  if(action==='trash'&&m.folder===folders.find(f=>f.specialUse==='\\Trash')?.path){toast('Open Trash to permanently delete this message.');return;}
- const key=id(m);state.pending.add(key);reader();
- try{if(!isDemo()){if(!await authoriseMailAccount(m.accountId)||!conversationCurrent(state))return;await api.action(m,action);}if(!conversationCurrent(state))return;
+ const key=id(m);state.pending.add(key);reader();let cacheSaved=true;
+ try{if(!isDemo()){if(!await authoriseMailAccount(m.accountId)||!conversationCurrent(state))return;cacheSaved=(await api.action(m,action))?.cacheSaved!==false;}if(!conversationCurrent(state))return;
   if(moving){state.removed.add(key);state.expanded.delete(key);state.loaded.delete(key);const had=rows.some(x=>id(x)===key);rows=rows.filter(x=>id(x)!==key);if(had){total=Math.max(0,total-1);if(m.unread&&typeof folderStats.unread==='number')folderStats.unread=Math.max(0,folderStats.unread-1);}}
   else{const patch=action==='star'||action==='unstar'?{star:action==='star'}:{unread:action==='unread'};Object.assign(m,patch);state.loaded.set(key,m);for(const row of rows.filter(x=>id(x)===key))Object.assign(row,patch);}
-  await refreshSummaries();if(conversationCurrent(state)){list();updateFolderCount();}toast('Message updated');
+  await refreshSummaries();if(conversationCurrent(state)){list();updateFolderCount();}toast(mailActionFeedback(action,1,0,cacheSaved));
  }catch(e){toast(e.message||String(e));}finally{state.pending.delete(key);if(conversationCurrent(state))reader();}
 }
 function conversationView(anchor){
@@ -50,6 +50,6 @@ function conversationView(anchor){
  header.append(node('span','notice',members.length+' '+(members.length===1?'message':'messages')+' in conversation'),button('Collapse Others',null,()=>{state.expanded=new Set([state.key]);reader();},'outline'));
  if(!isDemo()&&conversationIds(anchor).length){const search=button(state.searching?'Searching…':'Find More Replies','search',()=>searchConversationServer(state),'outline');search.disabled=state.searching||state.loading;header.append(search);}
  root.append(title,header,node('p','conversation-scope',state.loading?'Looking for related cached messages…':state.scope));
- for(const m of members){const key=id(m),open=state.expanded.has(key),card=node('article','conversation-card'),heading=button('',null,()=>expandConversationMessage(state,m),'conversation-card-heading');heading.setAttribute('aria-expanded',String(open));heading.setAttribute('aria-label',(open?'Collapse':'Expand')+' message from '+m.from);const meta=node('span','conversation-meta');meta.append(directional('strong','',m.from||'Unknown Sender'),directional('span','muted',m.folder+' · '+date(m.date)+(m.unread?' · Unread':'')),directional('span','muted',m.subject||''));heading.replaceChildren(avatar(m),meta,icon(open?'down':'chevron'));card.append(heading);if(open){if(key===state.key||m.mimeVersion||m.body!==undefined||isDemo())card.append(renderMessageCard(m,false));else{const p=node('div','conversation-body');p.append(node('p','notice',state.pending.has(key)?'Loading message…':m.readError||'Message body not loaded.'));if(!state.pending.has(key))p.append(button('Load Message',null,()=>{state.expanded.delete(key);expandConversationMessage(state,m);},'outline'));card.append(p);}if(key!==state.key){const actions=node('div','conversation-actions');for(const [label,ic,op] of [[m.unread?'Mark as Read':'Mark as Unread','mail',m.unread?'read':'unread'],[m.star?'Unstar':'Star','star',m.star?'unstar':'star'],['Archive This Message','archive','archive'],['Trash This Message','trash','trash']]){const b=button(label,ic,()=>conversationMessageAction(state,m,op),'outline',true);b.disabled=state.pending.has(key);actions.append(b);}card.append(actions);}}root.append(card);}
+ for(const m of members){const key=id(m),open=state.expanded.has(key),card=node('article','conversation-card'),heading=button('',null,()=>expandConversationMessage(state,m),'conversation-card-heading');heading.setAttribute('aria-expanded',String(open));heading.setAttribute('aria-label',(open?'Collapse':'Expand')+' message from '+m.from);const meta=node('span','conversation-meta');meta.append(directional('strong','',m.from||'Unknown Sender'),directional('span','muted',m.folder+' · '+date(m.date)+(m.unread?' · Unread':'')),directional('span','muted',m.subject||''));heading.replaceChildren(avatar(m),meta,icon(open?'down':'chevron'));card.append(heading);if(open){if(key===state.key||m.mimeVersion||m.body!==undefined||isDemo()){const body=renderMessageCard(m,false);for(const [i,d] of [...body.querySelectorAll('.quoted-content')].entries()){const quoteKey=JSON.stringify([key,i]);d.open=state.quotes.get(quoteKey)===true;d.addEventListener('toggle',()=>{if(d.isConnected)state.quotes.set(quoteKey,d.open);});}card.append(body);}else{const p=node('div','conversation-body');p.append(node('p','notice',state.pending.has(key)?'Loading message…':m.readError||'Message body not loaded.'));if(!state.pending.has(key))p.append(button('Load Message',null,()=>{state.expanded.delete(key);expandConversationMessage(state,m);},'outline'));card.append(p);}if(key!==state.key){const actions=node('div','conversation-actions');for(const [label,ic,op] of [[m.unread?'Mark as Read':'Mark as Unread','mail',m.unread?'read':'unread'],[m.star?'Unstar':'Star','star',m.star?'unstar':'star'],['Archive This Message','archive','archive'],['Trash This Message','trash','trash']]){const b=button(label,ic,()=>conversationMessageAction(state,m,op),'outline',true);b.disabled=state.pending.has(key);actions.append(b);}card.append(actions);}}root.append(card);}
  if(previous?.key===state.key)queueMicrotask(()=>{if(root.isConnected)root.scrollTop=previous.top;});return root;
 }

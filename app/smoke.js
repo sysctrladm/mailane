@@ -55,23 +55,16 @@
   assert(right.width>left.width,'Default reader should be wider than list');
   stage='mail filters';
   const filterLabels=()=>[...document.querySelectorAll('.mail-filter button')].map(b=>b.textContent).join(',');
-  assert(filterLabels()==='All,Unread,New','Expected All, Unread and New filters');
+  assert(filterLabels()==='All,Unread','Expected only All and Unread filters');
   const allCount=rows.length,unreadCount=rows.filter(m=>m.unread).length;
-  const savedStats=folderStats;
-  // Inject an isolated new-mail fixture without touching a server or saved state.
-  try{
-   const newUid=rows[0].uid;folderStats={...savedStats,newUids:[newUid],newCount:1};
-   click('.mail-filter [aria-label="Unread"]');assert(document.querySelectorAll('.message').length===unreadCount,'Unread filter returned incorrect messages');
-   click('.mail-filter [aria-label="New"]');assert(document.querySelectorAll('.message').length===1&&document.querySelector('.message').dataset.key===id(rows[0]),'New filter returned incorrect messages');
-   assert(document.querySelector('.mail-filter [aria-label="New"]').getAttribute('aria-pressed')==='true','New filter selection not exposed');
-   folderStats={...savedStats,newUids:[],newCount:0};list();assert(document.querySelectorAll('.message').length===0,'Empty New filter returned messages');
-   click('.mail-filter [aria-label="All"]');assert(document.querySelectorAll('.message').length===allCount,'All filter did not restore loaded messages');
-  }finally{folderStats=savedStats;newOnly=false;unreadOnly=false;listActions();list();}
+  click('.mail-filter [aria-label="Unread"]');assert(document.querySelectorAll('.message').length===unreadCount,'Unread filter returned incorrect messages');
+  click('.mail-filter [aria-label="All"]');assert(document.querySelectorAll('.message').length===allCount,'All filter did not restore loaded messages');
+  assert(!document.querySelector('.mail-filter button[title]'),'Redundant filter tooltip remains');
   stage='connected mailbox and settings';
   assert(!document.querySelector('.account-trigger .account-unread'),'Toolbar count still present');assert(document.querySelector('.sync-status svg'),'Sync status icon missing');assert(Math.abs(document.querySelector('.rail-settings').getBoundingClientRect().bottom-document.querySelector('.sync-status').getBoundingClientRect().bottom)<1,'Navigation footer alignment differs');assert(document.querySelector('#count').textContent.includes('Unread'),'Folder unread count missing');
   const sidebarHandle=document.querySelector('.resize-handle[data-target=sidebar]'),sideBefore=document.querySelector('#sidebar').getBoundingClientRect().width;sidebarHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));assert(document.querySelector('#sidebar').getBoundingClientRect().width>sideBefore,'Sidebar resizing failed');await setPref({sidebar_width:null});
   settings();click('.account-buttons button[aria-label="Remove"]');assert(document.querySelector('.credential-cleanup input').checked,'Keychain cleanup not selected by default');click('.modal-foot button[aria-label="Cancel"]');
-  stage='custom shortcut recording';click('.settings-tab[aria-label="Keyboard Shortcuts"]');const first=document.querySelector('.shortcut-key');first.click();const record=document.querySelector('.shortcut-record');record.dispatchEvent(new KeyboardEvent('keydown',{key:'n',code:'KeyN',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));for(let i=0;i<30&&document.querySelector('.shortcut-record');i++)await wait(100);assert((await window.mailAPI.state()).prefs.shortcuts.compose==='Meta+Shift+KeyN','Shortcut did not persist');await setPref({shortcuts:{}});document.querySelector('#modal').close();
+  stage='custom shortcut recording';click('.settings-tab[aria-label="Keyboard Shortcuts"]');assert(!document.querySelector('.shortcut-search'),'Shortcut search still present');const first=document.querySelector('.shortcut-key');first.click();const record=document.querySelector('.shortcut-record');record.dispatchEvent(new KeyboardEvent('keydown',{key:'n',code:'KeyN',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));for(let i=0;i<30&&document.querySelector('.shortcut-record');i++)await wait(100);assert((await window.mailAPI.state()).prefs.shortcuts.compose==='Meta+Shift+KeyN','Shortcut did not persist');await setPref({shortcuts:{}});document.querySelector('#modal').close();
   click('.account-trigger');assert(!document.querySelector('.account-menu').hidden,'Account menu failed');assert(document.querySelectorAll('.account-option').length===2,'Account switch options missing');assert(document.querySelectorAll('.account-option.current-account[aria-current="true"]').length===1&&document.querySelector('.account-active-label')?.textContent==='Active','Active account styling missing');assert(!document.querySelector('.account-option>svg'),'Unexpected account tick icon');click('.account-menu .account-add');assert(document.querySelector('input[name="email"]'),'Add Account missing');document.querySelector('#modal').close();
   click('.sidebar-toggle');assert(document.querySelector('#sidebar').hidden,'Sidebar failed to hide');click('.sidebar-toggle');assert(!document.querySelector('#sidebar').hidden,'Sidebar failed to show');
   stage='multi-selection and delete safety';
@@ -93,15 +86,16 @@
    const unrelated={...rows[2],messageId:'<unrelated@example.invalid>',subject:'سلام'};
    rows=[first,unrelated,second];total=rows.length;await setPref({group_conversations:true});
    assert(document.querySelectorAll('.thread-toggle').length===1,'Related messages were not grouped, or unrelated mail joined');
-   click('.thread-toggle');assert(document.querySelectorAll('.message').length===2,'Conversation collapse failed');
+   assert(document.querySelectorAll('.message').length===2,'Conversation should initially be collapsed');assert(document.querySelector('.message-row > .thread-toggle + .message'),'Conversation control must be inline');
    click('.thread-toggle');assert(document.querySelectorAll('.message').length===3,'Conversation expansion failed');
+   click('.thread-toggle');assert(document.querySelectorAll('.message').length===2,'Conversation collapse failed');
    await openMessage(first);await wait(50);assert(document.querySelectorAll('.conversation-card').length===2,'Conversation included unrelated mail or lost a reply');
    assert(document.querySelector('.quoted-content')&&!document.querySelector('.quoted-content').open,'Quoted text was not folded');
    const closed=document.querySelector('.conversation-card-heading[aria-expanded="false"]');assert(closed,'Earlier reply should initially be collapsed');closed.click();assert(document.querySelectorAll('.conversation-card-heading[aria-expanded="true"]').length===2,'Earlier reply did not expand');
    click('.reader-tools button[aria-label="Close Conversation"]');assert(document.querySelector('.reader-body'),'Single message view was not restored');
-   await setPref({group_conversations:false});assert(!document.querySelector('.thread-toggle'),'Thread preference did not disable grouping');
-   assert((await window.mailAPI.state()).prefs.group_conversations===false,'Thread preference did not persist');await setPref({group_conversations:true});
-  }finally{rows=originalRows;folderStats=originalStats;total=originalTotal;conversation=null;selected=null;collapsedThreads.clear();render();}
+   settings('Appearance');const viewSelect=document.querySelector('[aria-label="Message List View"]');assert(viewSelect?.value==='conversation','Message list view selector missing');viewSelect.value='normal';viewSelect.dispatchEvent(new Event('change'));for(let i=0;i<30&&(await window.mailAPI.state()).prefs.group_conversations;i++)await wait(100);assert(!document.querySelector('.thread-toggle'),'Thread preference did not disable grouping');document.querySelector('#modal').close();
+   assert((await window.mailAPI.state()).prefs.group_conversations===false,'Thread preference did not persist');await setPref({group_conversations:false});
+  }finally{rows=originalRows;folderStats=originalStats;total=originalTotal;conversation=null;selected=null;expandedThreads.clear();render();}
   stage='diagnostics';settings('Diagnostics');
   assert(!document.querySelector('.diagnostic-log'),'Log viewer should not be embedded in Settings');
   assert(!document.querySelector('.settings-tab[aria-label="Optional Assistance"]'),'Optional Assistance still visible');

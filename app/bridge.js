@@ -17,7 +17,7 @@ if (window.__TAURI__?.core?.invoke) {
     diagnostics: (op, event) => window.__TAURI__.core.invoke('diagnostics_request',{op,event:event||''}),
     signature: (id, signature, replies, enabled=true) => call('signature', {id, signature, replies, enabled}),
     deliverySummary: id => call('deliverySummary',{id}),
-    conversationHeaders: id => call('conversationHeaders',{id}),
+    conversationHeaders: (id,ids=[]) => call('conversationHeaders',{id,ids:[...new Set(ids)].slice(0,512)}),
     conversationSearch: (id,ids) => call('conversationSearch',{id,ids}),
     starredCache: id => call('starredCache',{id}),
     starredPage: (id,cursors,query,unread) => call('starredPage',{id,cursors,query,unread}),

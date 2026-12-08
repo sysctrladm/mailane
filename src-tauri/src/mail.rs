@@ -603,21 +603,24 @@ pub fn conversation_search(a: &Account, p: &str, ids: &[String]) -> Res<Value> {
         });
         let mut rows = Vec::new();
         let mut searched = 0;
+        let mut failed = 0;
+        let mut limited = folders.len() > 12;
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         for f in folders.into_iter().take(12) {
-            if rows.len() >= 240 || std::time::Instant::now() >= deadline { break; }
-            let Some(folder) = f["path"].as_str() else { continue };
-            if crate::checked_folder(folder).is_err() { continue; }
-            let Ok(mailbox) = s.examine(folder) else { continue };
-            let Some(validity) = mailbox.uid_validity.map(|n| n.to_string()) else { continue };
-            let Ok(matches) = s.uid_search(&terms) else { continue };
+            if rows.len() >= 240 || std::time::Instant::now() >= deadline { limited = true; break; }
+            let Some(folder) = f["path"].as_str() else { failed += 1; continue };
+            if crate::checked_folder(folder).is_err() { failed += 1; continue; }
+            let Ok(mailbox) = s.examine(folder) else { failed += 1; continue };
+            let Some(validity) = mailbox.uid_validity.map(|n| n.to_string()) else { failed += 1; continue };
+            let Ok(matches) = s.uid_search(&terms) else { failed += 1; continue };
             searched += 1;
             let mut uids: Vec<u32> = matches.into_iter().collect();
             uids.sort_unstable_by(|a,b| b.cmp(a));
+            if uids.len() > 80.min(240-rows.len()) { limited = true; }
             uids.truncate(80.min(240-rows.len()));
             if uids.is_empty() { continue; }
             let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-            let Ok(messages) = s.uid_fetch(set, "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])") else { continue };
+            let Ok(messages) = s.uid_fetch(set, "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])") else { failed += 1; searched -= 1; continue };
             for m in messages.iter() {
                 let Some(uid) = m.uid else { continue };
                 if !uids.contains(&uid) || m.flags().contains(&Flag::Deleted) { continue; }
@@ -626,7 +629,7 @@ pub fn conversation_search(a: &Account, p: &str, ids: &[String]) -> Res<Value> {
                 rows.push(json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":crate::headers::subject(&h),"date":m.internal_date().map(|d|d.to_rfc3339()).unwrap_or_default(),"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default(),"references":h.get_first_value("References").unwrap_or_default(),"inReplyTo":h.get_first_value("In-Reply-To").unwrap_or_default(),"headerVersion":crate::headers::VERSION,"unread":!m.flags().contains(&Flag::Seen),"star":m.flags().contains(&Flag::Flagged)}));
             }
         }
-        Ok(json!({"rows":rows,"foldersSearched":searched}))
+        Ok(json!({"rows":rows,"foldersSearched":searched,"failedFolders":failed,"limited":limited}))
     })
 }
 fn conversation_criteria(ids: &[String]) -> Res<String> {
