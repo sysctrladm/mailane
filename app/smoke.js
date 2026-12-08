@@ -53,7 +53,22 @@
   const left=document.querySelector('#workspace').getBoundingClientRect(),right=document.querySelector('#reader').getBoundingClientRect();
   assert(Math.abs(left.top-right.top)<1&&Math.abs(left.bottom-right.bottom)<1,'Panel alignment failed');
   assert(right.width>left.width,'Default reader should be wider than list');
-  assert(document.querySelectorAll('.mail-filter button').length===2,'Expected All and Unread only');assert(!document.querySelector('.account-trigger .account-unread'),'Toolbar count still present');assert(document.querySelector('.sync-status svg'),'Sync status icon missing');assert(Math.abs(document.querySelector('.rail-settings').getBoundingClientRect().bottom-document.querySelector('.sync-status').getBoundingClientRect().bottom)<1,'Navigation footer alignment differs');assert(document.querySelector('#count').textContent.includes('Unread'),'Folder unread count missing');
+  stage='mail filters';
+  const filterLabels=()=>[...document.querySelectorAll('.mail-filter button')].map(b=>b.textContent).join(',');
+  assert(filterLabels()==='All,Unread,New','Expected All, Unread and New filters');
+  const allCount=rows.length,unreadCount=rows.filter(m=>m.unread).length;
+  const savedStats=folderStats;
+  // Inject an isolated new-mail fixture without touching a server or saved state.
+  try{
+   const newUid=rows[0].uid;folderStats={...savedStats,newUids:[newUid],newCount:1};
+   click('.mail-filter [aria-label="Unread"]');assert(document.querySelectorAll('.message').length===unreadCount,'Unread filter returned incorrect messages');
+   click('.mail-filter [aria-label="New"]');assert(document.querySelectorAll('.message').length===1&&document.querySelector('.message').dataset.key===id(rows[0]),'New filter returned incorrect messages');
+   assert(document.querySelector('.mail-filter [aria-label="New"]').getAttribute('aria-pressed')==='true','New filter selection not exposed');
+   folderStats={...savedStats,newUids:[],newCount:0};list();assert(document.querySelectorAll('.message').length===0,'Empty New filter returned messages');
+   click('.mail-filter [aria-label="All"]');assert(document.querySelectorAll('.message').length===allCount,'All filter did not restore loaded messages');
+  }finally{folderStats=savedStats;newOnly=false;unreadOnly=false;listActions();list();}
+  stage='connected mailbox and settings';
+  assert(!document.querySelector('.account-trigger .account-unread'),'Toolbar count still present');assert(document.querySelector('.sync-status svg'),'Sync status icon missing');assert(Math.abs(document.querySelector('.rail-settings').getBoundingClientRect().bottom-document.querySelector('.sync-status').getBoundingClientRect().bottom)<1,'Navigation footer alignment differs');assert(document.querySelector('#count').textContent.includes('Unread'),'Folder unread count missing');
   const sidebarHandle=document.querySelector('.resize-handle[data-target=sidebar]'),sideBefore=document.querySelector('#sidebar').getBoundingClientRect().width;sidebarHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));assert(document.querySelector('#sidebar').getBoundingClientRect().width>sideBefore,'Sidebar resizing failed');await setPref({sidebar_width:null});
   settings();click('.account-buttons button[aria-label="Remove"]');assert(document.querySelector('.credential-cleanup input').checked,'Keychain cleanup not selected by default');click('.modal-foot button[aria-label="Cancel"]');
   stage='custom shortcut recording';click('.settings-tab[aria-label="Keyboard Shortcuts"]');const first=document.querySelector('.shortcut-key');first.click();const record=document.querySelector('.shortcut-record');record.dispatchEvent(new KeyboardEvent('keydown',{key:'n',code:'KeyN',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));for(let i=0;i<30&&document.querySelector('.shortcut-record');i++)await wait(100);assert((await window.mailAPI.state()).prefs.shortcuts.compose==='Meta+Shift+KeyN','Shortcut did not persist');await setPref({shortcuts:{}});document.querySelector('#modal').close();
@@ -166,5 +181,5 @@
   let saved=false;for(let i=0;i<40;i++){const p=(await window.mailAPI.state()).prefs;if(p.pane===false&&p.sidebar===true){saved=true;break;}await wait(100);}assert(saved,'Preferences were not saved');
   assert(document.querySelector('#rail img.logo')===logo&&logo.naturalWidth>0,'Logo changed');
   await invoke('smoke_finish',{error:null});
- }catch(e){await invoke('smoke_finish',{error:stage+': '+String(e.stack||e.message||e)});}
+ }catch(e){await invoke('smoke_finish',{error:stage+': '+String(e.message||e)+(e.stack?'\n'+e.stack:'')});}
 })();
