@@ -1,4 +1,4 @@
-# Mailane 0.4.5
+# Mailane 0.4.6
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and a local encrypted credential vault (with optional macOS Keychain). No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, with an internal CI checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
@@ -12,7 +12,7 @@ git pull --ff-only origin main
 git apply --check ~/Downloads/mailane-v045-update.patch
 git apply ~/Downloads/mailane-v045-update.patch
 git add -A
-git commit -m "Mailane v0.4.5 - Single Touch ID verification and consistent settings layout"
+git commit -m "Mailane v0.4.6 - Fixed settings layout and inline Touch ID unlock"
 git push origin main
 ```
 
@@ -20,7 +20,7 @@ Stop if the compatibility check fails. Do not force the patch or overwrite your 
 
 ## Build and install
 
-Releases → Mailane v0.4.5 (or Actions → successful run → `Mailane-v0.4.5-universal`). GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.4.5-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Releases → Mailane v0.4.6 (or Actions → successful run → `Mailane-v0.4.6-universal`). GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.4.6-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
 Successful pushes to `main` (or manual runs on `main`) automatically publish the version after both native architecture tests and DMG verification succeed. The release job verifies the checksum and tags the tested commit without forcing any existing tag. Published versions are skipped, not overwritten. A conflicting unpublished tag or existing draft release requires manual review. An outdated build is skipped if `main` has advanced. Pull requests and tag-triggered builds only test/package. No personal access token is needed; the repository must permit the release job's `contents: write` token and tag creation.
 
@@ -141,3 +141,6 @@ Vault actions use a separate native HTML dialog above Settings. Cancel leaves th
 
 ## 0.4.5: Settings sizing and single-prompt enrollment
 Settings opens at 900 × 650 CSS pixels, clamped to the available main window. Resize using the lower-right grip (arrow keys when focused; double-click resets). Only the content pane scrolls, and the chosen dimensions persist locally. Authentication overlays remain compact. Touch ID enrollment now wraps using an ephemeral software private key and the enclave public key, and verifies the actual private-key unwrap before committing the enrollment. Existing records remain compatible. The intended single-prompt behavior requires physical Mac verification. Release publishing still checks SHA-256 internally but uploads only the universal DMG. Existing releases are not changed.
+
+## 0.4.6: Fixed Settings and inline biometric unlock
+Settings uses a fixed 900 × 650 CSS-pixel target, constrained by the main window; previous manual size preferences are ignored. Only the content pane scrolls. The Settings icon and sync status share an aligned footer baseline. Vault unlock dialogs offer a compact fingerprint button inside the password field when Touch ID is enrolled and available. Password unlock remains independent; native biometric behavior still needs physical verification.

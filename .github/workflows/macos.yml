@@ -1,5 +1,5 @@
 name: Build macOS
-run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.4.5 - Single Touch ID verification and consistent settings layout' }}
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.4.6 - Fixed settings layout and inline Touch ID unlock' }}
 on:
   push:
     branches: [main]

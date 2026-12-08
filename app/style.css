@@ -248,7 +248,6 @@ html[data-theme=dark] #modal .popover-choice[aria-pressed=true]{color:#19191b}
 .account-vault-dialog .modal-body{padding:14px 22px 6px}
 .account-vault-dialog .vault-form .field{margin:0;min-width:0}
 .account-vault-dialog .account-vault-footer{margin:0;padding:12px 22px 17px;border-top:1px solid var(--line)}
-.account-vault-dialog .account-vault-touch{width:100%;margin:6px 0 14px}
 .account-vault-dialog button{min-height:36px}
 
 /* Compact vault dialogs: intrinsic height, no reserved empty error row. */
@@ -266,7 +265,6 @@ html[data-theme=dark] #modal .popover-choice[aria-pressed=true]{color:#19191b}
 .account-vault-dialog .modal-head{padding:14px 18px 12px}
 .account-vault-dialog .modal-body{padding:14px 18px;display:grid;gap:12px}
 .account-vault-dialog .account-vault-footer{padding:12px 18px}
-.account-vault-dialog .account-vault-touch{margin:0}
 .settings-tab svg{width:15px;height:15px;flex:none}
 
 /* Native WebKit password masking must not inherit Persian/custom font glyphs. */
@@ -282,7 +280,7 @@ input[type="password"]{font-family:-apple-system,BlinkMacSystemFont,system-ui,sa
 @media(max-width:620px){.settings-layout{grid-template-columns:1fr}}
 
 /* 0.4.5 — stable Settings shell with an independent content scroller. */
-#modal.settings-dialog{width:var(--settings-width,900px);height:var(--settings-height,650px);max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);overflow:hidden}
+#modal.settings-dialog{width:900px;height:650px;max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);overflow:hidden}
 #modal.settings-dialog #modal-content{height:100%;max-height:100%;min-height:0;overflow:hidden}
 #modal.settings-dialog .modal-body{flex:1 1 0;min-height:0;overflow:hidden;padding:0}
 #modal.settings-dialog .settings-layout{height:100%;min-height:0;grid-template-columns:190px minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:0}
@@ -290,7 +288,19 @@ input[type="password"]{font-family:-apple-system,BlinkMacSystemFont,system-ui,sa
 #modal.settings-dialog .settings-section{min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:14px 22px 20px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 #modal.settings-dialog .settings-section::-webkit-scrollbar{width:8px}
 #modal.settings-dialog .settings-section::-webkit-scrollbar-thumb{background:var(--line);border:2px solid var(--card);border-radius:8px}
-#modal.settings-dialog .settings-footer{position:relative;flex:none;padding-right:32px}
-#modal.settings-dialog .settings-resize{position:absolute;right:2px;bottom:2px;width:23px;height:23px;min-height:23px;padding:0;border:0;border-radius:4px;cursor:nwse-resize;touch-action:none;background:transparent}
-.settings-resize::after{content:'';width:11px;height:11px;background:linear-gradient(135deg,transparent 44%,var(--muted) 45%,var(--muted) 52%,transparent 53%,transparent 68%,var(--muted) 69%,var(--muted) 76%,transparent 77%);opacity:.8}
+#modal.settings-dialog .settings-footer{flex:none}
 @media(max-width:800px){#modal.settings-dialog .settings-layout{grid-template-columns:158px minmax(0,1fr)}#modal.settings-dialog .settings-section{padding:12px 14px 16px}#modal.settings-dialog .settings-nav .settings-tab{white-space:normal;overflow-wrap:anywhere}#modal.settings-dialog .setting{flex-wrap:wrap}#modal.settings-dialog .setting>div:first-child{min-width:0;flex:1 1 160px}}
+
+/* 0.4.6 — align the two navigation footer controls and keep their baseline stable. */
+#rail,#sidebar{padding-bottom:6px}
+#rail .rail-settings,#sidebar .sync-status{height:32px;min-height:32px;flex:0 0 32px;align-items:center}
+#rail .rail-settings{margin-top:0;margin-bottom:0}
+#sidebar .sync-status{margin-top:0;margin-bottom:0;padding:0 5px}
+/* Fixed-size Settings; the viewport max dimensions still protect smaller windows. */
+#modal.settings-dialog{resize:none}
+/* Inline Touch ID action: real password input, independent keyboard-accessible button. */
+.vault-password-control{position:relative;min-width:0}
+.vault-password-control input[type="password"]{display:block;width:100%;padding-right:45px}
+.account-vault-dialog .vault-touch-inline{position:absolute;top:3px;right:3px;bottom:3px;width:35px;height:auto;min-height:0;padding:0;border-radius:5px;color:var(--soft)}
+.vault-touch-inline::before{content:'';position:absolute;left:0;top:5px;bottom:5px;width:1px;background:var(--line)}
+.vault-touch-inline svg{width:21px;height:21px;stroke-width:1.6}

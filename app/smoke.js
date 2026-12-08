@@ -34,7 +34,7 @@
   stage='stable settings shell';
   settings('About');const initialSettingsRect=document.querySelector('#modal').getBoundingClientRect();
   for(const [name] of settingsNavigation){settings(name);const r=document.querySelector('#modal').getBoundingClientRect();assert(Math.abs(r.width-initialSettingsRect.width)<1&&Math.abs(r.height-initialSettingsRect.height)<1,'Settings size changed between tabs: '+name);}
-  assert(getComputedStyle(document.querySelector('.settings-section')).overflowY==='auto','Settings content must scroll independently');
+  assert(getComputedStyle(document.querySelector('.settings-section')).overflowY==='auto','Settings content must scroll independently');assert(!document.querySelector('.settings-resize'),'Settings resize grip remains');
   document.querySelector('#modal').close();
   stage='credential vault';
   const initialVault=await api.vault('status');assert(!initialVault.exists&&!initialVault.unlocked,'Unexpected vault at first launch');
@@ -53,7 +53,7 @@
   const left=document.querySelector('#workspace').getBoundingClientRect(),right=document.querySelector('#reader').getBoundingClientRect();
   assert(Math.abs(left.top-right.top)<1&&Math.abs(left.bottom-right.bottom)<1,'Panel alignment failed');
   assert(right.width>left.width,'Default reader should be wider than list');
-  assert(document.querySelectorAll('.mail-filter button').length===2,'Expected All and Unread only');assert(!document.querySelector('.account-trigger .account-unread'),'Toolbar count still present');assert(document.querySelector('.sync-status svg'),'Sync status icon missing');assert(document.querySelector('#count').textContent.includes('Unread'),'Folder unread count missing');
+  assert(document.querySelectorAll('.mail-filter button').length===2,'Expected All and Unread only');assert(!document.querySelector('.account-trigger .account-unread'),'Toolbar count still present');assert(document.querySelector('.sync-status svg'),'Sync status icon missing');assert(Math.abs(document.querySelector('.rail-settings').getBoundingClientRect().bottom-document.querySelector('.sync-status').getBoundingClientRect().bottom)<1,'Navigation footer alignment differs');assert(document.querySelector('#count').textContent.includes('Unread'),'Folder unread count missing');
   const sidebarHandle=document.querySelector('.resize-handle[data-target=sidebar]'),sideBefore=document.querySelector('#sidebar').getBoundingClientRect().width;sidebarHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));assert(document.querySelector('#sidebar').getBoundingClientRect().width>sideBefore,'Sidebar resizing failed');await setPref({sidebar_width:null});
   settings();click('.account-buttons button[aria-label="Remove"]');assert(document.querySelector('.credential-cleanup input').checked,'Keychain cleanup not selected by default');click('.modal-foot button[aria-label="Cancel"]');
   stage='custom shortcut recording';click('.settings-tab[aria-label="Keyboard Shortcuts"]');const first=document.querySelector('.shortcut-key');first.click();const record=document.querySelector('.shortcut-record');record.dispatchEvent(new KeyboardEvent('keydown',{key:'n',code:'KeyN',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));for(let i=0;i<30&&document.querySelector('.shortcut-record');i++)await wait(100);assert((await window.mailAPI.state()).prefs.shortcuts.compose==='Meta+Shift+KeyN','Shortcut did not persist');await setPref({shortcuts:{}});document.querySelector('#modal').close();
