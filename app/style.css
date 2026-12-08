@@ -175,8 +175,47 @@ html[data-theme=dark]{--popover-shadow:0 10px 32px #00000070,0 2px 6px #00000025
 #modal .palette-popup .palette-choice{width:100%;min-width:0;min-height:0!important;height:24px!important;aspect-ratio:1;max-width:100%;padding:0!important;border:1px solid #8886;border-radius:5px;display:block}
 .palette-choice[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:1px}
 .palette-label{font-size:11px;color:var(--muted)}.palette-more{position:relative;display:flex;align-items:center;justify-content:space-between;padding:4px 2px;cursor:pointer;font-size:12px}.palette-more .custom-color{width:27px!important;height:23px!important;min-height:23px!important;padding:1px!important;cursor:pointer}.palette-reset{width:100%;font-size:12px;text-align:left;border-top:1px solid var(--line)}
-.message-check{display:none;flex:none;border:1px solid var(--muted);border-radius:4px;width:16px;height:16px;line-height:14px;text-align:center;font-size:11px}.message:hover .message-check,.message:focus-visible .message-check,.message[data-bulk=true] .message-check{display:block}.message[data-bulk=true] .message-check{background:var(--ink);color:var(--card)}#messages:has(.message[data-bulk=true]) .message-check{display:block}.bulk-toolbar{display:flex;flex-wrap:wrap;gap:5px;padding:6px;justify-content:center}.bulk-toolbar button{font-size:11px;min-height:27px;padding:4px 6px}.bulk-count{font-size:12px;font-weight:600}#list-actions:has(.bulk-count){flex-wrap:wrap}.select-all{font-size:11px;white-space:nowrap}.diagnostic-log{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.5 ui-monospace,monospace;max-height:300px;overflow:auto;background:var(--bg);padding:10px;border:1px solid var(--line);border-radius:8px}.diagnostic-actions{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
-
-
-#modal .editor-popover.choice-popup .popover-choice{min-height:25px!important;height:25px!important;line-height:17px;padding:3px 7px}
-#modal .editor-popover.palette-popup .palette-reset{min-height:25px!important;height:25px!important;padding:3px 2px}
+/* 0.3.0: one contextual toolbar, stable selection geometry and matching log controls. */
+.message-leading{position:relative;display:grid;place-items:center;flex:none;align-self:flex-start}
+.compact .message-leading{align-self:center}
+.message-leading .avatar,.message-check{grid-area:1/1}
+.message-check{display:grid;place-items:center;visibility:hidden;opacity:0;width:17px;height:17px;border:1px solid var(--muted);border-radius:4px;font-size:11px;line-height:1;cursor:pointer;background:var(--card);color:var(--ink)}
+.message:hover .message-leading .avatar,.message:focus-visible .message-leading .avatar,#messages:has(.message[data-bulk=true]) .message-leading .avatar{visibility:hidden}
+.message:hover .message-check,.message:focus-visible .message-check,#messages:has(.message[data-bulk=true]) .message-check{visibility:visible;opacity:1}
+.message[data-bulk=true] .message-check{background:var(--ink);border-color:var(--ink);color:var(--card)}
+.listhead{flex:none;min-height:38px;height:auto;padding:5px 8px}
+#list-actions{width:100%;min-width:0;justify-content:space-between;gap:4px}
+#list-actions.selecting{display:block}
+.bulk-toolbar{display:flex;align-items:center;gap:2px;width:100%;min-width:0;white-space:nowrap}
+.bulk-count{flex:1;min-width:0;font-size:11px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis}
+.listhead .bulk-action{flex:none;width:25px;height:27px;min-height:27px;padding:0;border-radius:5px;color:var(--soft)}
+.listhead .bulk-action svg{width:16px;height:16px}
+.listhead .bulk-action:hover{color:var(--ink)}
+.listhead .bulk-clear{margin-left:2px;border-left:1px solid var(--line);border-radius:0 5px 5px 0}
+.select-all{font-size:11px;white-space:nowrap}
+.bulk-more-menu{position:fixed;z-index:30;width:174px;max-height:calc(100vh - 16px);overflow:auto;display:grid;gap:2px;padding:5px!important}
+.bulk-more-menu .bulk-menu-item{justify-content:flex-start;text-align:left;font-size:12px;min-height:30px;padding:5px 8px;gap:7px}
+.bulk-more-menu svg{width:16px;height:16px}
+.diagnostic-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:16px 0 20px}
+.diagnostic-actions button,.diagnostic-view-header button{min-height:32px;font-size:12px;padding:6px 9px;gap:6px}
+.diagnostic-actions svg{width:16px;height:16px}
+.diagnostic-viewer{display:grid;gap:9px;min-width:0}
+.diagnostic-view-header{display:flex;align-items:center;gap:8px;min-width:0}
+.diagnostic-view-header h3{margin:0;font-size:13px}
+.diagnostic-count{margin-left:auto;color:var(--muted);font-size:11px;white-space:nowrap}
+.diagnostic-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(106px,auto);gap:8px;align-items:center;min-width:0}
+.diagnostic-search,.diagnostic-filters select{height:34px;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:12px;color:var(--ink)}
+.diagnostic-search{display:flex;align-items:center;padding:0 9px;gap:7px}
+.diagnostic-search svg{width:15px;height:15px;color:var(--muted)}
+.diagnostic-search input{width:100%;min-width:0;background:transparent;border:0;outline:none;box-shadow:none;padding:0;height:100%;font:inherit;appearance:none;-webkit-appearance:none}
+.diagnostic-search input:focus-visible{outline:none}
+.diagnostic-search:focus-within,.diagnostic-filters select:focus-visible{outline:1px solid var(--accent);outline-offset:1px}
+.diagnostic-filters select{appearance:none;-webkit-appearance:none;padding:0 28px 0 10px;background-image:url('chevron.svg');background-position:right 9px center;background-repeat:no-repeat;background-size:12px}
+html[data-theme=dark] .diagnostic-filters select{background-image:url('chevron-dark.svg')}
+.diagnostic-log{min-height:104px;max-height:260px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.diagnostic-empty{min-height:102px;display:grid;justify-items:center;align-content:center;gap:5px;padding:12px;text-align:center;color:var(--muted);font-size:11px}
+.diagnostic-empty svg{width:20px;height:20px}.diagnostic-empty strong{font-size:12px;color:var(--soft);font-weight:600}
+.diagnostic-entries{margin:0;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.65 ui-monospace,monospace}
+.diagnostic-help{margin:0;color:var(--muted);font-size:11px;line-height:1.5}
+@media(max-width:380px){.diagnostic-filters{grid-template-columns:minmax(0,1fr)}}
+.listhead .bulk-action:focus-visible,.diagnostic-log:focus-visible{outline:1px solid var(--accent);outline-offset:1px}

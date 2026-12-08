@@ -1,18 +1,18 @@
-# Mailane 0.2.9
+# Mailane 0.3.0
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and macOS Keychain. No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, plus a checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
 ## Update (Git only)
 
-Save `mailane-v0.2.9-rebased.patch` to Downloads. From the existing v0.2.9 popover update (e917834), commit or back up any other changes, then:
+Save `mailane-v0.3.0-cleanup.patch` to Downloads. From the existing merged v0.2.9 diagnostics update, commit or back up any other changes, then:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git apply --check ~/Downloads/mailane-v0.2.9-rebased.patch
-git apply ~/Downloads/mailane-v0.2.9-rebased.patch
+git apply --check ~/Downloads/mailane-v0.3.0-cleanup.patch
+git apply ~/Downloads/mailane-v0.3.0-cleanup.patch
 git add -A
-git commit -m "Merge diagnostics, bulk selection and editor polish"
+git commit -m "Polish selection, delete navigation, installer and diagnostics"
 git push origin main
 ```
 
@@ -20,7 +20,7 @@ Stop if the compatibility check fails. Do not force the patch or overwrite your 
 
 ## Build and install
 
-Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.2.9-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.3.0-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
 Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. When CI is green:
 
@@ -28,8 +28,8 @@ Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the 
 git add package-lock.json src-tauri/Cargo.lock
 git commit -m "Lock Mailane build dependencies"
 git push origin main
-git tag v0.2.9
-git push origin v0.2.9
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 Skip the lockfile commit if there are no changes. The GitHub release contains only the universal DMG and SHA-256 checksum. It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
@@ -91,3 +91,10 @@ Command-click toggles messages, Shift-click selects ranges, and Command-A select
 Paragraph, font and size menus and color palettes are aligned to their respective buttons below the formatting toolbar. Colors have accessible names instead of visible hex strings. Normal-height palettes are compact; unusually short windows may still need scrolling.
 
 Settings → Diagnostics enables local structured logging without restarting. Reproduce the issue and use Export Debug Report to save a ZIP. Logs record event identifiers, safe error categories, UTC timestamps and durations, not raw errors or request payloads. The viewer shows a recent excerpt (up to 2,000 lines); the ZIP includes retained logs, errors, frontend events and basic system information. Logs expire by UTC day and are capped at 25 MiB; logging is off by default. Review the report before sharing. No telemetry or automatic upload.
+
+## Interface cleanup in 0.3.0
+
+- Compact 600 × 300 point DMG layout with matching background.
+- One contextual selection toolbar with icon actions and More; the reader has no duplicate actions. Select using Command-click, Shift-click or the checkbox over the sender avatar.
+- After successful removal, open the next visible message, or previous if at the end. Failed or partially completed operations do not automatically skip failed messages.
+- Diagnostics uses consistent search and level filters, explicit empty states and a dedicated Copy Logs action. Search filters retained log entries locally; exports still contain all retained logs.

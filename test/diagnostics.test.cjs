@@ -1,0 +1,4 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('app/diagnostics.js','utf8');const parse=vm.runInNewContext(source+';diagnosticLines',{window:{addEventListener(){}}});
+test('diagnostics search and level filtering combine; blank logs stay empty',()=>{const raw='1700000000 INFO sync ok duration_ms=10\n1700000001 ERROR send timeout duration_ms=100\n1700000002 DEBUG sync ok duration_ms=1\n';assert.equal(parse(raw).length,3);assert.equal(parse(raw,'SYNC').length,2);assert.equal(parse(raw,'sync','ERROR').length,0);assert.equal(parse(raw,'timeout','ERROR')[0].text,'2023-11-14T22:13:21.000Z ERROR send timeout duration_ms=100');assert.equal(parse('\n\n').length,0);});
+test('malformed timestamps do not break the viewer',()=>{assert.equal(parse('999999999999999999999 INFO action')[0].text,'999999999999999999999 INFO action');});
