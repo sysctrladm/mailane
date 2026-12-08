@@ -1,5 +1,5 @@
 name: Build macOS
-run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.5.5 - Migration and selection fixes' }}
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.5.6 - Toolbar icon refinement' }}
 on:
   push:
     branches: [main, develop, 'mailane-*-review', 'mailane-review']
