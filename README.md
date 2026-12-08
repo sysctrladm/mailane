@@ -1,18 +1,18 @@
-# Mailane 0.3.1
+# Mailane 0.3.2
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and macOS Keychain. No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, plus a checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
 ## Update (Git only)
 
-Save `mailane-v0.3.1-ui-polish.patch` to Downloads. From the v0.3.0 update, commit or back up any other changes, then:
+Save `mailane-v0.3.2-live-logs.patch` to Downloads. From the v0.3.1 update, commit or back up any other changes, then:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git apply --check ~/Downloads/mailane-v0.3.1-ui-polish.patch
-git apply ~/Downloads/mailane-v0.3.1-ui-polish.patch
+git apply --check ~/Downloads/mailane-v0.3.2-live-logs.patch
+git apply ~/Downloads/mailane-v0.3.2-live-logs.patch
 git add -A
-git commit -m "Attach formatting menus and polish diagnostics tools"
+git commit -m "Make diagnostics log viewer live"
 git push origin main
 ```
 
@@ -20,7 +20,7 @@ Stop if the compatibility check fails. Do not force the patch or overwrite your 
 
 ## Build and install
 
-Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.3.1-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.3.2-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
 Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. When CI is green:
 
@@ -28,8 +28,8 @@ Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the 
 git add package-lock.json src-tauri/Cargo.lock
 git commit -m "Lock Mailane build dependencies"
 git push origin main
-git tag v0.3.1
-git push origin v0.3.1
+git tag v0.3.2
+git push origin v0.3.2
 ```
 
 Skip the lockfile commit if there are no changes. The GitHub release contains only the universal DMG and SHA-256 checksum. It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
@@ -103,3 +103,8 @@ Settings → Diagnostics enables local structured logging without restarting. Re
 
 - Formatting menus attach to the clicked button without a vertical gap. Paragraph, font family and size labels follow the current editor selection.
 - Copy Logs and the other diagnostics actions share a tools row below the log viewer.
+
+## Live diagnostics in 0.3.2
+
+- Logs load on opening Diagnostics and refresh automatically about every two seconds while logging is enabled. No manual refresh button.
+- Search, severity filters and reading position remain intact; new entries follow the tail only if already at the bottom. Polling stops when logging is disabled or the viewer closes. Temporary read failures preserve the last available snapshot and retry automatically while logging is enabled.
