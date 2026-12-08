@@ -1,4 +1,5 @@
 name: Build macOS
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.4.1 - Credential storage and vault dialog improvements' }}
 on:
   push:
     branches: [main]
@@ -11,11 +12,24 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Verify release version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p 'require("./package.json").version')
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$VERSION" = "$(node -p 'require("./src-tauri/tauri.conf.json").version')"
+          test "$VERSION" = "$(sed -n 's/^version = "\([^"]*\)"$/\1/p' src-tauri/Cargo.toml | head -n 1)"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "$GITHUB_REF_NAME" = "v$VERSION"; fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Prepare Rust (runner only)
         run: |
           rustup update stable
@@ -79,13 +93,13 @@ jobs:
           (cd release && shasum -a 256 *.dmg > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: Mailane-DMG
+          name: Mailane-v${{ steps.version.outputs.version }}-universal
           path: release/*.dmg
           if-no-files-found: error
           compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
-          name: Mailane-checksums
+          name: Mailane-v${{ steps.version.outputs.version }}-checksums
           path: release/SHA256SUMS.txt
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
@@ -102,7 +116,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Mailane-DMG
+          name: Mailane-v${{ needs.build.outputs.version }}-universal
           path: downloads
       - name: Native Intel smoke test from DMG
         shell: bash
@@ -118,21 +132,26 @@ jobs:
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Contents/Info.plist")
           "$APP/Contents/MacOS/$EXEC" --smoke-test
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: [build, intel-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    concurrency:
+      group: mailane-release-${{ needs.build.outputs.version }}
+      cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/download-artifact@v4
         with:
-          pattern: Mailane-*
+          pattern: Mailane-v${{ needs.build.outputs.version }}-*
           merge-multiple: true
           path: release
-      - name: Publish release
+      - name: Publish versioned release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          cd release
-          sha256sum -c SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" *.dmg SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --generate-notes
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: bash build/publish-release.sh

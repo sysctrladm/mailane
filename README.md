@@ -1,18 +1,18 @@
-# Mailane 0.4.0
+# Mailane 0.4.1
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and a local encrypted credential vault (with optional macOS Keychain). No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, plus a checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
 ## Update (Git only)
 
-Save `mailane-v0.4.0-vault.patch` to Downloads. From the v0.3.2 update, commit or back up any other changes, then:
+Save `mailane-v041-update.patch` to Downloads. From the v0.4.0 update, commit or back up any other changes, then:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git apply --check ~/Downloads/mailane-v0.4.0-vault.patch
-git apply ~/Downloads/mailane-v0.4.0-vault.patch
+git apply --check ~/Downloads/mailane-v041-update.patch
+git apply ~/Downloads/mailane-v041-update.patch
 git add -A
-git commit -m "Add encrypted credential vault"
+git commit -m "Mailane v0.4.1 - Credential storage and vault dialog improvements"
 git push origin main
 ```
 
@@ -20,19 +20,11 @@ Stop if the compatibility check fails. Do not force the patch or overwrite your 
 
 ## Build and install
 
-Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.4.0-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Releases → Mailane v0.4.1 (or Actions → successful run → `Mailane-v0.4.1-universal`). GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.4.1-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
-Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. When CI is green:
+Successful pushes to `main` (or manual runs on `main`) automatically publish the version after both native architecture tests and DMG verification succeed. The release job verifies the checksum and tags the tested commit without forcing any existing tag. Published versions are skipped, not overwritten. A conflicting unpublished tag or existing draft release requires manual review. An outdated build is skipped if `main` has advanced. Pull requests and tag-triggered builds only test/package. No personal access token is needed; the repository must permit the release job's `contents: write` token and tag creation.
 
-```sh
-git add package-lock.json src-tauri/Cargo.lock
-git commit -m "Lock Mailane build dependencies"
-git push origin main
-git tag v0.4.0
-git push origin v0.4.0
-```
-
-Skip the lockfile commit if there are no changes. The GitHub release contains only the universal DMG and SHA-256 checksum. It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
+Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. Same-version commits will not replace a published release; increment the version to distribute changes. The GitHub release contains only the universal DMG and SHA-256 checksum as uploaded assets (GitHub also provides source archives). It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
 
 ## Features
 
@@ -109,7 +101,7 @@ Settings → Diagnostics enables local structured logging without restarting. Re
 - Logs load on opening Diagnostics and refresh automatically about every two seconds while logging is enabled. No manual refresh button.
 - Search, severity filters and reading position remain intact; new entries follow the tail only if already at the bottom. Polling stops when logging is disabled or the viewer closes. Temporary read failures preserve the last available snapshot and retry automatically while logging is enabled.
 
-## Credential Vault in 0.4.0 (native verification required)
+## Credential Vault (native verification required)
 
 - New accounts default to Encrypted Vault. Create a vault in Settings → Credential Vault, then add accounts. Existing accounts keep their current Keychain mode until individually migrated. New accounts may instead use macOS Keychain or Session Only. Session Only requires re-entering the mail password after each quit. Existing accounts can migrate to Vault; switching a vault account back to another mode requires removing and re-adding it.
 - Vault file `credentials.vault` resides in the private app data directory alongside the existing database. It uses RustCrypto Argon2id (64 MiB, 3 passes, parallelism 1; random 16-byte salt), a random 256-bit data key, XChaCha20-Poly1305 with fresh random 24-byte nonces, and authenticated, versioned domains for the wrapped key and encrypted credential map. Atomic owner-only file replacement and a process-level lock protect writes. There is no plaintext password or unlock key in SQLite. Memory zeroization is best effort; JavaScript, OS and protocol buffers may still retain temporary copies. No custom crypto algorithms.
@@ -118,3 +110,7 @@ Settings → Diagnostics enables local structured logging without restarting. Re
 - Migrate one account at a time by allowing Keychain access or supplying its mail password (tested against the provider). A vault entry is written/read back before changing the account reference. Legacy credentials remain until the explicit Clear Legacy Keychain action, which requires the unlocked vault and may require one final system prompt. A migrated account never falls back to Keychain. On removal, Clear Stored Credentials deletes the selected account's vault entry and known legacy items; denied legacy cleanup leaves the vault entry in place. If unchecked, saved credentials remain orphaned and cannot be reused automatically. SQLite and the vault are different files, so a crash between commits may require re-entering a password or repeating cleanup. Unidentifiable legacy items and old backups are not erased.
 - Export creates an encrypted password-only backup of credentials, not account metadata, mail, or drafts. Restore requires the backup master password and every current vault account UUID to be present; it is intended for restoration of the same account configuration, not importing accounts on a fresh install. Restore and password change re-key the vault and disable Touch ID; enable it again afterwards. Old backups retain the old password and credentials, so protect or remove them yourself. Reset requires typing RESET and keeps account settings but deletes local vault credentials; create a new vault and re-enter each account password. If an old biometric item cannot be deleted, the app reports a warning and the new vault uses a different ID/key. A forgotten master password cannot be recovered. An already-working biometric unlock may continue to provide access, but changing the master password requires the old one; otherwise reset and re-enter your mail passwords or restore a backup with a known password.
 - Diagnostic reports use a fixed vault event name, result category and duration, never secret payloads or vault files. Native crypto, migration, Touch ID enrollment, wake/lock behavior and actual mail operation verification are required before production use. CI runs the Rust vault regression tests and native smoke test; physical Touch ID requires manual testing. Keep an encrypted backup and do not remove legacy Keychain credentials until verified on your Mac.
+
+### Account setup in 0.4.1
+
+Credential Storage is below the server settings. Test and Save creates or unlocks the vault in a separate modal as needed; cancelling returns to the still-mounted account form without saving. Touch ID is offered only when enrolled and available. Session Only keeps the mail password in memory until quit and requires re-entry at the next launch. No account form or password is persisted by this dialog.

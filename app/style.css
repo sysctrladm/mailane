@@ -235,6 +235,18 @@ html[data-theme=dark] #modal .popover-choice[aria-pressed=true]{color:#19191b}
 .diagnostic-log-tools svg{width:16px;height:16px}
 .diagnostic-viewer{margin-top:18px}
 /* Credential Vault */
-.vault-form{display:grid;gap:12px}.vault-status-text{font-weight:600;white-space:nowrap}.vault-account-help:empty{display:none}.vault-account-help{display:grid;gap:8px;justify-items:start}.vault-sidebar{margin-top:6px}
+.vault-form{display:grid;gap:12px}.vault-status-text{font-weight:600;white-space:nowrap}.vault-sidebar{margin-top:6px}
 
 .vault-status-control{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}.vault-settings>.error:empty{display:none}.vault-settings .account-buttons{flex-wrap:wrap}
+
+/* 0.4.1: account storage follows server configuration; independent vault prompt. */
+.account-form .account-storage-setting{margin-top:12px;border-top:1px solid var(--line);border-bottom:0;padding:12px 0 0;gap:14px;align-items:center}
+.account-storage-setting select{max-width:52%;flex-shrink:0}
+.account-vault-dialog{width:min(430px,calc(100vw - 32px));max-height:calc(100vh - 32px);padding:0;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);overflow:auto}
+.account-vault-dialog::backdrop{background:#0006}
+.account-vault-dialog .modal-head{margin:0;padding:17px 22px 14px;border-bottom:1px solid var(--line)}
+.account-vault-dialog .modal-body{padding:14px 22px 6px}
+.account-vault-dialog .vault-form .field{margin:0;min-width:0}
+.account-vault-dialog .account-vault-footer{margin:0;padding:12px 22px 17px;border-top:1px solid var(--line)}
+.account-vault-dialog .account-vault-touch{width:100%;margin:6px 0 14px}
+.account-vault-dialog button{min-height:36px}
