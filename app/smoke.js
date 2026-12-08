@@ -78,6 +78,13 @@
   click('.bulk-more-trigger');assert(document.querySelector('.bulk-more-menu button[aria-label="Move to Folder"]'),'More menu incomplete');document.querySelector('.bulk-more-menu button').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));assert(!document.querySelector('.bulk-more-menu')&&bulkKeys.size===3,'More menu escape cleared selection');
   const searchField=document.querySelector('.global-search input');searchField.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',code:'Backspace',bubbles:true,cancelable:true}));assert(bulkKeys.size===3&&rows.length===8,'Delete in search changed selection');
   document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));assert(bulkKeys.size===0,'Escape did not clear selection');
+  stage='select and deselect all loaded';
+  click('.select-all');assert(bulkKeys.size===rows.length,'Select All Loaded did not include all loaded messages');
+  click('.bulk-more-trigger');assert(!document.querySelector('.bulk-more-menu [aria-label="Select All Loaded"]'),'Select All Loaded still present when complete');
+  click('.bulk-more-menu [aria-label="Deselect All"]');assert(bulkKeys.size===0&&document.querySelector('.select-all'),'Deselect All failed to restore filter toolbar');
+  document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'a',code:'KeyA',metaKey:true,bubbles:true,cancelable:true}));assert(bulkKeys.size===rows.length,'Cmd+A did not select all loaded');
+  document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'a',code:'KeyA',metaKey:true,bubbles:true,cancelable:true}));assert(bulkKeys.size===rows.length,'Cmd+A must remain select, not toggle');
+  document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));assert(bulkKeys.size===0,'Escape failed after Cmd+A');
   stage='delete opens next';await openMessage(rows[0]);const nextUid=rows[1].uid,removed=rows[0];await mutate(removed,'trash');assert(selected?.uid===nextUid&&rows.length===7,'Delete did not open next visible message');removed.folder='INBOX';await load();
   stage='conversation grouping and reading';
   const originalRows=rows,originalStats=folderStats,originalTotal=total;
@@ -90,6 +97,8 @@
    assert(document.querySelectorAll('.message').length===2,'Conversation should initially be collapsed');assert(document.querySelector('.message-row > .thread-toggle + .message'),'Conversation control must be inline');
    click('.thread-toggle');assert(document.querySelectorAll('.message').length===3,'Conversation expansion failed');
    click('.thread-toggle');assert(document.querySelectorAll('.message').length===2,'Conversation collapse failed');
+   click('.select-all');assert(bulkKeys.size===3,'Collapsed conversation selection omitted loaded replies');
+   click('.bulk-more-trigger');click('.bulk-more-menu [aria-label="Deselect All"]');assert(bulkKeys.size===0&&document.querySelectorAll('.message').length===2,'Conversation deselection did not restore collapsed state');
    await openMessage(first);await wait(50);assert(document.querySelectorAll('.conversation-card').length===2,'Conversation included unrelated mail or lost a reply');
    assert(document.querySelector('.quoted-content')&&!document.querySelector('.quoted-content').open,'Quoted text was not folded');
    const closed=document.querySelector('.conversation-card-heading[aria-expanded="false"]');assert(closed,'Earlier reply should initially be collapsed');closed.click();assert(document.querySelectorAll('.conversation-card-heading[aria-expanded="true"]').length===2,'Earlier reply did not expand');

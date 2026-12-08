@@ -1,31 +1,32 @@
-# Mailane 0.5.4
+# Mailane 0.5.5
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and a local encrypted credential vault (with optional macOS Keychain). No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, with an internal CI checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
 ## Review candidate — not a production release
 
-This v0.5.4 snapshot is a quality and stability review candidate. See `AUDIT-v054.md`, `AUDIT-v053.md`, `AUDIT-v052.md`, `AUDIT-v051.md` and `AUDIT-v050.md` for the remaining scope and mandatory native tests. Do not install over a production profile or merge into main. The release workflow deliberately holds public publishing for this candidate.
+This v0.5.5 snapshot is a quality and stability review candidate. See `AUDIT-v055.md`, `AUDIT-v054.md`, `AUDIT-v053.md`, `AUDIT-v052.md`, `AUDIT-v051.md` and `AUDIT-v050.md` for the remaining scope and mandatory native tests. Do not install over a production profile or merge into main. The release workflow deliberately holds public publishing for this candidate.
 
 ## Review update (Git only)
 
-Extract `mailane-v054-update.patch` from the update ZIP into Downloads. Starting from the distributed v0.5.3 review source, with a clean working tree:
+Extract `mailane-v055-update.patch` from the update ZIP into Downloads. Starting from the distributed v0.5.4 review source, with a clean working tree:
 
 ```sh
 git status --short
-# Start on the existing v0.5.3 review branch, not main.
-git switch -c develop
-git apply --check ~/Downloads/mailane-v054-update.patch
-git apply ~/Downloads/mailane-v054-update.patch
+# Continue on the existing develop branch, not main.
+git switch develop
+git pull --ff-only origin develop
+git apply --check ~/Downloads/mailane-v055-update.patch
+git apply ~/Downloads/mailane-v055-update.patch
 git add -A
-git commit -m "Mailane v0.5.4 - Normal view and reliability"
-git push -u origin develop
+git commit -m "Mailane v0.5.5 - Migration and selection fixes"
+git push origin develop
 ```
 
-The first update creates the permanent `develop` branch from v0.5.3. Apply future review updates on `develop` without creating another branch. Existing review branches remain supported for CI. The branch push triggers GitHub Actions directly; no pull request or approval is needed for the development build. Repository-side rules and environment approvals, if configured, are independent. Stop if the compatibility check fails. Do not force the patch. The candidate must not be merged until the audit and native validation are complete.
+Apply review updates on the permanent `develop` branch without creating another branch. Existing review branches remain supported for CI. The branch push triggers GitHub Actions directly; no pull request or approval is needed for the development build. Repository-side rules and environment approvals, if configured, are independent. Stop if the compatibility check fails. Do not force the patch. The candidate must not be merged until the audit and native validation are complete.
 
 ## Build and install
 
-Actions → successful run → `Mailane-v0.5.4-universal`. The candidate is not publicly released. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.5.4-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Actions → successful run → `Mailane-v0.5.5-universal`. The candidate is not publicly released. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.5.5-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
 After the candidate release hold is removed, successful pushes to `main` (or manual runs on `main`) automatically publish the version after both native architecture tests and DMG verification succeed. The release job verifies the checksum and tags the tested commit without forcing any existing tag. Published versions are skipped, not overwritten. A conflicting unpublished tag or existing draft release requires manual review. An outdated build is skipped if `main` has advanced. Pull requests and tag-triggered builds only test/package. No personal access token is needed; the repository must permit the release job's `contents: write` token and tag creation.
 

@@ -92,6 +92,10 @@ pub fn open(c: &mut Connection) -> Res<Data> {
     c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;")
         .map_err(err)?;
     let tx = c.transaction().map_err(err)?;
+    // Keep the migration entry point safe for an entirely fresh database as
+    // well as the production startup path, which already creates this table.
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);")
+        .map_err(err)?;
     tx.execute_batch(SCHEMA).map_err(err)?;
     match meta(&tx, "schema")?.as_deref() {
         None => {
@@ -259,20 +263,39 @@ pub fn trim_bodies(data: &mut Data) {
 mod tests {
     use super::*;
     #[test]
+    fn fresh_database_defaults_to_normal_view() {
+        let mut c = Connection::open_in_memory().unwrap();
+        let data = open(&mut c).unwrap();
+        assert!(!data.prefs.group_conversations);
+        assert!(data.accounts.is_empty());
+        assert_eq!(meta(&c, "schema").unwrap().as_deref(), Some("1"));
+        assert_eq!(meta(&c, "message_view_v054").unwrap().as_deref(), Some("1"));
+        assert!(!open(&mut c).unwrap().prefs.group_conversations);
+    }
+    #[test]
     fn message_view_upgrade_resets_once_and_preserves_later_choice() {
         let mut c = Connection::open_in_memory().unwrap();
         let old = open(&mut c).unwrap();
         let mut next = old.clone();
         next.prefs.group_conversations = true;
-        persist(&c, &old, &next).unwrap();
-        c.execute("DELETE FROM app_meta WHERE key='message_view_v054'", []).unwrap();
+        next.cache.insert("bucket".into(), json!({"total":1,"rows":[{"accountId":"a","folder":"INBOX","uidValidity":"1","uid":1,"subject":"Keep me"}]}));
+        let tx = c.transaction().unwrap();
+        persist(&tx, &old, &next).unwrap();
+        tx.execute("DELETE FROM app_meta WHERE key='message_view_v054'", [])
+            .unwrap();
+        tx.commit().unwrap();
         let migrated = open(&mut c).unwrap();
         assert!(!migrated.prefs.group_conversations);
+        assert_eq!(migrated.cache, next.cache);
         assert_eq!(meta(&c, "message_view_v054").unwrap().as_deref(), Some("1"));
         let mut chosen = migrated.clone();
         chosen.prefs.group_conversations = true;
-        persist(&c, &migrated, &chosen).unwrap();
-        assert!(open(&mut c).unwrap().prefs.group_conversations);
+        let tx = c.transaction().unwrap();
+        persist(&tx, &migrated, &chosen).unwrap();
+        tx.commit().unwrap();
+        let reopened = open(&mut c).unwrap();
+        assert!(reopened.prefs.group_conversations);
+        assert_eq!(reopened.cache, chosen.cache);
     }
     #[test]
     fn migrate_and_update() {
@@ -280,11 +303,14 @@ mod tests {
         c.execute_batch("CREATE TABLE state(id INTEGER PRIMARY KEY,data TEXT NOT NULL);")
             .unwrap();
         let mut d = Data::default();
+        d.prefs.group_conversations = true;
         d.cache.insert("bucket".into(),json!({"total":2,"rows":[{"accountId":"a","folder":"INBOX","uidValidity":"1","uid":2},{"accountId":"a","folder":"INBOX","uidValidity":"1","uid":1}]}));
         c.execute("INSERT INTO state VALUES(1,?1)", [encode(&d).unwrap()])
             .unwrap();
         let old = open(&mut c).unwrap();
         assert_eq!(old.cache, d.cache);
+        assert!(!old.prefs.group_conversations);
+        d.prefs.group_conversations = false;
         d.cache.get_mut("bucket").unwrap()["rows"][0]["unread"] = json!(true);
         let tx = c.transaction().unwrap();
         persist(&tx, &old, &d).unwrap();

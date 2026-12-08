@@ -1,8 +1,8 @@
 mod delivery;
 mod diagnostics;
 mod drafts;
-mod mail;
 mod headers;
+mod mail;
 mod storage;
 mod sync;
 mod vault;
@@ -526,9 +526,13 @@ impl Store {
             && if a.credential_storage == "vault" {
                 self.vault.get(&a.id).is_ok_and(|p| p.as_str() == password)
             } else {
-                self.session_passwords.get(&a.id).is_some_and(|p| p.as_str() == password)
+                self.session_passwords
+                    .get(&a.id)
+                    .is_some_and(|p| p.as_str() == password)
             };
-        if !valid { return Err("Account Locked or Changed; Refresh Mail".into()); }
+        if !valid {
+            return Err("Account Locked or Changed; Refresh Mail".into());
+        }
         Ok(())
     }
     fn save(&mut self, mut next: Data) -> Res<()> {
@@ -831,15 +835,50 @@ impl Store {
             "conversationHeaders" => {
                 let a = self.account(text(&v, "id"))?;
                 let values = v["ids"].as_array().ok_or("Missing message identifiers")?;
-                if values.len() > 512 { return Err("Too many message identifiers".into()); }
-                let seeds = values.iter().map(|value| value.as_str().filter(|s| s.len() <= 1000).map(str::to_owned).ok_or_else(|| "Invalid message identifier".to_string())).collect::<Res<Vec<_>>>()?;
-                let candidates: Vec<&Value> = self.data.cache.values().flat_map(|mailbox| mailbox["rows"].as_array().into_iter().flatten()).filter(|r| r["accountId"].as_str() == Some(a.id.as_str())).collect();
+                if values.len() > 512 {
+                    return Err("Too many message identifiers".into());
+                }
+                let seeds = values
+                    .iter()
+                    .map(|value| {
+                        value
+                            .as_str()
+                            .filter(|s| s.len() <= 1000)
+                            .map(str::to_owned)
+                            .ok_or_else(|| "Invalid message identifier".to_string())
+                    })
+                    .collect::<Res<Vec<_>>>()?;
+                let candidates: Vec<&Value> = self
+                    .data
+                    .cache
+                    .values()
+                    .flat_map(|mailbox| mailbox["rows"].as_array().into_iter().flatten())
+                    .filter(|r| r["accountId"].as_str() == Some(a.id.as_str()))
+                    .collect();
                 let mut rows = Vec::new();
                 for i in headers::related_indices(&candidates, &seeds) {
                     let r = candidates[i];
                     let mut header = serde_json::Map::new();
-                    for k in ["accountId", "folder", "uid", "uidValidity", "from", "address", "subject", "date", "preview", "unread", "star", "messageId", "references", "inReplyTo", "headerVersion"] {
-                        if let Some(value) = r.get(k) { header.insert(k.to_owned(), value.clone()); }
+                    for k in [
+                        "accountId",
+                        "folder",
+                        "uid",
+                        "uidValidity",
+                        "from",
+                        "address",
+                        "subject",
+                        "date",
+                        "preview",
+                        "unread",
+                        "star",
+                        "messageId",
+                        "references",
+                        "inReplyTo",
+                        "headerVersion",
+                    ] {
+                        if let Some(value) = r.get(k) {
+                            header.insert(k.to_owned(), value.clone());
+                        }
                     }
                     rows.push(Value::Object(header));
                 }

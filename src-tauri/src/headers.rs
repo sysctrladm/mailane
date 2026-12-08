@@ -1,5 +1,8 @@
 //! Decode each encoded word independently, including adjacent words without whitespace.
-use base64::{engine::general_purpose::{STANDARD, STANDARD_NO_PAD}, Engine as _};
+use base64::{
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
+    Engine as _,
+};
 use mailparse::{MailHeader, MailHeaderMap};
 
 pub const VERSION: u64 = 2;
@@ -9,12 +12,22 @@ fn decode_word(word: &str) -> Option<String> {
     let charset = parts.next()?;
     let encoding = parts.next()?;
     let payload = parts.next()?;
-    if charset.is_empty() || charset.len() > 80 || !charset.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'*')) || !matches!(encoding, "q" | "Q" | "b" | "B") || payload.contains(['?', '\r', '\n']) {
+    if charset.is_empty()
+        || charset.len() > 80
+        || !charset
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'*'))
+        || !matches!(encoding, "q" | "Q" | "b" | "B")
+        || payload.contains(['?', '\r', '\n'])
+    {
         return None;
     }
     if charset.eq_ignore_ascii_case("utf-8") || charset.eq_ignore_ascii_case("utf8") {
         let bytes = if encoding.eq_ignore_ascii_case("b") {
-            STANDARD.decode(payload).or_else(|_| STANDARD_NO_PAD.decode(payload)).ok()?
+            STANDARD
+                .decode(payload)
+                .or_else(|_| STANDARD_NO_PAD.decode(payload))
+                .ok()?
         } else if encoding.eq_ignore_ascii_case("q") {
             let mut out = Vec::new();
             let mut bytes = payload.as_bytes().iter().copied();
@@ -50,7 +63,9 @@ fn decode_words(input: &str) -> String {
         let candidate = &rest[start..];
         // Bound each malformed-word scan, and never slice a UTF-8 character.
         let mut limit = candidate.len().min(4096);
-        while !candidate.is_char_boundary(limit) { limit -= 1; }
+        while !candidate.is_char_boundary(limit) {
+            limit -= 1;
+        }
         let scan = &candidate[..limit];
         // Skip the charset and encoding separators before looking for the terminator.
         let end = scan[2..].find('?').and_then(|i| {
@@ -60,7 +75,8 @@ fn decode_words(input: &str) -> String {
                 scan[payload..].find("?=").map(|k| payload + k + 2)
             })
         });
-        if let Some((end, decoded)) = end.and_then(|n| decode_word(&candidate[..n]).map(|s| (n, s))) {
+        if let Some((end, decoded)) = end.and_then(|n| decode_word(&candidate[..n]).map(|s| (n, s)))
+        {
             if !(previous_word && prefix.chars().all(char::is_whitespace)) {
                 out.push_str(prefix);
             }
@@ -79,7 +95,10 @@ fn decode_words(input: &str) -> String {
 }
 
 pub fn subject(headers: &[MailHeader<'_>]) -> String {
-    let Some(header) = headers.iter().find(|h| h.get_key_ref().eq_ignore_ascii_case("Subject")) else {
+    let Some(header) = headers
+        .iter()
+        .find(|h| h.get_key_ref().eq_ignore_ascii_case("Subject"))
+    else {
         return "(No Subject)".into();
     };
     let normal = header.get_value();
@@ -109,15 +128,22 @@ fn ids(value: &str) -> Vec<String> {
     let mut rest = value;
     while let Some(start) = rest.find('<') {
         let after = &rest[start + 1..];
-        let Some(end) = after.find('>') else { break; };
+        let Some(end) = after.find('>') else {
+            break;
+        };
         let inner = &after[..end];
         if let Some(nested) = inner.rfind('<') {
             rest = &after[nested..];
             continue;
         }
-        if inner.len() <= 998 && inner.contains('@') && !inner.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        if inner.len() <= 998
+            && inner.contains('@')
+            && !inner.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
             result.push(format!("<{inner}>"));
-            if result.len() >= 256 { break; }
+            if result.len() >= 256 {
+                break;
+            }
         }
         rest = &after[end + 1..];
     }
@@ -128,25 +154,35 @@ fn ids(value: &str) -> Vec<String> {
 pub fn related_indices(rows: &[&serde_json::Value], seeds: &[String]) -> Vec<usize> {
     use std::collections::{HashMap, HashSet, VecDeque};
     let mut links = HashMap::<String, Vec<usize>>::new();
-    let row_ids: Vec<Vec<String>> = rows.iter().enumerate().map(|(i, r)| {
-        let mut keys = ids(r["messageId"].as_str().unwrap_or_default());
-        keys.truncate(1);
-        for field in ["references", "inReplyTo"] {
-            keys.extend(ids(r[field].as_str().unwrap_or_default()));
-        }
-        keys.sort();
-        keys.dedup();
-        for key in &keys { links.entry(key.clone()).or_default().push(i); }
-        keys
-    }).collect();
+    let row_ids: Vec<Vec<String>> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let mut keys = ids(r["messageId"].as_str().unwrap_or_default());
+            keys.truncate(1);
+            for field in ["references", "inReplyTo"] {
+                keys.extend(ids(r[field].as_str().unwrap_or_default()));
+            }
+            keys.sort();
+            keys.dedup();
+            for key in &keys {
+                links.entry(key.clone()).or_default().push(i);
+            }
+            keys
+        })
+        .collect();
     let mut queue: VecDeque<String> = seeds.iter().flat_map(|s| ids(s)).collect();
     let mut seen_ids = HashSet::new();
     let mut seen_rows = HashSet::new();
     while let Some(key) = queue.pop_front() {
-        if !seen_ids.insert(key.clone()) { continue; }
+        if !seen_ids.insert(key.clone()) {
+            continue;
+        }
         if let Some(indices) = links.get(&key) {
             for &i in indices {
-                if seen_rows.insert(i) { queue.extend(row_ids[i].iter().cloned()); }
+                if seen_rows.insert(i) {
+                    queue.extend(row_ids[i].iter().cloned());
+                }
             }
         }
     }
@@ -163,7 +199,12 @@ mod tests {
     }
     #[test]
     fn adjacent_and_folded_utf8_words() {
-        assert_eq!(parse("Subject: RE:=?utf-8?q?=D8=B3=D9=84=D8=A7=D9=85?==?UTF-8?B?2K/ZhtuM2Kc=?=\r\n\r\n"), "RE:سلامدنیا");
+        assert_eq!(
+            parse(
+                "Subject: RE:=?utf-8?q?=D8=B3=D9=84=D8=A7=D9=85?==?UTF-8?B?2K/ZhtuM2Kc=?=\r\n\r\n"
+            ),
+            "RE:سلامدنیا"
+        );
         assert_eq!(parse("Subject: RE: =?UTF-8?Q?=D8=B3=D9=84=D8=A7=D9=85?=\r\n\t=?utf-8?q?_=D8=AF=D9=86=DB=8C=D8=A7?=\r\n\r\n"), "RE: سلام دنیا");
     }
     #[test]
@@ -173,13 +214,25 @@ mod tests {
         let b = json!({"messageId":"<b@x>","inReplyTo":"<a@x>"});
         let c = json!({"references":"<b@x> <missing@x>"});
         let d = json!({"messageId":"<d@x>","subject":"Report"});
-        assert_eq!(related_indices(&[&a,&b,&c,&d], &["<a@x>".into()]), vec![0,1,2]);
-        assert_eq!(related_indices(&[&a,&b,&c,&d], &[]), Vec::<usize>::new());
+        assert_eq!(
+            related_indices(&[&a, &b, &c, &d], &["<a@x>".into()]),
+            vec![0, 1, 2]
+        );
+        assert_eq!(related_indices(&[&a, &b, &c, &d], &[]), Vec::<usize>::new());
     }
     #[test]
     fn plain_and_invalid_input() {
-        assert_eq!(parse("Subject: RE: Plain English\r\n\r\n"), "RE: Plain English");
-        assert_eq!(decode_words("text =?utf-8?Q?bad=ZZ?="), "text =?utf-8?Q?bad=ZZ?=");
-        assert_eq!(decode_words("=?utf-8?Q?hello_world?= / IVR"), "hello world / IVR");
+        assert_eq!(
+            parse("Subject: RE: Plain English\r\n\r\n"),
+            "RE: Plain English"
+        );
+        assert_eq!(
+            decode_words("text =?utf-8?Q?bad=ZZ?="),
+            "text =?utf-8?Q?bad=ZZ?="
+        );
+        assert_eq!(
+            decode_words("=?utf-8?Q?hello_world?= / IVR"),
+            "hello world / IVR"
+        );
     }
 }
