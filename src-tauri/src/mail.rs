@@ -193,15 +193,15 @@ pub fn attachment(a:&Account,p:&str,m:&MessageRef,index:usize)->Res<(String,Stri
     let raw=fetch_raw(s,m)?;let parsed=mailparse::parse_mail(&raw).map_err(err)?;let mut files=vec![];collect_parts(&parsed,&mut vec![],&mut vec![],&mut files,0);
     let part=files.get(index).ok_or("Attachment not found")?;let bytes=part.get_body_raw().map_err(err)?;if bytes.len()>16*1024*1024{return Err("Attachment exceeds 16 MB limit".into());}Ok((file_name(part,index),part.ctype.mimetype.clone(),bytes))
 })}
-pub fn action(a:&Account,p:&str,m:&MessageRef,action:&str)->Res<()>{with_session(a,p,|s|{
-    let dest=if matches!(action,"archive"|"trash") {let fs=list(s)?;let role=if action=="archive"{"\\Archive"}else{"\\Trash"};fs.iter().find(|v|v["specialUse"]==role).or_else(||if action=="archive"{fs.iter().find(|v|v["specialUse"]=="\\All")}else{None}).and_then(|v|v["path"].as_str()).map(str::to_owned)}else{None};
+pub fn action(a:&Account,p:&str,m:&MessageRef,action:&str,destination:&str)->Res<Option<String>>{with_session(a,p,|s|{
+    let dest=if matches!(action,"archive"|"trash"|"junk"|"move") {let fs=list(s)?;let role=match action{"archive"=>"\\Archive","trash"=>"\\Trash","junk"=>"\\Junk",_=>""};fs.iter().find(|v|if action=="move"{v["path"]==destination&&v["specialUse"].as_str().unwrap_or("").is_empty()&&!destination.eq_ignore_ascii_case("INBOX")}else{v["specialUse"]==role}).or_else(||if action=="archive"{fs.iter().find(|v|v["specialUse"]=="\\All")}else{None}).and_then(|v|v["path"].as_str()).map(str::to_owned)}else{None};
     select_ref(s,m)?; let uid=m.uid.to_string();
-    let flag=match action{"read"=>"+FLAGS.SILENT (\\Seen)","unread"=>"-FLAGS.SILENT (\\Seen)","star"=>"+FLAGS.SILENT (\\Flagged)","unstar"=>"-FLAGS.SILENT (\\Flagged)","archive"|"trash"=>{
+    let flag=match action{"read"=>"+FLAGS.SILENT (\\Seen)","unread"=>"-FLAGS.SILENT (\\Seen)","star"=>"+FLAGS.SILENT (\\Flagged)","unstar"=>"-FLAGS.SILENT (\\Flagged)","archive"|"trash"|"junk"|"move"=>{
         let dest=dest.filter(|v|v!=&m.folder).ok_or("No distinct destination folder available")?;
         // Never fall back to global EXPUNGE: it may delete unrelated messages.
-        s.uid_mv(&uid,&dest).map_err(|_|"Server did not complete UID MOVE; refresh and check the mailbox".to_string())?;return Ok(());
+        s.uid_mv(&uid,&dest).map_err(|_|"Server did not complete UID MOVE; refresh and check the mailbox".to_string())?;return Ok(Some(dest));
     },_=>return Err("Unknown mail action".into())};
-    s.uid_store(&uid,flag).map_err(err)?;Ok(())
+    s.uid_store(&uid,flag).map_err(err)?;Ok(None)
 })}
 fn build_message(a:&Account,input:&Value)->Res<(Message,Vec<String>)>{
     use lettre::message::{Attachment,MultiPart,SinglePart};use base64::Engine;

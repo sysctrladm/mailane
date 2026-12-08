@@ -36,6 +36,14 @@
   stage='custom shortcut recording';click('.settings-tab[aria-label="Keyboard Shortcuts"]');const first=document.querySelector('.shortcut-key');first.click();const record=document.querySelector('.shortcut-record');record.dispatchEvent(new KeyboardEvent('keydown',{key:'n',code:'KeyN',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));for(let i=0;i<30&&document.querySelector('.shortcut-record');i++)await wait(100);assert((await window.mailAPI.state()).prefs.shortcuts.compose==='Meta+Shift+KeyN','Shortcut did not persist');await setPref({shortcuts:{}});document.querySelector('#modal').close();
   click('.account-trigger');assert(!document.querySelector('.account-menu').hidden,'Account menu failed');assert(document.querySelectorAll('.account-option').length===2,'Account switch options missing');assert(document.querySelectorAll('.account-option.current-account[aria-current="true"]').length===1&&document.querySelector('.account-active-label')?.textContent==='Active','Active account styling missing');assert(!document.querySelector('.account-option>svg'),'Unexpected account tick icon');click('.account-menu .account-add');assert(document.querySelector('input[name="email"]'),'Add Account missing');document.querySelector('#modal').close();
   click('.sidebar-toggle');assert(document.querySelector('#sidebar').hidden,'Sidebar failed to hide');click('.sidebar-toggle');assert(!document.querySelector('#sidebar').hidden,'Sidebar failed to show');
+  stage='multi-selection and delete safety';
+  const initialUnread=rows.filter(m=>m.unread).length;
+  document.querySelectorAll('.message')[0].querySelector('.message-check').click();
+  document.querySelectorAll('.message')[2].dispatchEvent(new MouseEvent('click',{shiftKey:true,bubbles:true}));
+  assert(bulkKeys.size===3&&rows.filter(m=>m.unread).length===initialUnread,'Range selection changed read state');
+  const searchField=document.querySelector('.global-search input');searchField.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',code:'Backspace',bubbles:true,cancelable:true}));assert(bulkKeys.size===3&&rows.length===8,'Delete in search changed selection');
+  document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));assert(bulkKeys.size===0,'Escape did not clear selection');
+  stage='diagnostics';settings('Diagnostics');assert(!document.querySelector('.settings-tab[aria-label="Optional Assistance"]'),'Optional Assistance still visible');await setPref({debug_logging:true});await window.mailAPI.diagnostics('record','editor_error');const logs=await window.mailAPI.diagnostics('read');assert(logs.includes('editor_error')&&!logs.includes('example.invalid'),'Diagnostics missing or contains private data');await setPref({debug_logging:false});await window.mailAPI.diagnostics('clear');document.querySelector('#modal').close();
   click('.message');assert(document.querySelector('.reader-body h2'),'Reading Pane failed');assert(!document.querySelector('.reader-tools button[aria-label="Hide Reading Pane"]'),'Redundant reader toggle remains');
   // RTL fixtures run only during smoke tests, never in production mailboxes.
   const rtlText='سلام دنیا\nEnglish 123\nשלום עולם\nمرحبا بالعالم';
@@ -68,6 +76,8 @@
   click('.format-bar button[aria-label="Outdent"]');assert(!editor.querySelector('p').style.marginInlineStart,'Outdent failed');
   click('.format-bar button[aria-label="Center"]');assert(editor.querySelector('p').style.textAlign==='center','Alignment failed');
   click('.format-bar button[aria-label="Automatic Alignment"]');assert(!editor.querySelector('p').style.textAlign,'Automatic alignment reset failed');
+  stage='anchored formatting menus and palettes';
+  for(const label of ['Paragraph Style','Font Family','Font Size','Text Color','Highlight']){const trigger=document.querySelector('.format-bar button[aria-label="'+label+'"]');assert(trigger,'Missing '+label);trigger.click();const p=document.querySelector('.editor-popover');const a=trigger.getBoundingClientRect(),b=p.getBoundingClientRect();assert(!p.hidden&&b.top>=document.querySelector('.format-bar').getBoundingClientRect().bottom+3,'Popover misaligned: '+label);assert(p.scrollWidth<=p.clientWidth+1,'Popover horizontal overflow: '+label);if(label==='Text Color'||label==='Highlight')assert([...p.querySelectorAll('.palette-choice')].every(c=>!c.textContent),'Hex text visible in palette');trigger.click();}
   stage='bold selection';
   engine.commands.setTextSelection({from:1,to:5});click('.format-bar button[aria-label="Bold"]');assert(editor.querySelector('strong'),'Bold selection lost');
   click('.format-bar button[aria-label="Bold"]');

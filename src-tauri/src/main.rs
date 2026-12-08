@@ -1,11 +1,12 @@
 mod mail;
 mod drafts;
 mod sync;
+mod diagnostics;
 use tauri::Emitter;
 use tauri_plugin_notification::NotificationExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::{HashMap,HashSet}, path::PathBuf, sync::Mutex, time::Duration};
+use std::{collections::{HashMap,HashSet}, path::PathBuf, sync::{Mutex,Arc}, time::Duration};
 use tauri::Manager;
 use security_framework::passwords::{delete_generic_password, generic_password, set_generic_password, set_generic_password_options, PasswordOptions};
 use zeroize::Zeroizing;
@@ -54,14 +55,16 @@ struct Account {id:String,email:String,label:String,display_name:String,username
 #[serde(rename_all="camelCase")]
 struct MessageRef {account_id:String,folder:String,uid:u32,uid_validity:String}
 #[derive(Clone,Serialize,Deserialize)]
-struct Prefs {ai:bool,pane:bool,#[serde(default="sidebar_default")]sidebar:bool,theme:String, #[serde(default)] compact:bool, #[serde(default)] list_width:Option<u32>, #[serde(default)] sidebar_width:Option<u32>, #[serde(default)] shortcuts:HashMap<String,String>, #[serde(default="sidebar_default")] custom_shortcuts:bool, #[serde(default="sidebar_default")] auto_sync:bool, #[serde(default="sidebar_default")] background_sync:bool, #[serde(default="default_sync_minutes")] sync_minutes:u64, #[serde(default="sidebar_default")] notifications:bool, #[serde(default="sidebar_default")] notification_sound:bool, #[serde(default="sidebar_default")] dock_badge:bool, #[serde(default)] notification_preview:bool, #[serde(default="sidebar_default")] group_notifications:bool, #[serde(default)] muted_accounts:Vec<String>, #[serde(default)] hidden_folders:HashMap<String,Vec<String>>}
+struct Prefs {#[serde(default)] debug_logging:bool,#[serde(default="default_log_level")] log_level:String,#[serde(default="default_log_days")] log_days:u64,pane:bool,#[serde(default="sidebar_default")]sidebar:bool,theme:String, #[serde(default)] compact:bool, #[serde(default)] list_width:Option<u32>, #[serde(default)] sidebar_width:Option<u32>, #[serde(default)] shortcuts:HashMap<String,String>, #[serde(default="sidebar_default")] custom_shortcuts:bool, #[serde(default="sidebar_default")] auto_sync:bool, #[serde(default="sidebar_default")] background_sync:bool, #[serde(default="default_sync_minutes")] sync_minutes:u64, #[serde(default="sidebar_default")] notifications:bool, #[serde(default="sidebar_default")] notification_sound:bool, #[serde(default="sidebar_default")] dock_badge:bool, #[serde(default)] notification_preview:bool, #[serde(default="sidebar_default")] group_notifications:bool, #[serde(default)] muted_accounts:Vec<String>, #[serde(default)] hidden_folders:HashMap<String,Vec<String>>}
+fn default_log_level()->String{"debug".into()}
+fn default_log_days()->u64{7}
 fn sidebar_default()->bool{true}
 fn default_sync_minutes()->u64{1}
-impl Default for Prefs {fn default()->Self{Self{ai:false,pane:true,sidebar:true,theme:"system".into(),compact:false,list_width:None,sidebar_width:None,shortcuts:HashMap::new(),custom_shortcuts:true,auto_sync:true,background_sync:true,sync_minutes:1,notifications:true,notification_sound:true,dock_badge:true,notification_preview:false,group_notifications:true,muted_accounts:Vec::new(),hidden_folders:HashMap::new()}}}
+impl Default for Prefs {fn default()->Self{Self{debug_logging:false,log_level:default_log_level(),log_days:default_log_days(),pane:true,sidebar:true,theme:"system".into(),compact:false,list_width:None,sidebar_width:None,shortcuts:HashMap::new(),custom_shortcuts:true,auto_sync:true,background_sync:true,sync_minutes:1,notifications:true,notification_sound:true,dock_badge:true,notification_preview:false,group_notifications:true,muted_accounts:Vec::new(),hidden_folders:HashMap::new()}}}
 #[derive(Clone,Default,Serialize,Deserialize)]
 struct Data {accounts:Vec<Account>,prefs:Prefs,cache:HashMap<String,Value>,#[serde(default)] folder_lists:HashMap<String,Value>}
-struct Store{db:rusqlite::Connection,data:Data, session_passwords:HashMap<String,Zeroizing<String>>}
-struct Backend{store:Mutex<Store>,drafts:Mutex<drafts::DraftStore>,smoke:bool,sync_active:Mutex<HashSet<String>>}
+struct Store{diagnostics:Option<Arc<diagnostics::Diagnostics>>,db:rusqlite::Connection,data:Data, session_passwords:HashMap<String,Zeroizing<String>>}
+struct Backend{diagnostics:Arc<diagnostics::Diagnostics>,store:Mutex<Store>,drafts:Mutex<drafts::DraftStore>,smoke:bool,sync_active:Mutex<HashSet<String>>}
 fn text<'a>(v:&'a Value,k:&str)->&'a str{v[k].as_str().unwrap_or("")}
 fn clean(s:&str,n:usize)->String{s.trim().chars().take(n).collect()}
 fn control(s:&str)->bool{s.chars().any(char::is_control)}
@@ -98,7 +101,7 @@ impl Store{
         let mut stmt=db.prepare("SELECT data FROM state WHERE id=1").map_err(err)?;
         let mut rows=stmt.query([]).map_err(err)?;
         let data=if let Some(row)=rows.next().map_err(err)?{let raw:String=row.get(0).map_err(err)?;serde_json::from_str(&raw).map_err(err)?}else{Data::default()};
-        drop(rows);drop(stmt);Ok(Self{db,data,session_passwords:HashMap::new()})
+        drop(rows);drop(stmt);Ok(Self{diagnostics:None,db,data,session_passwords:HashMap::new()})
     }
     fn mark_label(&self,id:&str){let _=self.db.execute("INSERT OR IGNORE INTO credential_labels(account) VALUES(?1)",[id]);}
     fn migrate_credential(&mut self,a:&Account,source:&str,password:&[u8])->Res<()> {
@@ -114,12 +117,12 @@ impl Store{
     }
     fn password(&mut self,a:&Account)->Res<Zeroizing<String>>{
         if let Some(p)=self.session_passwords.get(&a.id){return Ok(p.clone());}
-        let (service,raw)=read_credential(a).map_err(|_|"Password not available in macOS Keychain. Edit this account and re-enter it.".to_string())?;
+        let start=std::time::Instant::now();let result=read_credential(a).map_err(|_|"Password not available in macOS Keychain. Edit this account and re-enter it.".to_string());if let Some(d)=&self.diagnostics{d.record("keychain",result.as_ref().map(|_|()).map_err(|e|e.as_str()),start.elapsed().as_millis());}let (service,raw)=result?;
         let p=Zeroizing::new(String::from_utf8(raw.to_vec()).map_err(err)?);
-        if service!=credential_service(a){if let Err(e)=self.migrate_credential(a,&service,p.as_bytes()){eprintln!("Keychain naming migration not completed: {}",e);}}
+        if service!=credential_service(a){let result=self.migrate_credential(a,&service,p.as_bytes());if let Some(d)=&self.diagnostics{d.record("keychain_migration",result.as_ref().map(|_|()).map_err(|e|e.as_str()),0);}if let Err(e)=result{eprintln!("Keychain naming migration not completed: {}",e);}}
         self.session_passwords.insert(a.id.clone(),p.clone());Ok(p)
     }
-    fn save(&mut self,next:Data)->Res<()>{let raw=serde_json::to_string(&next).map_err(err)?;self.db.execute("INSERT INTO state(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",[raw]).map_err(err)?;self.data=next;Ok(())}
+    fn save(&mut self,next:Data)->Res<()>{let start=std::time::Instant::now();let raw=serde_json::to_string(&next).map_err(err)?;let result=self.db.execute("INSERT INTO state(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",[raw]).map_err(err);if let Some(d)=&self.diagnostics{d.record("sqlite",result.as_ref().map(|_|()).map_err(|e|e.as_str()),start.elapsed().as_millis());}result?;self.data=next;Ok(())}
     fn account(&self,id:&str)->Res<Account>{self.data.accounts.iter().find(|a|a.id==id).cloned().ok_or_else(||"Account not found".into())}
     fn clear_cache(next:&mut Data,id:&str){next.folder_lists.remove(id);next.cache.retain(|k,_|serde_json::from_str::<Vec<String>>(k).ok().and_then(|x|x.first().cloned()).as_deref()!=Some(id));}
     fn patch_row(next:&mut Data,m:&Value,patch:Value,remove:bool){
@@ -141,7 +144,7 @@ impl Store{
         match op{
             "state"=>Ok(json!({"accounts":self.data.accounts,"prefs":self.data.prefs,"summaries":sync::summaries(self)})),
             "syncSummary"=>Ok(sync::summaries(self)),
-            "prefs"=>{for (key,target) in [("auto_sync",&mut next.prefs.auto_sync),("background_sync",&mut next.prefs.background_sync),("notifications",&mut next.prefs.notifications),("notification_sound",&mut next.prefs.notification_sound),("dock_badge",&mut next.prefs.dock_badge),("notification_preview",&mut next.prefs.notification_preview),("group_notifications",&mut next.prefs.group_notifications)]{if let Some(b)=v[key].as_bool(){*target=b;}}if let Some(n)=v["sync_minutes"].as_u64(){if [1,5,10,15,30].contains(&n){next.prefs.sync_minutes=n;}}if let Some(ids)=v["muted_accounts"].as_array(){next.prefs.muted_accounts=ids.iter().filter_map(Value::as_str).filter(|id|next.accounts.iter().any(|a|a.id==*id)).map(str::to_owned).collect();}if let Some(b)=v["custom_shortcuts"].as_bool(){next.prefs.custom_shortcuts=b;}if let Some(map)=v["shortcuts"].as_object(){if map.len()>64||map.iter().any(|(k,v)|k.len()>64||v.as_str().map_or(true,|s|s.len()>64)){return Err("Invalid keyboard shortcuts".into());}next.prefs.shortcuts=map.iter().map(|(k,v)|(k.clone(),v.as_str().unwrap().to_owned())).collect();}if let Some(b)=v["ai"].as_bool(){next.prefs.ai=b;}if let Some(b)=v["pane"].as_bool(){next.prefs.pane=b;}if let Some(b)=v["sidebar"].as_bool(){next.prefs.sidebar=b;}if let Some(b)=v["compact"].as_bool(){next.prefs.compact=b;} for k in ["list_width","sidebar_width"]{if let Some(val)=v.get(k){let width=val.as_u64().map(|x|x.clamp(120,1200) as u32);if k=="list_width"{next.prefs.list_width=width;}else{next.prefs.sidebar_width=width;}}}let theme=text(&v,"theme");if matches!(theme,"system"|"light"|"dark"){next.prefs.theme=theme.into();}self.save(next)?;Ok(json!(self.data.prefs))},
+            "prefs"=>{for (key,target) in [("auto_sync",&mut next.prefs.auto_sync),("background_sync",&mut next.prefs.background_sync),("notifications",&mut next.prefs.notifications),("notification_sound",&mut next.prefs.notification_sound),("dock_badge",&mut next.prefs.dock_badge),("notification_preview",&mut next.prefs.notification_preview),("group_notifications",&mut next.prefs.group_notifications)]{if let Some(b)=v[key].as_bool(){*target=b;}}if let Some(n)=v["sync_minutes"].as_u64(){if [1,5,10,15,30].contains(&n){next.prefs.sync_minutes=n;}}if let Some(ids)=v["muted_accounts"].as_array(){next.prefs.muted_accounts=ids.iter().filter_map(Value::as_str).filter(|id|next.accounts.iter().any(|a|a.id==*id)).map(str::to_owned).collect();}if let Some(b)=v["custom_shortcuts"].as_bool(){next.prefs.custom_shortcuts=b;}if let Some(map)=v["shortcuts"].as_object(){if map.len()>64||map.iter().any(|(k,v)|k.len()>64||v.as_str().map_or(true,|s|s.len()>64)){return Err("Invalid keyboard shortcuts".into());}next.prefs.shortcuts=map.iter().map(|(k,v)|(k.clone(),v.as_str().unwrap().to_owned())).collect();}if let Some(b)=v["debug_logging"].as_bool(){next.prefs.debug_logging=b;}if let Some(l)=v["log_level"].as_str(){if matches!(l,"error"|"info"|"debug"){next.prefs.log_level=l.into();}}if let Some(d)=v["log_days"].as_u64(){if [1,3,7,14].contains(&d){next.prefs.log_days=d;}}if let Some(b)=v["pane"].as_bool(){next.prefs.pane=b;}if let Some(b)=v["sidebar"].as_bool(){next.prefs.sidebar=b;}if let Some(b)=v["compact"].as_bool(){next.prefs.compact=b;} for k in ["list_width","sidebar_width"]{if let Some(val)=v.get(k){let width=val.as_u64().map(|x|x.clamp(120,1200) as u32);if k=="list_width"{next.prefs.list_width=width;}else{next.prefs.sidebar_width=width;}}}let theme=text(&v,"theme");if matches!(theme,"system"|"light"|"dark"){next.prefs.theme=theme.into();}self.save(next)?;Ok(json!(self.data.prefs))},
             "saveAccount"=>{
                 let old=if let Some(id)=v["id"].as_str(){Some(self.account(id)?)}else{None};
                 let id=old.as_ref().map(|a|a.id.clone()).unwrap_or_else(||uuid::Uuid::new_v4().to_string());
@@ -182,7 +185,7 @@ impl Store{
             "cache"=>{let a=self.account(text(&v,"id"))?;let f=checked_folder(text(&v,"folder"))?;Ok(self.data.cache.get(&bucket(&a.id,f)).cloned().unwrap_or(Value::Null))},
             "ackNew"=>{let a=self.account(text(&v,"id"))?;let f=checked_folder(text(&v,"folder"))?;if let Some(c)=next.cache.get_mut(&bucket(&a.id,f)){c["newUids"]=json!([]);c["newCount"]=json!(0);}self.save(next)?;Ok(json!(true))},
             "read"=>{let m=reference(v.clone())?;let a=self.account(&m.account_id)?;let data=mail::read(&a,&self.password(&a)?,&m)?;next.accounts=self.data.accounts.clone();Self::patch_row(&mut next,&v,data.clone(),false);self.save(next)?;Ok(data)},
-            "action"=>{let m=reference(v["message"].clone())?;let a=self.account(&m.account_id)?;let action=text(&v,"action");mail::action(&a,&self.password(&a)?,&m,action)?;let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};next.accounts=self.data.accounts.clone();Self::patch_row(&mut next,&v["message"],patch,matches!(action,"archive"|"trash"));self.save(next)?;Ok(json!(true))},
+            "action"=>{let m=reference(v["message"].clone())?;let a=self.account(&m.account_id)?;let action=text(&v,"action");let moved=mail::action(&a,&self.password(&a)?,&m,action,text(&v,"destination"))?;let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};next.accounts=self.data.accounts.clone();Self::patch_row(&mut next,&v["message"],patch,matches!(action,"archive"|"trash"|"junk"|"move"));if let Some(dest)=moved{if let Some(c)=next.cache.get_mut(&bucket(&a.id,&dest)){c["syncedAt"]=Value::Null;}}self.save(next)?;Ok(json!(true))},
             "attachment"=>{let m=reference(v["message"].clone())?;let a=self.account(&m.account_id)?;let index=v["index"].as_u64().ok_or("Invalid attachment")? as usize;let (name,mime,bytes)=mail::attachment(&a,&self.password(&a)?,&m,index)?;use base64::Engine;Ok(json!({"name":name,"mime":mime,"data":base64::engine::general_purpose::STANDARD.encode(bytes)}))},
             "send"=>{let a=self.account(text(&v,"id"))?;mail::send(&a,&self.password(&a)?,&v["message"])},
             _=>Err("Unknown request".into())
@@ -191,7 +194,8 @@ impl Store{
 }
 #[tauri::command]
 async fn mail_request(app:tauri::AppHandle,op:String,data:Value)->Res<Value>{
-    tauri::async_runtime::spawn_blocking(move||{
+    let handle=app.clone();let event=op.clone();let start=std::time::Instant::now();
+    let result=tauri::async_runtime::spawn_blocking(move||{
         let backend=app.state::<Backend>();
         if matches!(op.as_str(),"draftSave"|"draftList"|"draftGet"|"draftDelete"){let mut drafts=backend.drafts.lock().map_err(|_|"Draft store unavailable".to_string())?;return drafts.request(&op,data);}
         if op=="sync"{let f=checked_folder(text(&data,"folder"))?;return sync::run(&app,text(&data,"id"),f);}
@@ -207,10 +211,19 @@ async fn mail_request(app:tauri::AppHandle,op:String,data:Value)->Res<Value>{
         }
         if op=="folders"{if backend.smoke{return Err("Network disabled during smoke test".into());}let (a,p)={let mut store=backend.store.lock().map_err(err)?;let a=store.account(text(&data,"id"))?;let p=store.password(&a)?;(a,p)};let list=json!(mail::folders(&a,&p)?);let mut store=backend.store.lock().map_err(err)?;if !same_mailbox(&a,&store.account(&a.id)?){return Err("Account Changed".into());}let mut next=store.data.clone();next.folder_lists.insert(a.id,list.clone());store.save(next)?;return Ok(list);}
         let mut store=if matches!(op.as_str(),"saveAccount"|"removeAccount") {backend.store.try_lock().map_err(|_|"Mailane is busy with another mail operation. Try again when it finishes.".to_string())?}else{backend.store.lock().map_err(|_|"Local store unavailable".to_string())?};
-        let result=store.request(&op,data,backend.smoke);drop(store);
+        let result=store.request(&op,data,backend.smoke);if op=="prefs"&&result.is_ok(){backend.diagnostics.configure(&store.data.prefs);}drop(store);
         if result.is_ok()&&!backend.smoke&&matches!(op.as_str(),"prefs"|"action"|"removeAccount"|"saveAccount"){sync::badge(&app);}
         result
-    }).await.map_err(err)?
+    }).await.map_err(err).and_then(|r|r);
+    handle.state::<Backend>().diagnostics.record(&event,result.as_ref().map(|_|()).map_err(|e|e.as_str()),start.elapsed().as_millis());result
+}
+#[tauri::command]
+async fn diagnostics_request(app:tauri::AppHandle,op:String,event:String)->Res<Value>{
+ use tauri_plugin_dialog::DialogExt;
+ tauri::async_runtime::spawn_blocking(move||{let backend=app.state::<Backend>();let d=&backend.diagnostics;match op.as_str(){
+ "record"=>{if matches!(event.as_str(),"editor_error"|"frontend_error"){d.record(&event,Err("frontend failure"),0);}Ok(json!(true))},
+ "read"=>Ok(json!(d.read()?)),"clear"=>{d.clear()?;Ok(json!(true))},"open"=>{if backend.smoke{return Err("Disabled in smoke test".into());}d.open_folder()?;Ok(json!(true))},
+ "export"=>{if backend.smoke{return Err("Disabled in smoke test".into());}let Some(path)=app.dialog().file().set_file_name("Mailane-Debug-Report.zip").blocking_save_file()else{return Ok(json!(false));};d.export(&path.into_path().map_err(err)?)?;Ok(json!(true))},_=>Err("Unknown Diagnostic Operation".into())}}).await.map_err(err)?
 }
 #[tauri::command]
 async fn open_mail_link(app:tauri::AppHandle,url:String)->Res<()> {
@@ -268,12 +281,13 @@ fn main(){
     if smoke{std::thread::spawn(||{std::thread::sleep(Duration::from_secs(45));eprintln!("Smoke test timed out");std::process::exit(1);});}
     tauri::Builder::default().plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_notification::init()).setup(move|app|{
         let dir=if smoke{std::env::temp_dir().join(format!("mailane-smoke-{}",uuid::Uuid::new_v4()))}else{app.path().app_data_dir()?.join("v2")};
-        let store=Store::open(dir.clone()).map_err(std::io::Error::other)?;
+        let mut store=Store::open(dir.clone()).map_err(std::io::Error::other)?;
         let drafts=drafts::DraftStore::open(&dir.join("mailane.sqlite3")).map_err(std::io::Error::other)?;
-        app.manage(Backend{store:Mutex::new(store),drafts:Mutex::new(drafts),smoke,sync_active:Mutex::new(HashSet::new())});
+        let diagnostics=Arc::new(diagnostics::Diagnostics::new(dir.join("logs"),&store.data.prefs));store.diagnostics=Some(diagnostics.clone());diagnostics.record("startup",Ok(()),0);
+        app.manage(Backend{diagnostics,store:Mutex::new(store),drafts:Mutex::new(drafts),smoke,sync_active:Mutex::new(HashSet::new())});
         if !smoke{let handle=app.handle().clone();let click_handle=handle.clone();app.notification().on_action(move|action|{if action.action_id()!="tap"{return;}if let Some(w)=click_handle.get_webview_window("main"){let _=w.show();let _=w.unminimize();let _=w.set_focus();}if let Some(n)=action.notification(){let _=click_handle.emit("mail-notification-open",n.extra());}}).map_err(std::io::Error::other)?;sync::badge(&handle);sync::start(handle);}
         Ok(())
-    }).invoke_handler(tauri::generate_handler![mail_request,save_attachment,open_mail_link,pick_inline_image,smoke_mode,smoke_finish]).run(tauri::generate_context!()).expect("Could not start Mailane");
+    }).invoke_handler(tauri::generate_handler![diagnostics_request,mail_request,save_attachment,open_mail_link,pick_inline_image,smoke_mode,smoke_finish]).run(tauri::generate_context!()).expect("Could not start Mailane");
 }
 #[cfg(test)]mod tests{
     use super::*;

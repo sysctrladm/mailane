@@ -4,15 +4,15 @@ Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and macOS Keych
 
 ## Update (Git only)
 
-Save `mailane-v0.2.9-popovers.patch` to Downloads. From the existing v0.2.8 repository, commit or back up any other changes, then:
+Save `mailane-v0.2.9-rebased.patch` to Downloads. From the existing v0.2.9 popover update (e917834), commit or back up any other changes, then:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git apply --check ~/Downloads/mailane-v0.2.9-popovers.patch
-git apply ~/Downloads/mailane-v0.2.9-popovers.patch
+git apply --check ~/Downloads/mailane-v0.2.9-rebased.patch
+git apply ~/Downloads/mailane-v0.2.9-rebased.patch
 git add -A
-git commit -m "Improve sync, notifications, emoji and folder management"
+git commit -m "Merge diagnostics, bulk selection and editor polish"
 git push origin main
 ```
 
@@ -48,7 +48,7 @@ Skip the lockfile commit if there are no changes. The GitHub release contains on
 
 ## Data and limits
 
-Existing v2 accounts and Keychain credentials are preserved; the SQLite schema defaults new preferences and signatures when loading older data. The cache is local and not independently encrypted; FileVault is recommended for disk encryption. The cache keeps the latest 150 messages plus up to 1,000 unread and 150 starred messages. Server counts cover the entire folder; the displayed list remains bounded. Gmail, iCloud, Yahoo, Fastmail and custom IMAP/SMTP app-password authentication are supported when permitted by providers. Microsoft OAuth, automatic updates and full conversation threading are not implemented. SMTP acceptance is not proof of final delivery; Sent storage depends on your provider. Local assistance is optional, off by default.
+Existing v2 accounts and Keychain credentials are preserved; the SQLite schema defaults new preferences and signatures when loading older data. The cache is local and not independently encrypted; FileVault is recommended for disk encryption. The cache keeps the latest 150 messages plus up to 1,000 unread and 150 starred messages. Server counts cover the entire folder; the displayed list remains bounded. Gmail, iCloud, Yahoo, Fastmail and custom IMAP/SMTP app-password authentication are supported when permitted by providers. Microsoft OAuth, automatic updates and full conversation threading are not implemented. SMTP acceptance is not proof of final delivery; Sent storage depends on your provider.
 
 ## Verification
 
@@ -83,3 +83,11 @@ The emoji picker has a fixed seven-column grid, categories, search, recents and 
 ## Interface polish in 0.2.9
 
 The account selector no longer displays unread counts in the toolbar; nonzero counts remain inside its menu and sidebar. All and Unread are the only filters; counts sit beneath the folder name. New mail tracking still drives notifications. Sync status uses distinct icons and opens an anchored details popover. In-app popovers share theme-aware borders, radius, spacing and shadows. Composer popovers always open beneath the entire formatting toolbar, adapt to the available height, and scroll within the panel or reserve writing space if needed. Font, size and paragraph controls use the same custom popover style. Native operating-system dialogs and native settings selects remain native.
+
+## Message selection, formatting and diagnostics in 0.2.9
+
+Command-click toggles messages, Shift-click selects ranges, and Command-A selects only displayed cached messages (not the whole server mailbox). Hover checkboxes enter selection mode without opening a message. Backspace and Forward Delete move selected messages to Trash outside editable fields. Custom assignments are preserved. Bulk operations use individual UID-validated requests, retain failed items where still cached and report partial failures; refresh before retrying a failed move. Servers must support UID MOVE.
+
+Paragraph, font and size menus and color palettes are aligned to their respective buttons below the formatting toolbar. Colors have accessible names instead of visible hex strings. Normal-height palettes are compact; unusually short windows may still need scrolling.
+
+Settings → Diagnostics enables local structured logging without restarting. Reproduce the issue and use Export Debug Report to save a ZIP. Logs record event identifiers, safe error categories, UTC timestamps and durations, not raw errors or request payloads. The viewer shows a recent excerpt (up to 2,000 lines); the ZIP includes retained logs, errors, frontend events and basic system information. Logs expire by UTC day and are capped at 25 MiB; logging is off by default. Review the report before sharing. No telemetry or automatic upload.

@@ -40,7 +40,7 @@ fn notify(app:&tauri::AppHandle,a:&Account,p:&Prefs,arrived:&[u64],fresh:&Value)
         let mut n=app.notification().builder().title(title).body(body).extra("accountId",&a.id);
         if one{n=n.extra("uid",group[0]).extra("uidValidity",fresh["uidValidity"].clone());}
         if p.notification_sound{n=n.sound("default");}
-        if let Err(e)=n.show(){eprintln!("Notification unavailable: {}",err(e));}
+        let result=n.show();app.state::<Backend>().diagnostics.record("notification",result.as_ref().map(|_|()).map_err(|_|"notification failed"),0);if let Err(e)=result{eprintln!("Notification unavailable: {}",err(e));}
     }
 }
 pub fn run(app:&tauri::AppHandle,id:&str,folder:&str)->Res<Value>{
@@ -72,7 +72,7 @@ pub fn start(app:tauri::AppHandle){
                     attempted.insert(id.clone(),(t+prefs.sync_minutes*60,delay));
                     let handle=app.clone();let account=id.clone();
                     // Run sequentially to bound the number of simultaneous IMAP connections.
-                    match run(&handle,&account,"INBOX") {Ok(_)=>{attempted.insert(id,(now()+prefs.sync_minutes*60,0));},Err(e)=>{let d=if delay==0{30}else{(delay*2).min(900)};attempted.insert(id.clone(),(now()+d,d));if e!="Sync Already Running"{let _=handle.emit("mail-sync-error",json!({"accountId":id,"folder":"INBOX","error":e}));}}}
+                    let start=std::time::Instant::now();let result=run(&handle,&account,"INBOX");backend.diagnostics.record("background_sync",result.as_ref().map(|_|()).map_err(|e|e.as_str()),start.elapsed().as_millis());match result {Ok(_)=>{attempted.insert(id,(now()+prefs.sync_minutes*60,0));},Err(e)=>{let d=if delay==0{30}else{(delay*2).min(900)};attempted.insert(id.clone(),(now()+d,d));if e!="Sync Already Running"{let _=handle.emit("mail-sync-error",json!({"accountId":id,"folder":"INBOX","error":e}));}}}
                 }}
             }
             std::thread::sleep(Duration::from_secs(5));
