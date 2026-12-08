@@ -1,28 +1,433 @@
 //! Structured diagnostics: no request payloads, raw errors, account data or message content.
-use super::{Prefs,Res,err};
-use std::{fs::{self,OpenOptions},io::Write,path::{Path,PathBuf},sync::Mutex,time::{SystemTime,UNIX_EPOCH},os::unix::fs::{DirBuilderExt,OpenOptionsExt}};
-const LIMIT:u64=25*1024*1024;
-const EVENTS:&[&str]=&["vault","startup","state","prefs","saveAccount","removeAccount","folders","cachedFolders","sync","syncSummary","ackNew","cache","read","action","signature","attachment","send","draftSave","draftList","draftGet","draftDelete","folderVisibility","createFolder","renameFolder","deleteFolder","editor_error","frontend_error","notification","background_sync","keychain","keychain_migration","sqlite","file_picker","save_file","bulk_action","bulkAction","page","sent_copy"];
-fn now()->u64{SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()}
-fn category(error:&str)->&'static str{let e=error.to_ascii_lowercase();if e=="touch_id_missing_entitlement"{"touch_id_missing_entitlement"}else if e.contains("sync already running"){"already_running"}else if e.contains("timeout")||e.contains("timed out"){"timeout"}else if e.contains("keychain")||e.contains("credential"){"credentials"}else if e.contains("auth")||e.contains("login"){"authentication"}else if e.contains("tls")||e.contains("certificate"){"tls"}else if e.contains("connect")||e.contains("network"){"connection"}else if e.contains("uid")||e.contains("mailbox changed"){"mailbox_state"}else if e.contains("database")||e.contains("sqlite")||e.contains("store"){"local_storage"}else{"operation_failed"}}
-#[derive(Clone)]struct Config{enabled:bool,level:String,days:u64}
-impl From<&Prefs> for Config{fn from(p:&Prefs)->Self{Self{enabled:p.debug_logging,level:p.log_level.clone(),days:p.log_days.clamp(1,14)}}}
-pub struct Diagnostics{dir:PathBuf,config:Mutex<Config>}
-fn files(dir:&Path)->Vec<(PathBuf,u64,u64)>{let mut files=Vec::new();if let Ok(entries)=fs::read_dir(dir){for e in entries.flatten(){let name=e.file_name();let name=name.to_string_lossy();let Some(day)=name.strip_prefix("mailane-").and_then(|s|s.strip_suffix(".log")).and_then(|s|s.parse::<u64>().ok())else{continue};if let Ok(meta)=e.metadata(){if meta.is_file()&&e.file_type().map(|t|t.is_file()).unwrap_or(false){files.push((e.path(),day,meta.len()));}}}}files.sort_by_key(|x|x.1);files}
-impl Diagnostics{
- pub fn new(dir:PathBuf,p:&Prefs)->Self{let d=Self{dir,config:Mutex::new(p.into())};d.prune();d}
- fn ensure(&self)->Res<()>{fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.dir).map_err(err)}
- pub fn configure(&self,p:&Prefs){if let Ok(mut c)=self.config.lock(){*c=p.into();}self.prune();}
- fn prune_locked(&self,c:&Config,extra:u64){let mut f=files(&self.dir);let today=now()/86400;f.retain(|(p,day,_)|{if today.saturating_sub(*day)>=c.days{let _=fs::remove_file(p);false}else{true}});let mut bytes=f.iter().map(|x|x.2).sum::<u64>();for (p,_,len) in f{if bytes.saturating_add(extra)<=LIMIT{break;}if fs::remove_file(p).is_ok(){bytes=bytes.saturating_sub(len);}}}
- fn prune(&self){if let Ok(c)=self.config.lock(){self.prune_locked(&c,0);}}
- pub fn record(&self,event:&str,outcome:Result<(),&str>,ms:u128){if !EVENTS.contains(&event){return;}let Ok(c)=self.config.lock()else{return};if !c.enabled{return;}let (level,kind)=match outcome{Err(e)=>{let cat=category(e);(if cat=="already_running"{"WARN"}else{"ERROR"},cat)},Ok(())=>{if matches!(event,"cache"|"cachedFolders"|"state"|"syncSummary"|"draftList"|"draftGet"){("DEBUG","ok")}else{("INFO","ok")}}};if c.level=="error"&&level!="ERROR"||c.level=="info"&&level=="DEBUG"{return;}let line=format!("{} {} {} {} duration_ms={}\n",now(),level,event,kind,ms);if self.ensure().is_err(){eprintln!("Mailane diagnostic directory unavailable");return;}self.prune_locked(&c,line.len() as u64);let path=self.dir.join(format!("mailane-{}.log",now()/86400));if let Ok(mut f)=OpenOptions::new().create(true).append(true).mode(0o600).open(path){if f.write_all(line.as_bytes()).is_err(){eprintln!("Mailane diagnostic write failed");}}}
- pub fn read(&self)->Res<String>{let c=self.config.lock().map_err(err)?;self.prune_locked(&c,0);let mut lines=Vec::new();for (p,_,_) in files(&self.dir).into_iter().rev(){let s=fs::read_to_string(p).map_err(err)?;for line in s.lines().rev().take(2000usize.saturating_sub(lines.len())){lines.push(line.to_owned());}if lines.len()>=2000{break;}}lines.reverse();Ok(lines.join("\n"))}
- pub fn clear(&self)->Res<()>{let _c=self.config.lock().map_err(err)?;for(p,_,_)in files(&self.dir){fs::remove_file(p).map_err(err)?;}Ok(())}
- pub fn open_folder(&self)->Res<()>{self.ensure()?;let status=std::process::Command::new("/usr/bin/open").arg(&self.dir).status().map_err(err)?;if status.success(){Ok(())}else{Err("Could Not Open Logs Folder".into())}}
- pub fn export(&self,destination:&Path)->Res<()>{let c=self.config.lock().map_err(err)?;self.prune_locked(&c,0);let mut all=String::new();for(p,_,_)in files(&self.dir){all.push_str(&fs::read_to_string(p).map_err(err)?);}drop(c);let temp=self.dir.join(format!("export-{}",uuid::Uuid::new_v4()));self.ensure()?;fs::DirBuilder::new().mode(0o700).create(&temp).map_err(err)?;let result=(||->Res<()>{let system=std::process::Command::new("/usr/bin/sw_vers").arg("-productVersion").output().ok().map(|o|String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();fs::write(temp.join("application.log"),&all).map_err(err)?;fs::write(temp.join("frontend.log"),all.lines().filter(|l|l.contains(" frontend_error ")||l.contains(" editor_error ")).collect::<Vec<_>>().join("\n")).map_err(err)?;fs::write(temp.join("errors.log"),all.lines().filter(|l|l.contains(" ERROR ")).collect::<Vec<_>>().join("\n")).map_err(err)?;fs::write(temp.join("system-info.json"),serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"macOS":system,"architecture":std::env::consts::ARCH}).to_string()).map_err(err)?;fs::write(temp.join("diagnostics-summary.txt"),"Mailane structured diagnostics. Times are UTC Unix seconds. No request payloads or raw error strings are collected.\n").map_err(err)?;let archive=temp.join("report.zip");let status=std::process::Command::new("/usr/bin/zip").current_dir(&temp).args(["-q","report.zip","application.log","frontend.log","errors.log","system-info.json","diagnostics-summary.txt"]).status().map_err(err)?;if !status.success(){return Err("Could Not Create Debug Report".into());}fs::copy(archive,destination).map_err(err)?;Ok(())})();let _=fs::remove_dir_all(temp);result}
+use super::{err, Prefs, Res};
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
+const LIMIT: u64 = 25 * 1024 * 1024;
+const EVENTS: &[&str] = &[
+    "vault",
+    "startup",
+    "state",
+    "prefs",
+    "saveAccount",
+    "removeAccount",
+    "folders",
+    "cachedFolders",
+    "sync",
+    "syncSummary",
+    "ackNew",
+    "cache",
+    "read",
+    "action",
+    "signature",
+    "attachment",
+    "send",
+    "draftSave",
+    "draftList",
+    "draftGet",
+    "draftDelete",
+    "folderVisibility",
+    "createFolder",
+    "renameFolder",
+    "deleteFolder",
+    "editor_error",
+    "frontend_error",
+    "notification",
+    "background_sync",
+    "keychain",
+    "keychain_migration",
+    "sqlite",
+    "file_picker",
+    "save_file",
+    "bulk_action",
+    "bulkAction",
+    "page",
+    "sent_copy",
+    "starredPage",
+    "starredCache",
+    "forwardAttachments",
+    "deliverySummary",
+    "vault_unlock",
+    "vault_enrollment",
+    "vault_backup",
+    "vault_restore",
+];
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
-#[cfg(test)]mod tests{use super::*;#[test]fn logs_never_contain_error_or_event_payload(){let dir=std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());let mut p=Prefs::default();p.debug_logging=true;let d=Diagnostics::new(dir.clone(),&p);d.record("send",Err("authentication failed secret@example.com hunter2"),15);d.record("secret@example.com",Ok(()),0);let log=d.read().unwrap();assert!(log.contains("send authentication"));assert!(!log.contains("secret")&&!log.contains("hunter2"));d.clear().unwrap();assert!(d.read().unwrap().is_empty());let _=fs::remove_dir_all(dir);}}
+fn category(error: &str) -> &'static str {
+    let e = error.to_ascii_lowercase();
+    if e == "touch_id_missing_entitlement" {
+        "touch_id_missing_entitlement"
+    } else if e.contains("sync already running") {
+        "already_running"
+    } else if e.contains("timeout") || e.contains("timed out") {
+        "timeout"
+    } else if e.contains("keychain") || e.contains("credential") {
+        "credentials"
+    } else if e.contains("auth") || e.contains("login") {
+        "authentication"
+    } else if e.contains("tls") || e.contains("certificate") {
+        "tls"
+    } else if e.contains("connect") || e.contains("network") {
+        "connection"
+    } else if e.contains("uid") || e.contains("mailbox changed") {
+        "mailbox_state"
+    } else if e.contains("database") || e.contains("sqlite") || e.contains("store") {
+        "local_storage"
+    } else {
+        "operation_failed"
+    }
+}
+#[derive(Clone)]
+struct Config {
+    enabled: bool,
+    level: String,
+    days: u64,
+}
+impl From<&Prefs> for Config {
+    fn from(p: &Prefs) -> Self {
+        Self {
+            enabled: p.debug_logging,
+            level: p.log_level.clone(),
+            days: p.log_days.clamp(1, 14),
+        }
+    }
+}
+pub struct Diagnostics {
+    dir: PathBuf,
+    config: Mutex<Config>,
+}
+fn files(dir: &Path) -> Vec<(PathBuf, u64, u64)> {
+    let mut files = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            let Some(day) = name
+                .strip_prefix("mailane-")
+                .and_then(|s| s.strip_suffix(".log"))
+                .and_then(|s| s.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            if let Ok(meta) = e.metadata() {
+                if meta.is_file() && e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                    files.push((e.path(), day, meta.len()));
+                }
+            }
+        }
+    }
+    files.sort_by_key(|x| x.1);
+    files
+}
+impl Diagnostics {
+    pub fn new(dir: PathBuf, p: &Prefs) -> Self {
+        let d = Self {
+            dir,
+            config: Mutex::new(p.into()),
+        };
+        d.prune();
+        d
+    }
+    fn ensure(&self) -> Res<()> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.dir)
+            .map_err(err)
+    }
+    pub fn configure(&self, p: &Prefs) {
+        if let Ok(mut c) = self.config.lock() {
+            *c = p.into();
+        }
+        self.prune();
+    }
+    fn prune_locked(&self, c: &Config, extra: u64) {
+        let mut f = files(&self.dir);
+        let today = now() / 86400;
+        f.retain(|(p, day, _)| {
+            if today.saturating_sub(*day) >= c.days {
+                let _ = fs::remove_file(p);
+                false
+            } else {
+                true
+            }
+        });
+        let mut bytes = f.iter().map(|x| x.2).sum::<u64>();
+        for (p, _, len) in f {
+            if bytes.saturating_add(extra) <= LIMIT {
+                break;
+            }
+            if fs::remove_file(p).is_ok() {
+                bytes = bytes.saturating_sub(len);
+            }
+        }
+    }
+    fn prune(&self) {
+        if let Ok(c) = self.config.lock() {
+            self.prune_locked(&c, 0);
+        }
+    }
+    pub fn record(&self, event: &str, outcome: Result<(), &str>, ms: u128) {
+        if !EVENTS.contains(&event) {
+            return;
+        }
+        let Ok(c) = self.config.lock() else { return };
+        if !c.enabled {
+            return;
+        }
+        let (level, kind) = match outcome {
+            Err(e) => {
+                let cat = category(e);
+                (
+                    if cat == "already_running" {
+                        "WARN"
+                    } else {
+                        "ERROR"
+                    },
+                    cat,
+                )
+            }
+            Ok(()) => {
+                if matches!(
+                    event,
+                    "cache" | "cachedFolders" | "state" | "syncSummary" | "draftList" | "draftGet"
+                ) {
+                    ("DEBUG", "ok")
+                } else {
+                    ("INFO", "ok")
+                }
+            }
+        };
+        if c.level == "error" && level != "ERROR" || c.level == "info" && level == "DEBUG" {
+            return;
+        }
+        let line = format!(
+            "{} {} {} {} duration_ms={} operation_id={}\n",
+            now(),
+            level,
+            event,
+            kind,
+            ms,
+            uuid::Uuid::new_v4()
+        );
+        if self.ensure().is_err() {
+            eprintln!("Mailane diagnostic directory unavailable");
+            return;
+        }
+        self.prune_locked(&c, line.len() as u64);
+        let path = self.dir.join(format!("mailane-{}.log", now() / 86400));
+        if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(path)
+        {
+            if f.write_all(line.as_bytes()).is_err() {
+                eprintln!("Mailane diagnostic write failed");
+            }
+        } else {
+            eprintln!("Mailane diagnostic log could not be opened");
+        }
+    }
+    pub fn read_page(&self, cursor: &serde_json::Value) -> Res<serde_json::Value> {
+        let c = self.config.lock().map_err(err)?;
+        self.prune_locked(&c, 0);
+        let mut lines = Vec::new();
+        let mut next = serde_json::Value::Null;
+        let mut started = cursor.is_null();
+        for (p, day, _) in files(&self.dir).into_iter().rev() {
+            if !started && cursor["day"].as_u64() != Some(day) { continue; }
+            let meta = fs::metadata(&p).map_err(err)?;
+            let s = fs::read_to_string(&p).map_err(err)?;
+            let end = if !started {
+                started = true;
+                let offset = cursor["offset"].as_u64().and_then(|v| usize::try_from(v).ok()).ok_or("Invalid log cursor")?;
+                if cursor["inode"].as_str() != Some(meta.ino().to_string().as_str()) || offset > s.len() || !s.is_char_boundary(offset) { return Err("Log history changed; return to latest logs".into()); }
+                offset
+            } else { s.len() };
+            let mut offset = end;
+            for line in s[..end].split_inclusive('\n').rev() {
+                offset -= line.len();
+                let line = line.trim_end_matches(['\r','\n']);
+                if line.is_empty() { continue; }
+                lines.push(line.to_owned());
+                if lines.len() >= 2000 {
+                    next = serde_json::json!({"day":day,"inode":meta.ino().to_string(),"offset":offset});
+                    break;
+                }
+            }
+            if lines.len() >= 2000 { break; }
+        }
+        if !started { return Err("Log history expired; return to latest logs".into()); }
+        lines.reverse();
+        Ok(serde_json::json!({"text":lines.join("\n"),"next":next}))
+    }
+    pub fn read(&self) -> Res<String> {
+        Ok(self.read_page(&serde_json::Value::Null)?["text"].as_str().unwrap_or("").to_owned())
+    }
+    pub fn clear(&self) -> Res<()> {
+        let _c = self.config.lock().map_err(err)?;
+        for (p, _, _) in files(&self.dir) {
+            fs::remove_file(p).map_err(err)?;
+        }
+        Ok(())
+    }
+    pub fn open_folder(&self) -> Res<()> {
+        self.ensure()?;
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg(&self.dir)
+            .status()
+            .map_err(err)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("Could Not Open Logs Folder".into())
+        }
+    }
+    pub fn export(&self, destination: &Path) -> Res<()> {
+        let c = self.config.lock().map_err(err)?;
+        self.prune_locked(&c, 0);
+        let mut all = String::new();
+        for (p, _, _) in files(&self.dir) {
+            all.push_str(&fs::read_to_string(p).map_err(err)?);
+        }
+        drop(c);
+        let temp = self.dir.join(format!("export-{}", uuid::Uuid::new_v4()));
+        self.ensure()?;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&temp)
+            .map_err(err)?;
+        let result = (|| -> Res<()> {
+            let system = std::process::Command::new("/usr/bin/sw_vers")
+                .arg("-productVersion")
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+                .unwrap_or_default();
+            fs::write(temp.join("application.log"), &all).map_err(err)?;
+            fs::write(
+                temp.join("frontend.log"),
+                all.lines()
+                    .filter(|l| l.contains(" frontend_error ") || l.contains(" editor_error "))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+            .map_err(err)?;
+            fs::write(
+                temp.join("errors.log"),
+                all.lines()
+                    .filter(|l| l.contains(" ERROR "))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+            .map_err(err)?;
+            for (name, events) in [("mail-engine.log", &["sync","background_sync","send","sent_copy","page","starredPage","action","bulkAction","forwardAttachments"][..]), ("vault.log", &["vault","vault_unlock","vault_enrollment","vault_backup","vault_restore","keychain","keychain_migration"][..])] {
+                let selected = all.lines().filter(|line| line.split_whitespace().nth(2).is_some_and(|event| events.contains(&event))).collect::<Vec<_>>().join("\n");
+                fs::write(temp.join(name), selected).map_err(err)?;
+            }
+            let mut timings = std::collections::BTreeMap::<String,(u64,u128,u128,u64)>::new();
+            for line in all.lines() {
+                let fields = line.split_whitespace().collect::<Vec<_>>();
+                if fields.len() < 5 || !EVENTS.contains(&fields[2]) { continue; }
+                if let Some(ms) = fields[4].strip_prefix("duration_ms=").and_then(|v| v.parse::<u128>().ok()) {
+                    let entry = timings.entry(fields[2].to_owned()).or_default();
+                    entry.0 += 1; entry.1 = entry.1.saturating_add(ms); entry.2 = entry.2.max(ms); if fields[1] == "ERROR" { entry.3 += 1; }
+                }
+            }
+            let performance: serde_json::Map<String,serde_json::Value> = timings.into_iter().map(|(event,(count,total,max,errors))| (event,serde_json::json!({"count":count,"meanMs":(total/count.max(1) as u128).min(u64::MAX as u128) as u64,"maxMs":max.min(u64::MAX as u128) as u64,"errors":errors}))).collect();
+            fs::write(temp.join("performance.json"),serde_json::to_vec_pretty(&performance).map_err(err)?).map_err(err)?;
+            fs::write(temp.join("system-info.json"),serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"macOS":system,"architecture":std::env::consts::ARCH}).to_string()).map_err(err)?;
+            fs::write(temp.join("diagnostics-summary.txt"),"Mailane structured diagnostics. Times are UTC Unix seconds. No request payloads or raw error strings are collected.\n").map_err(err)?;
+            let archive = temp.join("report.zip");
+            let status = std::process::Command::new("/usr/bin/zip")
+                .current_dir(&temp)
+                .args([
+                    "-q",
+                    "report.zip",
+                    "application.log",
+                    "frontend.log",
+                    "errors.log",
+                    "mail-engine.log",
+                    "vault.log",
+                    "performance.json",
+                    "system-info.json",
+                    "diagnostics-summary.txt",
+                ])
+                .status()
+                .map_err(err)?;
+            if !status.success() {
+                return Err("Could Not Create Debug Report".into());
+            }
+            fs::copy(archive, destination).map_err(err)?;
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(temp);
+        result
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn logs_never_contain_error_or_event_payload() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let mut p = Prefs::default();
+        p.debug_logging = true;
+        let d = Diagnostics::new(dir.clone(), &p);
+        d.record(
+            "send",
+            Err("authentication failed secret@example.com hunter2"),
+            15,
+        );
+        d.record("secret@example.com", Ok(()), 0);
+        let log = d.read().unwrap();
+        assert!(log.contains("send authentication"));
+        assert!(!log.contains("secret") && !log.contains("hunter2"));
+        d.clear().unwrap();
+        assert!(d.read().unwrap().is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+}
 
 #[cfg(test)]
 #[test]
-fn touch_id_category_is_allowlisted(){assert_eq!(category("touch_id_missing_entitlement"),"touch_id_missing_entitlement");assert_ne!(category("touch_id_missing_entitlement private payload"),"touch_id_missing_entitlement");}
+fn touch_id_category_is_allowlisted() {
+    assert_eq!(
+        category("touch_id_missing_entitlement"),
+        "touch_id_missing_entitlement"
+    );
+    assert_ne!(
+        category("touch_id_missing_entitlement private payload"),
+        "touch_id_missing_entitlement"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn older_log_page_stays_stable_when_new_entries_arrive() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let d = Diagnostics::new(dir.clone(), &Prefs::default());
+    d.ensure().unwrap();
+    let path = dir.join(format!("mailane-{}.log", now() / 86400));
+    let content = (0..2005).map(|i| format!("event-{i}\n")).collect::<String>();
+    fs::write(&path, content).unwrap();
+    let latest = d.read_page(&serde_json::Value::Null).unwrap();
+    assert_eq!(latest["text"].as_str().unwrap().lines().count(), 2000);
+    let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+    f.write_all(b"new-event\n").unwrap();
+    let older = d.read_page(&latest["next"]).unwrap();
+    assert_eq!(older["text"].as_str().unwrap(), "event-0\nevent-1\nevent-2\nevent-3\nevent-4");
+    assert!(older["next"].is_null());
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -2,7 +2,7 @@
 
 Base: distributed Mailane v0.4.6. This is an engineering review candidate, not the completed all-audit release. Keep the public release on hold and do not install against a production database until native validation is complete. The database changes are not automatically downgrade-compatible. Back up the entire application data directory while the app is stopped and export the existing vault separately. Migration creates a private pre-v050 SQLite backup; this contains cached email and is not vault-encrypted. Never send that backup as diagnostics.
 
-## Implemented in source, not native-verified
+## Previously implemented and native-built baseline
 
 - Transactional migration from the legacy JSON state to indexed account, folder, mailbox and message rows; WAL, changed-row writes, legacy backup and configurable cached-body budget. Data is still held in memory and some whole-state cloning remains. Messages retain per-row JSON, not a fully normalized column schema.
 - Bounded server history pages and server-side search; local New filter and explicit Select All Loaded; message-list node reuse. History is button-driven, not automatic infinite scroll. Search is folder-scoped and depends on server charset support.
@@ -14,17 +14,28 @@ Base: distributed Mailane v0.4.6. This is an engineering review candidate, not t
 
 ## Dependency baseline
 
-The lockfiles from the successful smoke-fixed candidate CI build are included unchanged. CI requires npm ci, Cargo locked metadata/tests/builds, and checks that neither lockfile was changed during the build. The npm manifest and Rust root dependency names were checked locally. Native locked-build validation remains required.
+The lockfiles from the successful smoke-fixed candidate CI build are included unchanged. CI requires npm ci, Cargo locked metadata/tests/builds, and checks that neither lockfile was changed during the build. The npm manifest and Rust root dependency names were checked locally. The supplied locked baseline CI build passed. The changes below have not yet undergone native compilation or WebKit smoke testing.
+
+## Audit follow-up: implementation in this patch
+
+- Server-backed Starred searches across selectable mail folders with per-folder UIDVALIDITY and cursors, bounded batches, partial-failure disclosure and cached cross-folder results. Provider label duplicates may remain. Ordinary mail history loads another page when scrolling near the bottom after the user starts browsing history. Initial history browsing is explicit.
+- Original forward attachments retrieved in one IMAP message fetch, with 30-file and 10 MiB limits. Failed retrieval blocks sending and saving until retried or explicitly omitted. Inline original attachments are included as ordinary attachments, not re-created inline.
+- Composer, account/folder management, Settings, shortcut preferences and common dialog creation separated from ui.js into classic script modules. This is an incremental split, not a complete application state/dialog redesign.
+- Editor popovers moved to an independent dialog-level layer; mixed font/paragraph state; native auto-direction probe; expanded offline emoji search. Native rendering and focus behaviour require smoke testing.
+- Durable delivery queue bounded to 500 pending records and 256 MiB raw pending data, pruning old copied/failed records. Sync status provides delivery-state counts. Accepted Sent-copy retry remains separate from SMTP submission.
+- Background sync rechecks vault availability and account identity before committing. Touch ID unlock authenticates outside the shared store mutex, then rejects a stale result if the vault generation or file changed. Enrollment still uses the shared store mutex. Active IMAP operations are not forcibly cancelled.
+- Diagnostics viewer has cursor-based older pages, live updates for Latest, per-entry operation IDs and separate mail-engine/vault/error logs and timing summary in export. IDs are per entry, not end-to-end correlated across frontend/backend. No raw server response or email body is logged.
+- Applied existing Rust formatter diffs from successful baseline CI and added five JavaScript tests and three Rust regression tests. New Rust formatting/lint cleanup is still required. No dependency declarations or lockfiles changed.
 
 ## Outstanding before the requested full v0.5.0 release
 
-- Full UIDNEXT/capability-driven incremental sync, flag reconciliation, connection reuse beyond bulk operations, cancellable operations, independent vault lock and durable cross-store credential recovery, comprehensive secret-memory cleanup.
-- Complete indexed search/normalized storage (including bodies and attachments), cache and outbox total storage policies, performance benchmarks, full history/infinite scrolling and cross-folder Starred.
-- Complete frontend module split, central dialog/state manager, CSS consolidation, independent floating editor popovers, mixed-formatting state, Unicode direction and expanded emoji search. Targeted list rendering is only the first step.
-- Server-draft sync, original forward attachments, bulk permanent delete if required, stronger folder-deletion race protection, complete Sent-copy policy and delivery status UI.
-- Portable full account configuration restore/matching review, detailed safe biometric errors, full diagnostic correlation IDs, viewer pagination, timing/report expansion and log deduplication.
-- Enforce Rust formatting/lint and security auditing, JavaScript lint, optional notarization, controlled IMAP/SMTP integration fixtures, failure and performance tests. Verify the committed lockfiles through CI.
+- Capability-driven UIDNEXT/flag reconciliation, long-lived connection reuse, cancellation of active network work; independent enrollment/other vault operations, durable cross-store credential recovery and comprehensive secret-memory cleanup.
+- Fully normalized body/attachment storage, indexed local full-text search and measured macOS CPU/memory/disk performance.
+- Complete central state and dialog lifecycle redesign and CSS consolidation. Real WebKit testing of editor changes.
+- Optional server drafts, stronger folder-deletion race handling, provider-specific Sent-copy policy and richer SMTP delivery classification/recovery UI.
+- Portable full account configuration restore and matching review, more biometric error classification, end-to-end diagnostic correlation and log deduplication.
+- Full formatting/Clippy cleanup and enforced lint/security checks, optional notarization, controlled live mail-server integration tests and migration against representative legacy data.
 
 ## Verification and release acceptance
 
-Local JavaScript and signing-profile tests can be executed without Apple SDKs. Rust migration/delivery tests are included but must run on CI. Require both native architecture builds and smoke tests, migration against a disposable copy of v0.4.6 data, real IMAP/SMTP tests (including rejection and uncertain submission, provider auto-Sent behavior, UIDVALIDITY reset and partial batch failure), physical Touch ID, vault backup/restore and cancellation tests, and macOS resource measurement. A successful source-only test run is not proof of native compatibility. Do not remove `build/RELEASE-HOLD` until all remaining items and acceptance checks are complete.
+Local JavaScript and signing-profile tests can be executed without Apple SDKs. This follow-up passed 71 JavaScript and six signing-profile tests locally. Rust migration, delivery, diagnostic pagination and delayed-unlock regression tests are included but must run on CI. The successful native build of the earlier locked baseline does not validate these new changes. Require both native architecture builds and smoke tests, migration against a disposable copy of v0.4.6 data, real IMAP/SMTP tests (including rejection and uncertain submission, provider auto-Sent behavior, UIDVALIDITY reset and partial batch failure), physical Touch ID, vault backup/restore and cancellation tests, and macOS resource measurement. A successful source-only test run is not proof of native compatibility. Do not remove `build/RELEASE-HOLD` until all remaining items and acceptance checks are complete.

@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const src=fs.readFileSync('app/ui.js','utf8');
+const src=['ui','dialogs','accounts','settings','settings-shortcuts','composer'].map(n=>fs.readFileSync('app/'+n+'.js','utf8')).join('\n');
 test('all eight settings categories have distinct matching icons',()=>{
  const declaration=src.match(/const settingsNavigation=\[[^\n]+/)[0];
  const items=vm.runInNewContext(declaration+';settingsNavigation');
