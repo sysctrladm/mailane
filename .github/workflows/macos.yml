@@ -1,5 +1,5 @@
 name: Build macOS
-run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.4.4 - Touch ID modal layering and settings navigation icons' }}
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.4.5 - Single Touch ID verification and consistent settings layout' }}
 on:
   push:
     branches: [main]

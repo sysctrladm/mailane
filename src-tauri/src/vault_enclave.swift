@@ -47,7 +47,10 @@ private func status(_ error: Error) -> Int32 {
     do {
         let enclave = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: acl, authenticationContext: c)
         let peer = P256.KeyAgreement.PrivateKey()
-        let key = wrappingKey(try enclave.sharedSecretFromKeyAgreement(with: peer.publicKey), id)
+        // The ephemeral software private key and enclave public key produce
+        // the same ECDH secret as the inverse operation during unwrap.
+        // No biometric-gated private-key operation is needed here.
+        let key = wrappingKey(try peer.sharedSecretFromKeyAgreement(with: enclave.publicKey), id)
         var plain = Data(bytes: raw, count: 32); defer { plain.resetBytes(in: 0..<plain.count) }
         let sealed = try AES.GCM.seal(plain, using: key, authenticating: aad(id))
         guard let combined = sealed.combined else { return -26275 }

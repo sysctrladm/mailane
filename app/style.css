@@ -280,3 +280,17 @@ input[type="password"]{font-family:-apple-system,BlinkMacSystemFont,system-ui,sa
 .settings-vault-dialog .modal-body>svg{width:38px;height:38px;justify-self:center;color:var(--soft)}
 .settings-vault-dialog::backdrop{background:#0005}
 @media(max-width:620px){.settings-layout{grid-template-columns:1fr}}
+
+/* 0.4.5 — stable Settings shell with an independent content scroller. */
+#modal.settings-dialog{width:var(--settings-width,900px);height:var(--settings-height,650px);max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);overflow:hidden}
+#modal.settings-dialog #modal-content{height:100%;max-height:100%;min-height:0;overflow:hidden}
+#modal.settings-dialog .modal-body{flex:1 1 0;min-height:0;overflow:hidden;padding:0}
+#modal.settings-dialog .settings-layout{height:100%;min-height:0;grid-template-columns:190px minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:0}
+#modal.settings-dialog .settings-nav{min-height:0;padding:14px 10px;overflow-y:auto;overflow-x:hidden;flex-direction:column;flex-wrap:nowrap;border-right:1px solid var(--line);border-bottom:0}
+#modal.settings-dialog .settings-section{min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:14px 22px 20px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+#modal.settings-dialog .settings-section::-webkit-scrollbar{width:8px}
+#modal.settings-dialog .settings-section::-webkit-scrollbar-thumb{background:var(--line);border:2px solid var(--card);border-radius:8px}
+#modal.settings-dialog .settings-footer{position:relative;flex:none;padding-right:32px}
+#modal.settings-dialog .settings-resize{position:absolute;right:2px;bottom:2px;width:23px;height:23px;min-height:23px;padding:0;border:0;border-radius:4px;cursor:nwse-resize;touch-action:none;background:transparent}
+.settings-resize::after{content:'';width:11px;height:11px;background:linear-gradient(135deg,transparent 44%,var(--muted) 45%,var(--muted) 52%,transparent 53%,transparent 68%,var(--muted) 69%,var(--muted) 76%,transparent 77%);opacity:.8}
+@media(max-width:800px){#modal.settings-dialog .settings-layout{grid-template-columns:158px minmax(0,1fr)}#modal.settings-dialog .settings-section{padding:12px 14px 16px}#modal.settings-dialog .settings-nav .settings-tab{white-space:normal;overflow-wrap:anywhere}#modal.settings-dialog .setting{flex-wrap:wrap}#modal.settings-dialog .setting>div:first-child{min-width:0;flex:1 1 160px}}

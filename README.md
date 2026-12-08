@@ -1,18 +1,18 @@
-# Mailane 0.4.4
+# Mailane 0.4.5
 
-Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and a local encrypted credential vault (with optional macOS Keychain). No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, plus a checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
+Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and a local encrypted credential vault (with optional macOS Keychain). No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, with an internal CI checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
 ## Update (Git only)
 
-Save `mailane-v042-update.patch` to Downloads. From the v0.4.1 update, commit or back up any other changes, then:
+Save `mailane-v045-update.patch` to Downloads. From the v0.4.1 update, commit or back up any other changes, then:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git apply --check ~/Downloads/mailane-v042-update.patch
-git apply ~/Downloads/mailane-v042-update.patch
+git apply --check ~/Downloads/mailane-v045-update.patch
+git apply ~/Downloads/mailane-v045-update.patch
 git add -A
-git commit -m "Mailane v0.4.4 - Touch ID modal layering and settings navigation icons"
+git commit -m "Mailane v0.4.5 - Single Touch ID verification and consistent settings layout"
 git push origin main
 ```
 
@@ -20,11 +20,11 @@ Stop if the compatibility check fails. Do not force the patch or overwrite your 
 
 ## Build and install
 
-Releases → Mailane v0.4.4 (or Actions → successful run → `Mailane-v0.4.4-universal`). GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.4.4-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Releases → Mailane v0.4.5 (or Actions → successful run → `Mailane-v0.4.5-universal`). GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.4.5-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
 Successful pushes to `main` (or manual runs on `main`) automatically publish the version after both native architecture tests and DMG verification succeed. The release job verifies the checksum and tags the tested commit without forcing any existing tag. Published versions are skipped, not overwritten. A conflicting unpublished tag or existing draft release requires manual review. An outdated build is skipped if `main` has advanced. Pull requests and tag-triggered builds only test/package. No personal access token is needed; the repository must permit the release job's `contents: write` token and tag creation.
 
-Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. Same-version commits will not replace a published release; increment the version to distribute changes. The GitHub release contains only the universal DMG and SHA-256 checksum as uploaded assets (GitHub also provides source archives). It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
+Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. Same-version commits will not replace a published release; increment the version to distribute changes. The GitHub release contains only the universal DMG as an uploaded asset (GitHub also provides source archives). It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
 
 ## Features
 
@@ -138,3 +138,6 @@ The native Swift bridge is compiled for each Rust target on the macOS runner. Ad
 ## Settings overlays in 0.4.4
 
 Vault actions use a separate native HTML dialog above Settings. Cancel leaves the existing Settings view and scroll position in place; successful operations update only the vault section. Touch ID uses the existing Secure Enclave implementation, with macOS controlling the actual biometric prompt. All Settings categories use matching outline icons.
+
+## 0.4.5: Settings sizing and single-prompt enrollment
+Settings opens at 900 × 650 CSS pixels, clamped to the available main window. Resize using the lower-right grip (arrow keys when focused; double-click resets). Only the content pane scrolls, and the chosen dimensions persist locally. Authentication overlays remain compact. Touch ID enrollment now wraps using an ephemeral software private key and the enclave public key, and verifies the actual private-key unwrap before committing the enrollment. Existing records remain compatible. The intended single-prompt behavior requires physical Mac verification. Release publishing still checks SHA-256 internally but uploads only the universal DMG. Existing releases are not changed.

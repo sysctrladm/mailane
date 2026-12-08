@@ -25,4 +25,4 @@ else
   git push origin "$GITHUB_SHA:refs/tags/$TAG"
 fi
 # Release creation does not clobber an existing release or its assets.
-gh release create "$TAG" "release/$DMG" release/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "Mailane $TAG" --generate-notes
+gh release create "$TAG" "release/$DMG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Mailane $TAG" --generate-notes

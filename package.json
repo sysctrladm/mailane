@@ -1,6 +1,6 @@
 {
   "name": "mailane",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "private": true,
   "description": "Mailane \u2014 lightweight macOS email",
   "scripts": {

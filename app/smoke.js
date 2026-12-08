@@ -31,6 +31,11 @@
   assert(accountFormNode.elements.password.value==='test account password'&&accountFormNode.elements.label.value==='Smoke Account','Account form values lost');
   assert(!accountFormNode.elements.email.disabled,'Account form did not resume');
   click('#modal .modal-foot [aria-label="Cancel"]');
+  stage='stable settings shell';
+  settings('About');const initialSettingsRect=document.querySelector('#modal').getBoundingClientRect();
+  for(const [name] of settingsNavigation){settings(name);const r=document.querySelector('#modal').getBoundingClientRect();assert(Math.abs(r.width-initialSettingsRect.width)<1&&Math.abs(r.height-initialSettingsRect.height)<1,'Settings size changed between tabs: '+name);}
+  assert(getComputedStyle(document.querySelector('.settings-section')).overflowY==='auto','Settings content must scroll independently');
+  document.querySelector('#modal').close();
   stage='credential vault';
   const initialVault=await api.vault('status');assert(!initialVault.exists&&!initialVault.unlocked,'Unexpected vault at first launch');
   settings('Credential Vault');assert(document.querySelectorAll('.settings-tab svg').length===8,'Settings navigation icons missing');assert(document.querySelector('[aria-label="Create Vault"]'),'Create Vault missing');assert([...document.querySelectorAll('select option')].some(o=>o.textContent==='Never'),'Never lock option missing');
