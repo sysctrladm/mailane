@@ -40,20 +40,17 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Install build tools (runner only)
         run: |
-          # Resolve changed editor dependencies once; reuse a matching lockfile thereafter.
-          if [[ -f package-lock.json ]] && node -e 'const p=require("./package.json"), l=require("./package-lock.json").packages?.[""]; process.exit(l && p.version===l.version && JSON.stringify(Object.entries(p.devDependencies||{}).sort())===JSON.stringify(Object.entries(l.devDependencies||{}).sort()) ? 0 : 1)'; then
-            npm ci --no-audit --no-fund
-          else
-            npm install --no-audit --no-fund
-          fi
+          # Refuse missing or incompatible lockfiles instead of silently resolving new versions.
+          test -f package-lock.json
+          test -f src-tauri/Cargo.lock
+          npm ci --no-audit --no-fund
           npm run build:editor
-          # Resolve newly added dependencies without updating unrelated locked versions.
-          cargo metadata --format-version 1 --manifest-path src-tauri/Cargo.toml > /dev/null
+          cargo metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml > /dev/null
       - name: Dependency and lint reports (review before release)
         run: |
           npm audit --audit-level=high || echo '::warning::npm audit reported issues or could not complete'
           cargo fmt --manifest-path src-tauri/Cargo.toml --check || echo '::warning::Rust formatting requires cleanup'
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets || echo '::warning::Clippy requires review'
+          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets || echo '::warning::Clippy requires review'
       - run: npm run check
       - run: npm test
         env:
@@ -62,9 +59,11 @@ jobs:
         run: python3 -B -m unittest discover -s test -p 'test_*.py'
       - name: Rust tests
         run: |
-          if [[ -f src-tauri/Cargo.lock ]]; then cargo test --locked --manifest-path src-tauri/Cargo.toml; else cargo test --manifest-path src-tauri/Cargo.toml; fi
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Build universal native application
-        run: npm run dist
+        run: |
+          npm run dist
+          git diff --exit-code HEAD -- package-lock.json src-tauri/Cargo.lock
       - name: Optional Developer ID signing (trusted main only)
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:

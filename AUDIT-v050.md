@@ -12,6 +12,10 @@ Base: distributed Mailane v0.4.6. This is an engineering review candidate, not t
 - Account verification and Keychain migration verification outside the database lock; portable encrypted vault backup metadata for matching recreated account identities, orphan cleanup. The existing live vault format and Secure Enclave implementation are unchanged. Restore requires exact matching endpoint identity; backup does not create account configurations. Existing legacy backups still need matching UUIDs.
 - Diagnostic event categories and snapshot export; pinned workflow action references and Rust toolchain; npm audit and Rust lint reports are warning-only pending cleanup. Release checksums remain internal and public releases still use DMG-only assets when publishing is enabled.
 
+## Dependency baseline
+
+The lockfiles from the successful smoke-fixed candidate CI build are included unchanged. CI requires npm ci, Cargo locked metadata/tests/builds, and checks that neither lockfile was changed during the build. The npm manifest and Rust root dependency names were checked locally. Native locked-build validation remains required.
+
 ## Outstanding before the requested full v0.5.0 release
 
 - Full UIDNEXT/capability-driven incremental sync, flag reconciliation, connection reuse beyond bulk operations, cancellable operations, independent vault lock and durable cross-store credential recovery, comprehensive secret-memory cleanup.
@@ -19,7 +23,7 @@ Base: distributed Mailane v0.4.6. This is an engineering review candidate, not t
 - Complete frontend module split, central dialog/state manager, CSS consolidation, independent floating editor popovers, mixed-formatting state, Unicode direction and expanded emoji search. Targeted list rendering is only the first step.
 - Server-draft sync, original forward attachments, bulk permanent delete if required, stronger folder-deletion race protection, complete Sent-copy policy and delivery status UI.
 - Portable full account configuration restore/matching review, detailed safe biometric errors, full diagnostic correlation IDs, viewer pagination, timing/report expansion and log deduplication.
-- Commit dependency lockfiles, enforce Rust formatting/lint and security auditing, JavaScript lint, optional notarization, controlled IMAP/SMTP integration fixtures, failure and performance tests. Current CI generates lockfiles as artifacts; they must be reviewed and committed.
+- Enforce Rust formatting/lint and security auditing, JavaScript lint, optional notarization, controlled IMAP/SMTP integration fixtures, failure and performance tests. Verify the committed lockfiles through CI.
 
 ## Verification and release acceptance
 
