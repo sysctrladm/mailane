@@ -1,18 +1,18 @@
-# Mailane 0.3.2
+# Mailane 0.4.0
 
-Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and macOS Keychain. No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, plus a checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
+Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and a local encrypted credential vault (with optional macOS Keychain). No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, plus a checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
 ## Update (Git only)
 
-Save `mailane-v0.3.2-live-logs.patch` to Downloads. From the v0.3.1 update, commit or back up any other changes, then:
+Save `mailane-v0.4.0-vault.patch` to Downloads. From the v0.3.2 update, commit or back up any other changes, then:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git apply --check ~/Downloads/mailane-v0.3.2-live-logs.patch
-git apply ~/Downloads/mailane-v0.3.2-live-logs.patch
+git apply --check ~/Downloads/mailane-v0.4.0-vault.patch
+git apply ~/Downloads/mailane-v0.4.0-vault.patch
 git add -A
-git commit -m "Make diagnostics log viewer live"
+git commit -m "Add encrypted credential vault"
 git push origin main
 ```
 
@@ -20,7 +20,7 @@ Stop if the compatibility check fails. Do not force the patch or overwrite your 
 
 ## Build and install
 
-Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.3.2-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Actions → Build macOS → successful run → `Mailane-DMG`. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.4.0-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
 Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. When CI is green:
 
@@ -28,8 +28,8 @@ Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the 
 git add package-lock.json src-tauri/Cargo.lock
 git commit -m "Lock Mailane build dependencies"
 git push origin main
-git tag v0.3.2
-git push origin v0.3.2
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 Skip the lockfile commit if there are no changes. The GitHub release contains only the universal DMG and SHA-256 checksum. It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
@@ -56,9 +56,9 @@ Run `npm run check` and `npm test` on a development machine or let CI run them. 
 
 ## Keychain and layout
 
-The service and label for each account are `Mailane - Mail Credentials: Account Name`. The account UUID remains stable. After authorised access to an old item, Mailane creates the new item, reads it back, commits the new service to SQLite, and only then deletes the old item. If migration fails, the original credential remains authoritative and migration can be retried at a future login. Account nickname changes use the same process. Exact historical services are retained for account-specific cleanup. The first prompt may still display the old name; macOS controls permission wording and ad-hoc builds can prompt again after updates. Passwords remain in Keychain and in zeroizing process-memory buffers during a running session; no plaintext passwords are written into SQLite.
+The service and label for each account are `Mailane - Mail Credentials: Account Name`. The account UUID remains stable. After authorised access to an old item, Mailane creates the new item, reads it back, commits the new service to SQLite, and only then deletes the old item. If migration fails, the original credential remains authoritative and migration can be retried at a future login. Account nickname changes use the same process. Exact historical services are retained for account-specific cleanup. The first prompt may still display the old name; macOS controls permission wording and ad-hoc builds can prompt again after updates. In legacy Keychain mode, passwords remain in Keychain and in zeroizing process-memory buffers during a running session; no plaintext passwords are written into SQLite.
 
-Settings → Mail Accounts → Remove offers Clear Keychain Credentials, checked by default. Cleanup is limited to known Mailane service names and the selected account UUID. If unchecked, passwords are retained and will not automatically be reused for a new account. Unattributable legacy items are not removed. No server messages are deleted.
+For Keychain accounts, Settings → Mail Accounts → Remove offers Clear Stored Credentials, checked by default. Cleanup is limited to known Mailane service names and the selected account UUID. If unchecked, passwords are retained and will not automatically be reused for a new account. Unattributable legacy items are not removed. No server messages are deleted.
 
 The list defaults to 35% of space remaining after the sidebar. Saved sizes remain respected within responsive limits; use Settings → Panel Widths → Reset to apply new defaults if you previously resized. Both dividers support drag, arrow keys and double-click reset. The reading pane header has only mail actions.
 
@@ -108,3 +108,13 @@ Settings → Diagnostics enables local structured logging without restarting. Re
 
 - Logs load on opening Diagnostics and refresh automatically about every two seconds while logging is enabled. No manual refresh button.
 - Search, severity filters and reading position remain intact; new entries follow the tail only if already at the bottom. Polling stops when logging is disabled or the viewer closes. Temporary read failures preserve the last available snapshot and retry automatically while logging is enabled.
+
+## Credential Vault in 0.4.0 (native verification required)
+
+- New accounts default to Encrypted Vault. Create a vault in Settings → Credential Vault, then add accounts. Existing accounts keep their current Keychain mode until individually migrated. New accounts may instead use macOS Keychain or Session Only. Session Only requires re-entering the mail password after each quit. Existing accounts can migrate to Vault; switching a vault account back to another mode requires removing and re-adding it.
+- Vault file `credentials.vault` resides in the private app data directory alongside the existing database. It uses RustCrypto Argon2id (64 MiB, 3 passes, parallelism 1; random 16-byte salt), a random 256-bit data key, XChaCha20-Poly1305 with fresh random 24-byte nonces, and authenticated, versioned domains for the wrapped key and encrypted credential map. Atomic owner-only file replacement and a process-level lock protect writes. There is no plaintext password or unlock key in SQLite. Memory zeroization is best effort; JavaScript, OS and protocol buffers may still retain temporary copies. No custom crypto algorithms.
+- Unlock with a master password of at least 12 characters. Manual locking, default 15-minute Mac inactivity locking, sleep/session/screen lock monitoring, and Never (no inactivity locking) are configurable. The separate screen-lock setting must also be disabled if you want to remain unlocked while sleeping or locking the Mac. Never does not persist the unlocked key across quit or restart. Screen-lock notification behavior is best effort and must be verified on macOS. In-flight authenticated requests may complete after locking, but new requests for locked vault accounts fail closed. Cached mail and local drafts remain accessible; they are not encrypted by the credential vault. The background worker skips locked or missing vault credentials; Keychain/session accounts operate independently.
+- Optional Touch ID uses a **single** data-protection Keychain item named `Mailane - Vault Unlock` with `biometryCurrentSet` access control, device-only accessibility and a new LAContext per retrieval. The item contains the vault data key, not the master password or separate mail passwords. Enabling Touch ID requires a master password and successfully reading the protected key back. It is not an authentication-only bypass. macOS may require a stable Developer ID, entitlements or provisioning; current ad-hoc signing is retained and may prevent Touch ID enrollment/access. Master-password unlock does not depend on Keychain. No claim of biometric support until verified on a physical Mac.
+- Migrate one account at a time by allowing Keychain access or supplying its mail password (tested against the provider). A vault entry is written/read back before changing the account reference. Legacy credentials remain until the explicit Clear Legacy Keychain action, which requires the unlocked vault and may require one final system prompt. A migrated account never falls back to Keychain. On removal, Clear Stored Credentials deletes the selected account's vault entry and known legacy items; denied legacy cleanup leaves the vault entry in place. If unchecked, saved credentials remain orphaned and cannot be reused automatically. SQLite and the vault are different files, so a crash between commits may require re-entering a password or repeating cleanup. Unidentifiable legacy items and old backups are not erased.
+- Export creates an encrypted password-only backup of credentials, not account metadata, mail, or drafts. Restore requires the backup master password and every current vault account UUID to be present; it is intended for restoration of the same account configuration, not importing accounts on a fresh install. Restore and password change re-key the vault and disable Touch ID; enable it again afterwards. Old backups retain the old password and credentials, so protect or remove them yourself. Reset requires typing RESET and keeps account settings but deletes local vault credentials; create a new vault and re-enter each account password. If an old biometric item cannot be deleted, the app reports a warning and the new vault uses a different ID/key. A forgotten master password cannot be recovered. An already-working biometric unlock may continue to provide access, but changing the master password requires the old one; otherwise reset and re-enter your mail passwords or restore a backup with a known password.
+- Diagnostic reports use a fixed vault event name, result category and duration, never secret payloads or vault files. Native crypto, migration, Touch ID enrollment, wake/lock behavior and actual mail operation verification are required before production use. CI runs the Rust vault regression tests and native smoke test; physical Touch ID requires manual testing. Keep an encrypted backup and do not remove legacy Keychain credentials until verified on your Mac.

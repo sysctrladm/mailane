@@ -234,3 +234,7 @@ html[data-theme=dark] #modal .popover-choice[aria-pressed=true]{color:#19191b}
 #modal .diagnostic-log-tools .icon-only{width:34px;height:34px;min-height:34px}
 .diagnostic-log-tools svg{width:16px;height:16px}
 .diagnostic-viewer{margin-top:18px}
+/* Credential Vault */
+.vault-form{display:grid;gap:12px}.vault-status-text{font-weight:600;white-space:nowrap}.vault-account-help:empty{display:none}.vault-account-help{display:grid;gap:8px;justify-items:start}.vault-sidebar{margin-top:6px}
+
+.vault-status-control{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}.vault-settings>.error:empty{display:none}.vault-settings .account-buttons{flex-wrap:wrap}

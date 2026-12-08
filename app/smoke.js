@@ -19,6 +19,10 @@
   assert(getComputedStyle(document.querySelector('#modal')).overflowY==='hidden','Modal shell scrolls');
   assert(getComputedStyle(document.querySelector('input[name="smtpSecure"]')).appearance==='none','TLS switch is not styled');
   document.querySelector('#modal').close();
+  stage='credential vault';
+  const initialVault=await api.vault('status');assert(!initialVault.exists&&!initialVault.unlocked,'Unexpected vault at first launch');
+  settings('Credential Vault');assert(document.querySelector('[aria-label="Create Vault"]'),'Create Vault missing');assert([...document.querySelectorAll('select option')].some(o=>o.textContent==='Never'),'Never lock option missing');document.querySelector('#modal').close();
+  const smokePassword='local smoke test password';const createdVault=await api.vault('create',{password:smokePassword});assert(createdVault.exists&&createdVault.unlocked,'Vault creation failed');assert(!(await api.vault('lock')).unlocked,'Vault did not lock');assert((await api.vault('unlock',{password:smokePassword})).unlocked,'Password unlock failed');assert(!(await api.vault('reset',{confirm:'RESET'})).exists,'Vault reset failed');vaultState=await api.vault('status');
   // In-memory fixtures are enabled only in the native --smoke-test run; no real mail or Keychain access.
   stage='connected mailbox and settings';
   window.__mailaneSmoke=true;

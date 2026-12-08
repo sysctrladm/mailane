@@ -1,14 +1,18 @@
 [package]
 name = "mailane"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2021"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+cc = "1"
 
 [dependencies]
 base64 = "0.22"
 zeroize = "1"
+argon2 = { version = "=0.5.3", features = ["zeroize"] }
+chacha20poly1305 = "=0.10.1"
+rand_core = { version = "=0.6.4", features = ["getrandom"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "=2.8.1"
 tauri = { version = "2", features = [] }

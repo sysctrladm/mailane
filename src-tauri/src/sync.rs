@@ -47,8 +47,8 @@ pub fn run(app:&tauri::AppHandle,id:&str,folder:&str)->Res<Value>{
     let backend=app.state::<Backend>();if backend.smoke{return Err("Network disabled during smoke test".into());}
     let k=bucket(id,folder);{let mut active=backend.sync_active.lock().map_err(err)?;if !active.insert(k.clone()){return Err("Sync Already Running".into());}}
     let _guard=Flight{set:&backend.sync_active,key:k.clone()};
-    let _=app.emit("mail-sync-start",json!({"accountId":id,"folder":folder}));
     let (a,password,old)={let mut store=backend.store.lock().map_err(err)?;let a=store.account(id)?;let password=store.password(&a)?;let old=store.data.cache.get(&k).cloned().unwrap_or(Value::Null);(a,password,old)};
+    let _=app.emit("mail-sync-start",json!({"accountId":id,"folder":folder}));
     let (mut fresh,unseen)=mail::incremental(&a,&password,folder,&old)?;
     let arrived=track_new(&old,&mut fresh,&unseen);fresh["syncedAt"]=json!(now());
     let prefs={let mut store=backend.store.lock().map_err(err)?;let latest=store.account(id)?;if !same_mailbox(&a,&latest)||store.data.cache.get(&k).unwrap_or(&Value::Null)!=&old{return Err("Mailbox Changed During Sync; Retry".into());}
@@ -61,7 +61,7 @@ pub fn start(app:tauri::AppHandle){
         let mut attempted:HashMap<String,(u64,u64)>=HashMap::new();
         loop{
             let backend=app.state::<Backend>();
-            let snapshot=backend.store.try_lock().ok().map(|s|(s.data.accounts.iter().map(|a|a.id.clone()).collect::<Vec<_>>(),s.data.prefs.clone(),s.data.accounts.iter().filter_map(|a|s.data.cache.get(&bucket(&a.id,"INBOX")).and_then(|c|c["syncedAt"].as_u64()).map(|t|(a.id.clone(),t))).collect::<HashMap<_,_>>()));
+            let snapshot=backend.store.try_lock().ok().map(|s|(s.data.accounts.iter().filter(|a|match a.credential_storage.as_str(){"vault"=>s.vault.contains(&a.id),"session"=>s.session_passwords.contains_key(&a.id),_=>true}).map(|a|a.id.clone()).collect::<Vec<_>>(),s.data.prefs.clone(),s.data.accounts.iter().filter_map(|a|s.data.cache.get(&bucket(&a.id,"INBOX")).and_then(|c|c["syncedAt"].as_u64()).map(|t|(a.id.clone(),t))).collect::<HashMap<_,_>>()));
             if let Some((accounts,prefs,synced))=snapshot{
                 attempted.retain(|id,_|accounts.contains(id));
                 let focused=app.get_webview_window("main").and_then(|w|w.is_focused().ok()).unwrap_or(false);

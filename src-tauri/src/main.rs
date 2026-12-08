@@ -2,6 +2,7 @@ mod mail;
 mod drafts;
 mod sync;
 mod diagnostics;
+mod vault;
 use tauri::Emitter;
 use tauri_plugin_notification::NotificationExt;
 use serde::{Deserialize, Serialize};
@@ -50,20 +51,22 @@ fn clear_credential(a:&Account)->Res<()> {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all="camelCase")]
-struct Account {id:String,email:String,label:String,display_name:String,username:String,imap_host:String,imap_port:u16,smtp_host:String,smtp_port:u16,smtp_secure:bool, #[serde(default)] signature:String, #[serde(default)] signature_replies:bool, #[serde(default="sidebar_default")] signature_enabled:bool, #[serde(default)] credential_aliases:Vec<String>, #[serde(default)] credential_active:Option<String>}
+struct Account {#[serde(default="legacy_storage")] credential_storage:String,id:String,email:String,label:String,display_name:String,username:String,imap_host:String,imap_port:u16,smtp_host:String,smtp_port:u16,smtp_secure:bool, #[serde(default)] signature:String, #[serde(default)] signature_replies:bool, #[serde(default="sidebar_default")] signature_enabled:bool, #[serde(default)] credential_aliases:Vec<String>, #[serde(default)] credential_active:Option<String>}
 #[derive(Clone,Debug,Deserialize)]
 #[serde(rename_all="camelCase")]
 struct MessageRef {account_id:String,folder:String,uid:u32,uid_validity:String}
 #[derive(Clone,Serialize,Deserialize)]
-struct Prefs {#[serde(default)] debug_logging:bool,#[serde(default="default_log_level")] log_level:String,#[serde(default="default_log_days")] log_days:u64,pane:bool,#[serde(default="sidebar_default")]sidebar:bool,theme:String, #[serde(default)] compact:bool, #[serde(default)] list_width:Option<u32>, #[serde(default)] sidebar_width:Option<u32>, #[serde(default)] shortcuts:HashMap<String,String>, #[serde(default="sidebar_default")] custom_shortcuts:bool, #[serde(default="sidebar_default")] auto_sync:bool, #[serde(default="sidebar_default")] background_sync:bool, #[serde(default="default_sync_minutes")] sync_minutes:u64, #[serde(default="sidebar_default")] notifications:bool, #[serde(default="sidebar_default")] notification_sound:bool, #[serde(default="sidebar_default")] dock_badge:bool, #[serde(default)] notification_preview:bool, #[serde(default="sidebar_default")] group_notifications:bool, #[serde(default)] muted_accounts:Vec<String>, #[serde(default)] hidden_folders:HashMap<String,Vec<String>>}
+struct Prefs {#[serde(default="vault_timeout")] vault_timeout:u64,#[serde(default="sidebar_default")] vault_screen_lock:bool,#[serde(default)] debug_logging:bool,#[serde(default="default_log_level")] log_level:String,#[serde(default="default_log_days")] log_days:u64,pane:bool,#[serde(default="sidebar_default")]sidebar:bool,theme:String, #[serde(default)] compact:bool, #[serde(default)] list_width:Option<u32>, #[serde(default)] sidebar_width:Option<u32>, #[serde(default)] shortcuts:HashMap<String,String>, #[serde(default="sidebar_default")] custom_shortcuts:bool, #[serde(default="sidebar_default")] auto_sync:bool, #[serde(default="sidebar_default")] background_sync:bool, #[serde(default="default_sync_minutes")] sync_minutes:u64, #[serde(default="sidebar_default")] notifications:bool, #[serde(default="sidebar_default")] notification_sound:bool, #[serde(default="sidebar_default")] dock_badge:bool, #[serde(default)] notification_preview:bool, #[serde(default="sidebar_default")] group_notifications:bool, #[serde(default)] muted_accounts:Vec<String>, #[serde(default)] hidden_folders:HashMap<String,Vec<String>>}
+fn legacy_storage()->String{"keychain".into()}
+fn vault_timeout()->u64{15}
 fn default_log_level()->String{"debug".into()}
 fn default_log_days()->u64{7}
 fn sidebar_default()->bool{true}
 fn default_sync_minutes()->u64{1}
-impl Default for Prefs {fn default()->Self{Self{debug_logging:false,log_level:default_log_level(),log_days:default_log_days(),pane:true,sidebar:true,theme:"system".into(),compact:false,list_width:None,sidebar_width:None,shortcuts:HashMap::new(),custom_shortcuts:true,auto_sync:true,background_sync:true,sync_minutes:1,notifications:true,notification_sound:true,dock_badge:true,notification_preview:false,group_notifications:true,muted_accounts:Vec::new(),hidden_folders:HashMap::new()}}}
+impl Default for Prefs {fn default()->Self{Self{vault_timeout:15,vault_screen_lock:true,debug_logging:false,log_level:default_log_level(),log_days:default_log_days(),pane:true,sidebar:true,theme:"system".into(),compact:false,list_width:None,sidebar_width:None,shortcuts:HashMap::new(),custom_shortcuts:true,auto_sync:true,background_sync:true,sync_minutes:1,notifications:true,notification_sound:true,dock_badge:true,notification_preview:false,group_notifications:true,muted_accounts:Vec::new(),hidden_folders:HashMap::new()}}}
 #[derive(Clone,Default,Serialize,Deserialize)]
 struct Data {accounts:Vec<Account>,prefs:Prefs,cache:HashMap<String,Value>,#[serde(default)] folder_lists:HashMap<String,Value>}
-struct Store{diagnostics:Option<Arc<diagnostics::Diagnostics>>,db:rusqlite::Connection,data:Data, session_passwords:HashMap<String,Zeroizing<String>>}
+struct Store{_instance_lock:std::fs::File,vault:vault::Vault,diagnostics:Option<Arc<diagnostics::Diagnostics>>,db:rusqlite::Connection,data:Data, session_passwords:HashMap<String,Zeroizing<String>>}
 struct Backend{diagnostics:Arc<diagnostics::Diagnostics>,store:Mutex<Store>,drafts:Mutex<drafts::DraftStore>,smoke:bool,sync_active:Mutex<HashSet<String>>}
 fn text<'a>(v:&'a Value,k:&str)->&'a str{v[k].as_str().unwrap_or("")}
 fn clean(s:&str,n:usize)->String{s.trim().chars().take(n).collect()}
@@ -78,7 +81,7 @@ fn validate_account(v:&Value,id:String)->Res<Account>{
     let default=|k|{let s=clean(text(v,k),200);if s.is_empty(){email.clone()}else{s}};
     let label=default("label");let username=default("username");let display_name=clean(text(v,"displayName"),200);
     if control(&username)||control(&label)||control(&display_name){return Err("Invalid account name or login".into());}
-    Ok(Account{id,email,label,display_name,username,imap_host:host("imapHost")?,imap_port:port("imapPort")?,smtp_host:host("smtpHost")?,smtp_port:port("smtpPort")?,smtp_secure:v["smtpSecure"].as_bool().unwrap_or(false),signature:String::new(),signature_replies:false,signature_enabled:true,credential_aliases:Vec::new(),credential_active:None})
+    Ok(Account{credential_storage:legacy_storage(),id,email,label,display_name,username,imap_host:host("imapHost")?,imap_port:port("imapPort")?,smtp_host:host("smtpHost")?,smtp_port:port("smtpPort")?,smtp_secure:v["smtpSecure"].as_bool().unwrap_or(false),signature:String::new(),signature_replies:false,signature_enabled:true,credential_aliases:Vec::new(),credential_active:None})
 }
 fn bucket(id:&str,folder:&str)->String{json!([id,folder]).to_string()}
 fn key(m:&Value)->String{json!([m["accountId"],m["folder"],m["uidValidity"],m["uid"]]).to_string()}
@@ -89,9 +92,11 @@ fn same_mailbox(a:&Account,b:&Account)->bool{a.email==b.email&&a.username==b.use
 fn same_endpoint(a:&Account,b:&Account)->bool{same_mailbox(a,b)&&a.smtp_host==b.smtp_host&&a.smtp_port==b.smtp_port&&a.smtp_secure==b.smtp_secure}
 impl Store{
     fn open(dir:PathBuf)->Res<Self>{
-        use std::os::unix::fs::{DirBuilderExt,PermissionsExt};
+        use std::os::unix::fs::{DirBuilderExt,PermissionsExt,OpenOptionsExt};
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(err)?;
         std::fs::set_permissions(&dir,std::fs::Permissions::from_mode(0o700)).map_err(err)?;
+        let instance_lock=std::fs::OpenOptions::new().read(true).write(true).create(true).mode(0o600).open(dir.join("mailane.lock")).map_err(err)?;
+        instance_lock.try_lock().map_err(|_|"Another Mailane instance is already using this data directory".to_string())?;
         let path=dir.join("mailane.sqlite3");let db=rusqlite::Connection::open(&path).map_err(err)?;
         std::fs::set_permissions(&path,std::fs::Permissions::from_mode(0o600)).map_err(err)?;
         db.execute_batch("PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);").map_err(err)?;
@@ -101,7 +106,7 @@ impl Store{
         let mut stmt=db.prepare("SELECT data FROM state WHERE id=1").map_err(err)?;
         let mut rows=stmt.query([]).map_err(err)?;
         let data=if let Some(row)=rows.next().map_err(err)?{let raw:String=row.get(0).map_err(err)?;serde_json::from_str(&raw).map_err(err)?}else{Data::default()};
-        drop(rows);drop(stmt);Ok(Self{diagnostics:None,db,data,session_passwords:HashMap::new()})
+        drop(rows);drop(stmt);Ok(Self{_instance_lock:instance_lock,vault:vault::Vault::new(dir.join("credentials.vault")),diagnostics:None,db,data,session_passwords:HashMap::new()})
     }
     fn mark_label(&self,id:&str){let _=self.db.execute("INSERT OR IGNORE INTO credential_labels(account) VALUES(?1)",[id]);}
     fn migrate_credential(&mut self,a:&Account,source:&str,password:&[u8])->Res<()> {
@@ -115,7 +120,16 @@ impl Store{
         if source!=target{match delete_generic_password(source,&a.id){Ok(())=>(),Err(e) if e.code()==-25300=>(),Err(e)=>eprintln!("Legacy credential cleanup deferred: {}",err(e))}}
         Ok(())
     }
+    fn enforce_vault_lock(&mut self){
+        // Consume OS lock/sleep events while holding the store lock, so a new
+        // authenticated operation cannot acquire a credential before the monitor.
+        let pending=vault::native::pending();
+        let limit=self.data.prefs.vault_timeout as f64*60.0;
+        if self.vault.unlocked()&&((pending&&self.data.prefs.vault_screen_lock)||(limit>0.0&&self.vault.elapsed()>=limit&&vault::native::idle()>=limit)){self.vault.lock();}
+    }
     fn password(&mut self,a:&Account)->Res<Zeroizing<String>>{
+        if a.credential_storage=="vault"{self.enforce_vault_lock();return self.vault.get(&a.id);}
+        if a.credential_storage=="session"{return self.session_passwords.get(&a.id).cloned().ok_or_else(||"Session credential unavailable. Edit the account and re-enter its password.".into());}
         if let Some(p)=self.session_passwords.get(&a.id){return Ok(p.clone());}
         let start=std::time::Instant::now();let result=read_credential(a).map_err(|_|"Password not available in macOS Keychain. Edit this account and re-enter it.".to_string());if let Some(d)=&self.diagnostics{d.record("keychain",result.as_ref().map(|_|()).map_err(|e|e.as_str()),start.elapsed().as_millis());}let (service,raw)=result?;
         let p=Zeroizing::new(String::from_utf8(raw.to_vec()).map_err(err)?);
@@ -140,20 +154,32 @@ impl Store{
     }
     fn request(&mut self,op:&str,v:Value,smoke:bool)->Res<Value>{
         if smoke&&!matches!(op,"state"|"prefs"){return Err("Network disabled during smoke test".into());}
+        if matches!(op,"saveAccount"|"removeAccount"){self.enforce_vault_lock();}
         let mut next=self.data.clone();
         match op{
             "state"=>Ok(json!({"accounts":self.data.accounts,"prefs":self.data.prefs,"summaries":sync::summaries(self)})),
             "syncSummary"=>Ok(sync::summaries(self)),
-            "prefs"=>{for (key,target) in [("auto_sync",&mut next.prefs.auto_sync),("background_sync",&mut next.prefs.background_sync),("notifications",&mut next.prefs.notifications),("notification_sound",&mut next.prefs.notification_sound),("dock_badge",&mut next.prefs.dock_badge),("notification_preview",&mut next.prefs.notification_preview),("group_notifications",&mut next.prefs.group_notifications)]{if let Some(b)=v[key].as_bool(){*target=b;}}if let Some(n)=v["sync_minutes"].as_u64(){if [1,5,10,15,30].contains(&n){next.prefs.sync_minutes=n;}}if let Some(ids)=v["muted_accounts"].as_array(){next.prefs.muted_accounts=ids.iter().filter_map(Value::as_str).filter(|id|next.accounts.iter().any(|a|a.id==*id)).map(str::to_owned).collect();}if let Some(b)=v["custom_shortcuts"].as_bool(){next.prefs.custom_shortcuts=b;}if let Some(map)=v["shortcuts"].as_object(){if map.len()>64||map.iter().any(|(k,v)|k.len()>64||v.as_str().map_or(true,|s|s.len()>64)){return Err("Invalid keyboard shortcuts".into());}next.prefs.shortcuts=map.iter().map(|(k,v)|(k.clone(),v.as_str().unwrap().to_owned())).collect();}if let Some(b)=v["debug_logging"].as_bool(){next.prefs.debug_logging=b;}if let Some(l)=v["log_level"].as_str(){if matches!(l,"error"|"info"|"debug"){next.prefs.log_level=l.into();}}if let Some(d)=v["log_days"].as_u64(){if [1,3,7,14].contains(&d){next.prefs.log_days=d;}}if let Some(b)=v["pane"].as_bool(){next.prefs.pane=b;}if let Some(b)=v["sidebar"].as_bool(){next.prefs.sidebar=b;}if let Some(b)=v["compact"].as_bool(){next.prefs.compact=b;} for k in ["list_width","sidebar_width"]{if let Some(val)=v.get(k){let width=val.as_u64().map(|x|x.clamp(120,1200) as u32);if k=="list_width"{next.prefs.list_width=width;}else{next.prefs.sidebar_width=width;}}}let theme=text(&v,"theme");if matches!(theme,"system"|"light"|"dark"){next.prefs.theme=theme.into();}self.save(next)?;Ok(json!(self.data.prefs))},
+            "prefs"=>{if let Some(n)=v["vault_timeout"].as_u64(){if [0,5,15,30,60,240].contains(&n){next.prefs.vault_timeout=n;}}if let Some(b)=v["vault_screen_lock"].as_bool(){next.prefs.vault_screen_lock=b;}for (key,target) in [("auto_sync",&mut next.prefs.auto_sync),("background_sync",&mut next.prefs.background_sync),("notifications",&mut next.prefs.notifications),("notification_sound",&mut next.prefs.notification_sound),("dock_badge",&mut next.prefs.dock_badge),("notification_preview",&mut next.prefs.notification_preview),("group_notifications",&mut next.prefs.group_notifications)]{if let Some(b)=v[key].as_bool(){*target=b;}}if let Some(n)=v["sync_minutes"].as_u64(){if [1,5,10,15,30].contains(&n){next.prefs.sync_minutes=n;}}if let Some(ids)=v["muted_accounts"].as_array(){next.prefs.muted_accounts=ids.iter().filter_map(Value::as_str).filter(|id|next.accounts.iter().any(|a|a.id==*id)).map(str::to_owned).collect();}if let Some(b)=v["custom_shortcuts"].as_bool(){next.prefs.custom_shortcuts=b;}if let Some(map)=v["shortcuts"].as_object(){if map.len()>64||map.iter().any(|(k,v)|k.len()>64||v.as_str().map_or(true,|s|s.len()>64)){return Err("Invalid keyboard shortcuts".into());}next.prefs.shortcuts=map.iter().map(|(k,v)|(k.clone(),v.as_str().unwrap().to_owned())).collect();}if let Some(b)=v["debug_logging"].as_bool(){next.prefs.debug_logging=b;}if let Some(l)=v["log_level"].as_str(){if matches!(l,"error"|"info"|"debug"){next.prefs.log_level=l.into();}}if let Some(d)=v["log_days"].as_u64(){if [1,3,7,14].contains(&d){next.prefs.log_days=d;}}if let Some(b)=v["pane"].as_bool(){next.prefs.pane=b;}if let Some(b)=v["sidebar"].as_bool(){next.prefs.sidebar=b;}if let Some(b)=v["compact"].as_bool(){next.prefs.compact=b;} for k in ["list_width","sidebar_width"]{if let Some(val)=v.get(k){let width=val.as_u64().map(|x|x.clamp(120,1200) as u32);if k=="list_width"{next.prefs.list_width=width;}else{next.prefs.sidebar_width=width;}}}let theme=text(&v,"theme");if matches!(theme,"system"|"light"|"dark"){next.prefs.theme=theme.into();}self.save(next)?;Ok(json!(self.data.prefs))},
             "saveAccount"=>{
                 let old=if let Some(id)=v["id"].as_str(){Some(self.account(id)?)}else{None};
                 let id=old.as_ref().map(|a|a.id.clone()).unwrap_or_else(||uuid::Uuid::new_v4().to_string());
-                let mut a=validate_account(&v,id.clone())?; if let Some(o)=&old{a.signature=o.signature.clone();a.signature_replies=o.signature_replies;a.signature_enabled=o.signature_enabled;a.credential_aliases=credential_services(o);}
+                let mut a=validate_account(&v,id.clone())?;a.credential_storage=v["credentialStorage"].as_str().map(str::to_owned).unwrap_or_else(||old.as_ref().map(|o|o.credential_storage.clone()).unwrap_or_else(||"vault".into()));if !matches!(a.credential_storage.as_str(),"vault"|"keychain"|"session"){return Err("Invalid credential storage".into());}if old.as_ref().is_some_and(|o|o.credential_storage!=a.credential_storage&&a.credential_storage!="vault"){return Err("Existing accounts can migrate to the Vault; other storage changes require removing and re-adding the account".into());}if a.credential_storage=="vault"&&!self.vault.unlocked(){return Err("Credential Vault Locked. Create or unlock it in Settings.".into());} if let Some(o)=&old{a.signature=o.signature.clone();a.signature_replies=o.signature_replies;a.signature_enabled=o.signature_enabled;a.credential_aliases=if o.credential_storage=="keychain"{credential_services(o)}else{o.credential_aliases.clone()};}
                 let supplied=text(&v,"password");
-                let p=if supplied.is_empty(){let old=old.as_ref().ok_or("Enter your password")?;if !same_endpoint(&a,old){return Err("Re-enter the password when changing email server or login details".into());}self.password(old)?}else{Zeroizing::new(supplied.to_owned())};
+                let p=if supplied.is_empty(){let old=old.as_ref().ok_or("Enter your password")?;if !same_endpoint(&a,old){return Err("Re-enter the password when changing email server or login details".into());}if a.credential_storage=="vault"&&old.credential_storage=="keychain"{let (_,raw)=read_credential(old).map_err(|_|"Enter the mail password to migrate without Keychain access".to_string())?;Zeroizing::new(String::from_utf8(raw.to_vec()).map_err(|_|"Invalid credential".to_string())?)}else{self.password(old)?}}else{Zeroizing::new(supplied.to_owned())};
                 if p.len()>4096||control(&p){return Err("Invalid password".into());}
                 mail::verify(&a,&p)?;
-                let previous=if old.is_some(){let latest=self.account(&id)?;a.credential_aliases=credential_services(&latest);match read_credential(&latest){Ok(value)=>Some(value),Err(e) if e.code()==-25300=>None,Err(_)=>return Err("Allow access to the existing Keychain credential before updating it.".into())}}else{None};
+                if a.credential_storage!="keychain"{
+                    // Save and authenticate the vault entry before committing the account reference.
+                    if old.as_ref().is_some_and(|o|o.credential_storage=="vault")&&a.credential_storage=="session"{return Err("Remove the saved vault credential before switching to Session Only".into());}
+                    a.credential_active=old.as_ref().and_then(|o|o.credential_active.clone());
+                    if let Some(o)=&old{if !same_mailbox(&a,o){Self::clear_cache(&mut next,&id);}if let Some(x)=next.accounts.iter_mut().find(|x|x.id==id){*x=a.clone();}}else{next.accounts.push(a.clone());}
+                    let previous=self.vault.get(&id).ok();
+                    if a.credential_storage=="vault"{self.vault.put(&id,Some(&p))?;}
+                    if let Err(e)=self.save(next){if a.credential_storage=="vault"{let _=self.vault.put(&id,previous.as_deref().map(String::as_str));}return Err(e);}
+                    self.session_passwords.remove(&id);if a.credential_storage=="session"{self.session_passwords.insert(id,p);}return Ok(json!(self.data.accounts));
+                }
+                if old.as_ref().is_some_and(|o|o.credential_storage=="vault"){return Err("Switching from Vault to Keychain is not supported; keep the vault or remove and re-add the account.".into());}
+                let previous=if old.as_ref().is_some_and(|o|o.credential_storage=="keychain"){let latest=self.account(&id)?;a.credential_aliases=credential_services(&latest);match read_credential(&latest){Ok(value)=>Some(value),Err(e) if e.code()==-25300=>None,Err(_)=>return Err("Allow access to the existing Keychain credential before updating it.".into())}}else{None};
                 let service=previous.as_ref().map(|(s,_)|s.clone()).unwrap_or_else(||credential_service(&a));
                 a.credential_active=Some(service.clone());
                 if let Some(o)=&old{if !same_mailbox(&a,o){Self::clear_cache(&mut next,&id);}if let Some(x)=next.accounts.iter_mut().find(|x|x.id==id){*x=a.clone();}}
@@ -170,14 +196,18 @@ impl Store{
                 let clear=v["clearCredentials"].as_bool().unwrap_or(true);
                 next.accounts.retain(|x|x.id!=a.id);Self::clear_cache(&mut next,&a.id);
                 // Stage local removal atomically, then delete the selected credential if requested.
+                let vault_delete=clear&&a.credential_storage=="vault"&&self.vault.exists();
+                if vault_delete&&!self.vault.unlocked(){return Err("Unlock the credential vault before removing stored credentials".into());}
+                let previous=if vault_delete{self.vault.get(&a.id).ok()}else{None};
                 let raw=serde_json::to_string(&next).map_err(err)?;
                 let tx=self.db.transaction().map_err(err)?;
                 tx.execute("INSERT INTO state(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",[raw]).map_err(err)?;
                 tx.execute("DELETE FROM drafts WHERE account=?1",[&a.id]).map_err(err)?;
                 tx.execute("DELETE FROM credential_labels WHERE account=?1",[&a.id]).map_err(err)?;
-                if clear{clear_credential(&a)?;}
+                if clear&&(a.credential_storage=="keychain"||a.credential_active.is_some()||!a.credential_aliases.is_empty()){clear_credential(&a)?;}
+                if vault_delete{self.vault.put(&a.id,None)?;}
+                if let Err(e)=tx.commit(){if let Some(p)=previous{let _=self.vault.put(&a.id,Some(&p));}return Err(format!("Could not finish local account removal: {}. If the password was cleared, re-enter it or retry removal.",err(e)));}
                 self.session_passwords.remove(&a.id);
-                tx.commit().map_err(|e|format!("Could not finish local account removal: {}. If the password was cleared, re-enter it or retry removal.",err(e)))?;
                 self.data=next;Ok(json!(self.data.accounts))
             },
             "folderVisibility"=>{let a=self.account(text(&v,"id"))?;let path=checked_folder(text(&v,"path"))?;let allowed=next.folder_lists.get(&a.id).and_then(Value::as_array).is_some_and(|fs|fs.iter().any(|f|f["path"].as_str()==Some(path)&&!path.eq_ignore_ascii_case("INBOX")&&f["specialUse"].as_str()==Some("")));if !allowed{return Err("Only custom folders can be hidden.".into());}let hidden=next.prefs.hidden_folders.entry(a.id).or_default();hidden.retain(|x|x!=path);if v["hidden"].as_bool()==Some(true){hidden.push(path.into());}self.save(next)?;Ok(json!(self.data.prefs.hidden_folders))},
@@ -216,6 +246,33 @@ async fn mail_request(app:tauri::AppHandle,op:String,data:Value)->Res<Value>{
         result
     }).await.map_err(err).and_then(|r|r);
     handle.state::<Backend>().diagnostics.record(&event,result.as_ref().map(|_|()).map_err(|e|e.as_str()),start.elapsed().as_millis());result
+}
+fn vault_status(s:&Store)->Value{json!({"exists":s.vault.exists(),"unlocked":s.vault.unlocked(),"touchEnabled":s.vault.touch_enabled(),"touchAvailable":vault::native::available(),"warning":s.vault.warning,"accounts":s.data.accounts})}
+fn start_vault_monitor(app:tauri::AppHandle){std::thread::spawn(move||{let mut last=false;loop{let backend=app.state::<Backend>();if let Ok(mut s)=backend.store.try_lock(){s.enforce_vault_lock();let unlocked=s.vault.unlocked();if last&&!unlocked{let _=app.emit("mail-vault-changed",json!({"unlocked":false,"automatic":true}));}last=unlocked;}std::thread::sleep(Duration::from_secs(1));}});}
+#[tauri::command]
+async fn vault_request(app:tauri::AppHandle,op:String,mut data:Value)->Res<Value>{
+ use tauri_plugin_dialog::DialogExt;
+ let handle=app.clone();let event=op.clone();let started=std::time::Instant::now();
+ let result=tauri::async_runtime::spawn_blocking(move||{
+ let backend=app.state::<Backend>();if backend.smoke&&matches!(op.as_str(),"enableTouch"|"unlockTouch"|"disableTouch"|"import"|"export"|"migrate"|"cleanup"){return Err("Unavailable during smoke test".into());}
+ // Remove password fields from the generic request as soon as possible.
+ let take=|data:&mut Value,k:&str|->Zeroizing<String>{Zeroizing::new(match data.get_mut(k).map(std::mem::take){Some(Value::String(s))=>s,_=>String::new()})};
+ let password=take(&mut data,"password");let new_password=take(&mut data,"newPassword");
+ let chosen=if op=="export"{app.dialog().file().set_file_name("Mailane-Credentials.vault").blocking_save_file()}else if op=="import"{app.dialog().file().add_filter("Mailane Vault",&["vault"]).blocking_pick_file()}else{None};
+ if matches!(op.as_str(),"export"|"import")&&chosen.is_none(){return Ok(json!({"cancelled":true}));}
+ let mut s=backend.store.lock().map_err(err)?;
+ s.enforce_vault_lock();
+ match op.as_str(){
+ "status"=>{},"create"=>s.vault.create(&password)?,"unlock"=>s.vault.unlock(&password)?,"lock"=>s.vault.lock(),"unlockTouch"=>s.vault.unlock_touch()?,"enableTouch"=>s.vault.enable_touch(&password)?,"disableTouch"=>s.vault.disable_touch()?,"changePassword"=>s.vault.change_password(&password,&new_password)?,
+ "export"=>s.vault.export(&chosen.unwrap().into_path().map_err(err)?)?,
+ "import"=>{let required=s.data.accounts.iter().filter(|a|a.credential_storage=="vault").map(|a|a.id.clone()).collect::<Vec<_>>();s.vault.restore(&chosen.unwrap().into_path().map_err(err)?,&password,&required)?;},
+ "reset"=>{if text(&data,"confirm")!="RESET"{return Err("Type RESET to confirm".into());}s.vault.reset()?;},
+ "migrate"=>{let a=s.account(text(&data,"id"))?;if a.credential_storage!="keychain"{return Err("Account does not use Keychain".into());}if !s.vault.unlocked(){return Err("Unlock the vault first".into());}let p=if password.is_empty(){let (_,p)=read_credential(&a).map_err(|_|"Keychain access declined; enter the mail password instead".to_string())?;Zeroizing::new(String::from_utf8(p.to_vec()).map_err(|_|"Invalid credential".to_string())?)}else{mail::verify(&a,&password)?;password.clone()};let previous=s.vault.get(&a.id).ok();s.vault.put(&a.id,Some(&p))?;let mut next=s.data.clone();let account=next.accounts.iter_mut().find(|x|x.id==a.id).ok_or("Account not found")?;account.credential_storage="vault".into();account.credential_aliases=credential_services(&a);if let Err(e)=s.save(next){let _=s.vault.put(&a.id,previous.as_deref().map(String::as_str));return Err(e);}s.session_passwords.remove(&a.id);},
+ "cleanup"=>{let a=s.account(text(&data,"id"))?;if a.credential_storage!="vault"||!s.vault.contains(&a.id){return Err("Verify the account in the unlocked vault before clearing Keychain".into());}clear_credential(&a)?;let mut next=s.data.clone();let a=next.accounts.iter_mut().find(|a|a.id==text(&data,"id")).ok_or("Account not found")?;a.credential_aliases.clear();a.credential_active=None;s.save(next)?;},
+ _=>return Err("Unknown vault operation".into())}
+ let value=vault_status(&s);drop(s);if op!="status"{let _=app.emit("mail-vault-changed",json!({"unlocked":value["unlocked"]}));}Ok(value)
+ }).await.map_err(err).and_then(|r|r);
+ if event!="status"{handle.state::<Backend>().diagnostics.record("vault",result.as_ref().map(|_|()).map_err(|_|"credential vault operation failed"),started.elapsed().as_millis());}result
 }
 #[tauri::command]
 async fn diagnostics_request(app:tauri::AppHandle,op:String,event:String)->Res<Value>{
@@ -284,10 +341,11 @@ fn main(){
         let mut store=Store::open(dir.clone()).map_err(std::io::Error::other)?;
         let drafts=drafts::DraftStore::open(&dir.join("mailane.sqlite3")).map_err(std::io::Error::other)?;
         let diagnostics=Arc::new(diagnostics::Diagnostics::new(dir.join("logs"),&store.data.prefs));store.diagnostics=Some(diagnostics.clone());diagnostics.record("startup",Ok(()),0);
+        if !smoke{vault::native::observe();}
         app.manage(Backend{diagnostics,store:Mutex::new(store),drafts:Mutex::new(drafts),smoke,sync_active:Mutex::new(HashSet::new())});
-        if !smoke{let handle=app.handle().clone();let click_handle=handle.clone();app.notification().on_action(move|action|{if action.action_id()!="tap"{return;}if let Some(w)=click_handle.get_webview_window("main"){let _=w.show();let _=w.unminimize();let _=w.set_focus();}if let Some(n)=action.notification(){let _=click_handle.emit("mail-notification-open",n.extra());}}).map_err(std::io::Error::other)?;sync::badge(&handle);sync::start(handle);}
+        if !smoke{let handle=app.handle().clone();let click_handle=handle.clone();app.notification().on_action(move|action|{if action.action_id()!="tap"{return;}if let Some(w)=click_handle.get_webview_window("main"){let _=w.show();let _=w.unminimize();let _=w.set_focus();}if let Some(n)=action.notification(){let _=click_handle.emit("mail-notification-open",n.extra());}}).map_err(std::io::Error::other)?;sync::badge(&handle);sync::start(handle.clone());start_vault_monitor(handle);}
         Ok(())
-    }).invoke_handler(tauri::generate_handler![diagnostics_request,mail_request,save_attachment,open_mail_link,pick_inline_image,smoke_mode,smoke_finish]).run(tauri::generate_context!()).expect("Could not start Mailane");
+    }).invoke_handler(tauri::generate_handler![vault_request,diagnostics_request,mail_request,save_attachment,open_mail_link,pick_inline_image,smoke_mode,smoke_finish]).run(tauri::generate_context!()).expect("Could not start Mailane");
 }
 #[cfg(test)]mod tests{
     use super::*;
@@ -310,5 +368,6 @@ fn main(){
          assert_eq!(s.db.query_row("SELECT COUNT(*) FROM credential_labels WHERE account='a'",[],|r|r.get::<_,i64>(0)).unwrap(),0);}
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test]fn vault_account_never_falls_back_to_keychain_or_session_cache(){let dir=std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());{let mut s=Store::open(dir.clone()).unwrap();let mut a=validate_account(&input(),"vault-account".into()).unwrap();a.credential_storage="vault".into();s.session_passwords.insert(a.id.clone(),Zeroizing::new("legacy-cache".into()));assert!(s.password(&a).is_err());s.vault.create("test vault master password").unwrap();s.vault.put(&a.id,Some("vault-secret")).unwrap();assert_eq!(&*s.password(&a).unwrap(),"vault-secret");s.vault.lock();assert!(s.password(&a).is_err());}std::fs::remove_dir_all(dir).unwrap();}
     #[test]fn sqlite_prefs_roundtrip(){let dir=std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());{let mut s=Store::open(dir.clone()).unwrap();s.request("prefs",json!({"pane":false,"sidebar":false,"shortcuts":{"compose":"Meta+Shift+KeyN"},"custom_shortcuts":false}),true).unwrap();}{let s=Store::open(dir.clone()).unwrap();assert!(!s.data.prefs.pane);assert!(!s.data.prefs.sidebar);assert!(!s.data.prefs.custom_shortcuts);assert_eq!(s.data.prefs.shortcuts.get("compose").map(String::as_str),Some("Meta+Shift+KeyN"));}std::fs::remove_dir_all(dir).unwrap();}
 }
