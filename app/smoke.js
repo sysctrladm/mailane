@@ -85,6 +85,23 @@
   const searchField=document.querySelector('.global-search input');searchField.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',code:'Backspace',bubbles:true,cancelable:true}));assert(bulkKeys.size===3&&rows.length===8,'Delete in search changed selection');
   document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));assert(bulkKeys.size===0,'Escape did not clear selection');
   stage='delete opens next';await openMessage(rows[0]);const nextUid=rows[1].uid,removed=rows[0];await mutate(removed,'trash');assert(selected?.uid===nextUid&&rows.length===7,'Delete did not open next visible message');removed.folder='INBOX';await load();
+  stage='conversation grouping and reading';
+  const originalRows=rows,originalStats=folderStats,originalTotal=total;
+  try{
+   const first={...rows[0],messageId:'<reply@example.invalid>',references:'<root@example.invalid>',subject:'RE: سلام',body:'Latest reply\n> Earlier text',mimeVersion:1,headerVersion:2};
+   const second={...rows[1],messageId:'<root@example.invalid>',subject:'سلام',body:'Original text',mimeVersion:1,headerVersion:2};
+   const unrelated={...rows[2],messageId:'<unrelated@example.invalid>',subject:'سلام'};
+   rows=[first,unrelated,second];total=rows.length;await setPref({group_conversations:true});
+   assert(document.querySelectorAll('.thread-toggle').length===1,'Related messages were not grouped, or unrelated mail joined');
+   click('.thread-toggle');assert(document.querySelectorAll('.message').length===2,'Conversation collapse failed');
+   click('.thread-toggle');assert(document.querySelectorAll('.message').length===3,'Conversation expansion failed');
+   await openMessage(first);await wait(50);assert(document.querySelectorAll('.conversation-card').length===2,'Conversation included unrelated mail or lost a reply');
+   assert(document.querySelector('.quoted-content')&&!document.querySelector('.quoted-content').open,'Quoted text was not folded');
+   const closed=document.querySelector('.conversation-card-heading[aria-expanded="false"]');assert(closed,'Earlier reply should initially be collapsed');closed.click();assert(document.querySelectorAll('.conversation-card-heading[aria-expanded="true"]').length===2,'Earlier reply did not expand');
+   click('.reader-tools button[aria-label="Close Conversation"]');assert(document.querySelector('.reader-body'),'Single message view was not restored');
+   await setPref({group_conversations:false});assert(!document.querySelector('.thread-toggle'),'Thread preference did not disable grouping');
+   assert((await window.mailAPI.state()).prefs.group_conversations===false,'Thread preference did not persist');await setPref({group_conversations:true});
+  }finally{rows=originalRows;folderStats=originalStats;total=originalTotal;conversation=null;selected=null;collapsedThreads.clear();render();}
   stage='diagnostics';settings('Diagnostics');
   assert(!document.querySelector('.diagnostic-log'),'Log viewer should not be embedded in Settings');
   assert(!document.querySelector('.settings-tab[aria-label="Optional Assistance"]'),'Optional Assistance still visible');

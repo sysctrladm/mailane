@@ -1,5 +1,5 @@
 name: Build macOS
-run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.5.1 - Application logs and maintenance' }}
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.5.2 - MIME headers and conversations' }}
 on:
   push:
     branches: [main]
@@ -52,7 +52,7 @@ jobs:
           npm audit --audit-level=high || echo '::warning::npm audit reported issues or could not complete'
           cargo fmt --manifest-path src-tauri/Cargo.toml --check || echo '::warning::Rust formatting requires cleanup'
           cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets || echo '::warning::Clippy requires review'
-          cargo report future-incompatibilities --manifest-path src-tauri/Cargo.toml || true
+          (cd src-tauri && cargo report future-incompatibilities) || true
       - name: Enforce release lint and security gates
         if: steps.version.outputs.release_ready == 'true'
         run: |

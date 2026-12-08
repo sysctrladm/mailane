@@ -2,6 +2,7 @@ mod delivery;
 mod diagnostics;
 mod drafts;
 mod mail;
+mod headers;
 mod storage;
 mod sync;
 mod vault;
@@ -148,6 +149,8 @@ struct Prefs {
     cache_body_mib: u64,
     #[serde(default = "sidebar_default")]
     auto_mark_read: bool,
+    #[serde(default = "sidebar_default")]
+    group_conversations: bool,
     #[serde(default = "vault_timeout")]
     vault_timeout: u64,
     #[serde(default = "sidebar_default")]
@@ -219,6 +222,7 @@ impl Default for Prefs {
         Self {
             cache_body_mib: 64,
             auto_mark_read: true,
+            group_conversations: true,
             vault_timeout: 15,
             vault_screen_lock: true,
             debug_logging: false,
@@ -809,6 +813,21 @@ impl Store {
                     .cloned()
                     .unwrap_or(Value::Null));
             }
+            "conversationHeaders" => {
+                let a = self.account(text(&v, "id"))?;
+                let mut rows = Vec::new();
+                for mailbox in self.data.cache.values() {
+                    for r in mailbox["rows"].as_array().into_iter().flatten() {
+                        if r["accountId"].as_str() != Some(a.id.as_str()) { continue; }
+                        let mut header = serde_json::Map::new();
+                        for k in ["accountId", "folder", "uid", "uidValidity", "from", "address", "subject", "date", "preview", "unread", "star", "messageId", "references", "inReplyTo", "headerVersion"] {
+                            if let Some(value) = r.get(k) { header.insert(k.to_owned(), value.clone()); }
+                        }
+                        rows.push(Value::Object(header));
+                    }
+                }
+                return Ok(json!(rows));
+            }
             "cache" => {
                 let a = self.account(text(&v, "id"))?;
                 let f = checked_folder(text(&v, "folder"))?;
@@ -828,6 +847,9 @@ impl Store {
                     if [16, 32, 64, 128, 256].contains(&n) {
                         next.prefs.cache_body_mib = n;
                     }
+                }
+                if let Some(b) = v["group_conversations"].as_bool() {
+                    next.prefs.group_conversations = b;
                 }
                 if let Some(b) = v["auto_mark_read"].as_bool() {
                     next.prefs.auto_mark_read = b;
@@ -1036,6 +1058,23 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
             let a = s.account(text(&data,"id"))?;
             return delivery::summary(&s.db, &a.id);
         }
+        if op == "conversationSearch" {
+            if backend.smoke { return Err("Network disabled during smoke test".into()); }
+            let ids = data["ids"].as_array().ok_or("Missing message identifiers")?;
+            if ids.len() > 8 { return Err("Too many message identifiers".into()); }
+            let ids = ids.iter().map(|v| v.as_str().map(str::to_owned).ok_or_else(|| "Invalid message identifier".to_string())).collect::<Res<Vec<_>>>()?;
+            let (a, p) = {
+                let mut store = backend.store.lock().map_err(err)?;
+                let a = store.account(text(&data,"id"))?;
+                let p = store.password(&a)?;
+                (a,p)
+            };
+            let result = mail::conversation_search(&a,&p,&ids)?;
+            let mut store = backend.store.lock().map_err(err)?;
+            store.enforce_vault_lock();
+            if !same_mailbox(&a,&store.account(&a.id)?) || (a.credential_storage == "vault" && !store.vault.unlocked()) || (a.credential_storage == "session" && !store.session_passwords.contains_key(&a.id)) { return Err("Account Locked or Changed".into()); }
+            return Ok(result);
+        }
         if op == "starredPage" || op == "starredCache" {
             let account = text(&data, "id");
             if op == "starredCache" {
@@ -1093,8 +1132,13 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
     let elapsed = start.elapsed().as_millis();
     // Disk I/O stays on the blocking pool; recording failure must not change mail delivery results.
     let _ = tauri::async_runtime::spawn_blocking(move || {
-        diagnostics.record(&event, outcome.as_ref().map(|_| ()).map_err(String::as_str), elapsed);
-    }).await;
+        diagnostics.record(
+            &event,
+            outcome.as_ref().map(|_| ()).map_err(String::as_str),
+            elapsed,
+        );
+    })
+    .await;
     result
 }
 fn vault_status(s: &Store) -> Value {
@@ -1174,8 +1218,11 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
     if !matches!(event.as_str(), "status" | "sessionStatus") {
         let diagnostics = handle.state::<Backend>().diagnostics.clone();
         let outcome = result.as_ref().map(|_| ()).map_err(|e| {
-            if matches!(event.as_str(), "enableTouch" | "unlockTouch" | "disableTouch")
-                && e.contains("-34018") {
+            if matches!(
+                event.as_str(),
+                "enableTouch" | "unlockTouch" | "disableTouch"
+            ) && e.contains("-34018")
+            {
                 "touch_id_missing_entitlement"
             } else {
                 "credential vault operation failed"
@@ -1184,7 +1231,8 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
         let elapsed = started.elapsed().as_millis();
         let _ = tauri::async_runtime::spawn_blocking(move || {
             diagnostics.record("vault", outcome, elapsed);
-        }).await;
+        })
+        .await;
     }
     result
 }
@@ -1493,6 +1541,7 @@ mod tests {
         let p: Prefs =
             serde_json::from_value(json!({"ai":false,"pane":true,"theme":"system"})).unwrap();
         assert!(p.sidebar);
+        assert!(p.group_conversations);
     }
     #[test]
     fn account_removal_preserves_other_accounts_without_touching_keychain() {

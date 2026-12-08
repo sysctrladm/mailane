@@ -1,10 +1,10 @@
 {
   "name": "mailane",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "description": "Mailane \u2014 lightweight macOS email",
   "scripts": {
-    "check": "node --check app/bridge.js && node --check app/mail-list.js && node --check app/dialogs.js && node --check app/accounts.js && node --check app/settings.js && node --check app/settings-shortcuts.js && node --check app/composer.js && node --check app/ui.js && node --check app/demo.js && node --check app/smoke.js && node --check app/rich.js && node --check app/drafts.js && node --check app/shortcuts.js && node --check app/selection.js && node --check app/diagnostics.js && node --check build/editor-entry.mjs && node --check build/bundle-editor.mjs",
+    "check": "node --check app/bridge.js && node --check app/mail-list.js && node --check app/conversations.js && node --check app/conversation-view.js && node --check app/dialogs.js && node --check app/accounts.js && node --check app/settings.js && node --check app/settings-shortcuts.js && node --check app/composer.js && node --check app/ui.js && node --check app/demo.js && node --check app/smoke.js && node --check app/rich.js && node --check app/drafts.js && node --check app/shortcuts.js && node --check app/selection.js && node --check app/diagnostics.js && node --check build/editor-entry.mjs && node --check build/bundle-editor.mjs",
     "test": "node --test test/*.test.cjs",
     "dist": "npm run build:editor && tauri build --target universal-apple-darwin --bundles app -- --locked",
     "build:editor": "node build/bundle-editor.mjs"

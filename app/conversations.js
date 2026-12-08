@@ -1,0 +1,32 @@
+'use strict';
+// IMAP identity identifies a stored copy; RFC Message-ID identifies a link. Never
+// join by subject, never cross account boundaries, and keep distinct folder copies.
+const conversationKey=m=>JSON.stringify([m.accountId,m.folder,m.uidValidity,m.uid]);
+function headerIds(value){
+ const text=typeof value==='string'?value.slice(0,65536):'';
+ return [...new Set((text.match(/<[^<>\s\x00-\x1f\x7f]{1,998}>/g)||[]).filter(s=>s.includes('@')))].slice(0,256);
+}
+function conversationIds(m){return [...new Set([...headerIds(m.messageId).slice(0,1),...headerIds(m.references),...headerIds(m.inReplyTo)])];}
+function groupMessages(messages){
+ const groups=new Map(),rows=[...new Map(messages.map(m=>[conversationKey(m),m])).values()],parent=rows.map((_,i)=>i),byId=new Map();
+ function root(i){while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i];}return i;}
+ rows.forEach((m,i)=>{if(m.draftId||!m.accountId)return;for(const mid of conversationIds(m)){const key=JSON.stringify([m.accountId,mid]);if(byId.has(key)){const a=root(i),b=root(byId.get(key));if(a!==b)parent[Math.max(a,b)]=Math.min(a,b);}else byId.set(key,i);}});
+ rows.forEach((m,i)=>{const k=root(i);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(m);});
+ return [...groups.values()];
+}
+function relatedMessages(anchor,messages){
+ const candidates=new Map(messages.filter(m=>m.accountId===anchor.accountId&&!m.draftId).map(m=>[conversationKey(m),m]));candidates.set(conversationKey(anchor),anchor);
+ return (groupMessages([...candidates.values()]).find(g=>g.some(m=>conversationKey(m)===conversationKey(anchor)))||[anchor]).sort((a,b)=>(Date.parse(b.date)||0)-(Date.parse(a.date)||0)||conversationKey(a).localeCompare(conversationKey(b)));
+}
+function conversationRows(messages,enabled,collapsed,forceExpanded=false){
+ if(!enabled)return messages.map(m=>({m,count:1,first:true,key:conversationKey(m)}));
+ return groupMessages(messages).flatMap(group=>{const key=conversationKey(group[0]),closed=!forceExpanded&&collapsed.has(key);return (closed?group.slice(0,1):group).map((m,i)=>({m,count:group.length,first:i===0,key,closed}));});
+}
+// Fold only conventional quote blocks/explicit original-message separators, never
+// discard content or guess that similar body text is a duplicate.
+function splitPlainQuotes(value){
+ const lines=String(value||'').split('\n'),parts=[];let original=false;
+ for(const line of lines){if(/^\s*-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}\s*$/i.test(line))original=true;const quoted=original||/^\s*>/.test(line);const last=parts.at(-1);if(last&&last.quoted===quoted)last.lines.push(line);else parts.push({quoted,lines:[line]});}
+ return parts.map(({quoted,lines})=>({quoted,text:lines.join('\n')}));
+}
+if(typeof module!=='undefined')module.exports={headerIds,conversationIds,groupMessages,relatedMessages,conversationRows,splitPlainQuotes};

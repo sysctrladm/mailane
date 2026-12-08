@@ -51,6 +51,8 @@ const EVENTS: &[&str] = &[
     "sent_copy",
     "starredPage",
     "starredCache",
+    "conversationHeaders",
+    "conversationSearch",
     "forwardAttachments",
     "deliverySummary",
     "vault_unlock",
@@ -204,10 +206,7 @@ impl Diagnostics {
             Ok(()) => {
                 if matches!(event, "state" | "syncSummary") {
                     ("TRACE", "ok")
-                } else if matches!(
-                    event,
-                    "cache" | "cachedFolders" | "draftList" | "draftGet"
-                ) {
+                } else if matches!(event, "cache" | "cachedFolders" | "draftList" | "draftGet") {
                     ("DEBUG", "ok")
                 } else {
                     ("INFO", "ok")
@@ -592,7 +591,10 @@ fn rotation_preserves_older_segments_and_legacy_logs() {
     d.record("send", Err("timeout"), 1);
     assert!(dir.join(format!("mailane-{day}-1.log")).exists());
     let page = d.read_page(&serde_json::Value::Null).unwrap();
-    assert!(page["text"].as_str().unwrap().contains("ERROR send timeout"));
+    assert!(page["text"]
+        .as_str()
+        .unwrap()
+        .contains("ERROR send timeout"));
     assert!(page["text"].as_str().unwrap().contains("legacy"));
     assert!(!page["next"].is_null());
     fs::remove_dir_all(dir).unwrap();

@@ -371,7 +371,16 @@ fn address(headers: &[mailparse::MailHeader<'_>], key: &str) -> (String, String)
     }
     (String::new(), String::new())
 }
-// Reconcile server UID sets/flags, and retrieve headers only for uncached messages.
+fn merge_refreshed_header(row: &mut Value, fresh: &Value) {
+    if let (Some(row), Some(fields)) = (row.as_object_mut(), fresh.as_object()) {
+        for (key, value) in fields {
+            if key != "preview" || !row.contains_key("preview") {
+                row.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+// Reconcile server UID sets/flags and refresh obsolete cached headers.
 // Keep the newest 150 plus up to 1,000 unread and 150 flagged messages.
 pub fn incremental(
     a: &Account,
@@ -421,7 +430,7 @@ pub fn incremental(
         }
         let missing: Vec<_> = wanted
             .iter()
-            .filter(|&&u| !rows.contains_key(&u))
+            .filter(|&&u| rows.get(&u).is_none_or(|r| r["headerVersion"].as_u64() != Some(crate::headers::VERSION)))
             .copied()
             .collect();
         for chunk in missing.chunks(100) {
@@ -438,14 +447,16 @@ pub fn incremental(
                 if !wanted.contains(&uid) || m.flags().contains(&Flag::Deleted) {
                     continue;
                 }
-                let (h, _) =
-                    mailparse::parse_headers(m.header().unwrap_or(b"\r\n")).unwrap_or_default();
+                let Some(raw) = m.header() else { continue };
+                let Ok((h, _)) = mailparse::parse_headers(raw) else { continue };
                 let (name, email) = address(&h, "From");
                 let date = m
                     .internal_date()
                     .map(|d| d.to_rfc3339())
                     .unwrap_or_else(|| "1970-01-01T00:00:00Z".into());
-                rows.insert(uid,json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":h.get_first_value("Subject").unwrap_or_else(||"(No Subject)".into()),"date":date,"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default()}));
+                let fresh = json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":crate::headers::subject(&h),"date":date,"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default(),"references":h.get_first_value("References").unwrap_or_default(),"inReplyTo":h.get_first_value("In-Reply-To").unwrap_or_default(),"headerVersion":crate::headers::VERSION});
+                let row = rows.entry(uid).or_insert_with(|| json!({}));
+                merge_refreshed_header(row, &fresh);
             }
         }
         let mut rows: Vec<_> = rows
@@ -564,12 +575,74 @@ fn page_session(s: &mut Session, a: &Account, request: PageQuery<'_>) -> Res<Val
             let (h, _) =
                 mailparse::parse_headers(m.header().unwrap_or(b"\r\n")).unwrap_or_default();
             let (name, email) = address(&h, "From");
-            rows.push(json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":h.get_first_value("Subject").unwrap_or_else(||"(No Subject)".into()),"date":m.internal_date().map(|d|d.to_rfc3339()).unwrap_or_default(),"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default(),"unread":!m.flags().contains(&Flag::Seen),"star":m.flags().contains(&Flag::Flagged)}));
+            rows.push(json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":crate::headers::subject(&h),"date":m.internal_date().map(|d|d.to_rfc3339()).unwrap_or_default(),"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default(),"references":h.get_first_value("References").unwrap_or_default(),"inReplyTo":h.get_first_value("In-Reply-To").unwrap_or_default(),"headerVersion":crate::headers::VERSION,"unread":!m.flags().contains(&Flag::Seen),"star":m.flags().contains(&Flag::Flagged)}));
         }
     }
     rows.sort_by_key(|r| std::cmp::Reverse(r["uid"].as_u64().unwrap_or(0)));
     Ok(json!({"rows":rows,"uidValidity":validity,"nextCursor":if more{cursor}else{0}}))
 }
+// User-initiated, read-only discovery. IMAP HEADER searches are substring based;
+// the frontend also verifies exact Message-ID relationships before displaying results.
+pub fn conversation_search(a: &Account, p: &str, ids: &[String]) -> Res<Value> {
+    let terms = conversation_criteria(ids)?;
+    with_session(a, p, |s| {
+        let mut folders = list(s)?;
+        folders.retain(|f| {
+            !matches!(f["specialUse"].as_str(), Some("\\Trash" | "\\Junk" | "\\Drafts"))
+        });
+        folders.sort_by_key(|f| {
+            let path = f["path"].as_str().unwrap_or_default();
+            if path.eq_ignore_ascii_case("INBOX") { 0 } else {
+                match f["specialUse"].as_str() {
+                    Some("\\Sent") => 1,
+                    Some("\\Archive") => 2,
+                    Some("\\All") => 3,
+                    _ => 4,
+                }
+            }
+        });
+        let mut rows = Vec::new();
+        let mut searched = 0;
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        for f in folders.into_iter().take(12) {
+            if rows.len() >= 240 || std::time::Instant::now() >= deadline { break; }
+            let Some(folder) = f["path"].as_str() else { continue };
+            if crate::checked_folder(folder).is_err() { continue; }
+            let Ok(mailbox) = s.examine(folder) else { continue };
+            let Some(validity) = mailbox.uid_validity.map(|n| n.to_string()) else { continue };
+            let Ok(matches) = s.uid_search(&terms) else { continue };
+            searched += 1;
+            let mut uids: Vec<u32> = matches.into_iter().collect();
+            uids.sort_unstable_by(|a,b| b.cmp(a));
+            uids.truncate(80.min(240-rows.len()));
+            if uids.is_empty() { continue; }
+            let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+            let Ok(messages) = s.uid_fetch(set, "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])") else { continue };
+            for m in messages.iter() {
+                let Some(uid) = m.uid else { continue };
+                if !uids.contains(&uid) || m.flags().contains(&Flag::Deleted) { continue; }
+                let Ok((h,_)) = mailparse::parse_headers(m.header().unwrap_or(b"\r\n")) else { continue };
+                let (name,email) = address(&h,"From");
+                rows.push(json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":crate::headers::subject(&h),"date":m.internal_date().map(|d|d.to_rfc3339()).unwrap_or_default(),"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default(),"references":h.get_first_value("References").unwrap_or_default(),"inReplyTo":h.get_first_value("In-Reply-To").unwrap_or_default(),"headerVersion":crate::headers::VERSION,"unread":!m.flags().contains(&Flag::Seen),"star":m.flags().contains(&Flag::Flagged)}));
+            }
+        }
+        Ok(json!({"rows":rows,"foldersSearched":searched}))
+    })
+}
+fn conversation_criteria(ids: &[String]) -> Res<String> {
+    if ids.is_empty() || ids.len() > 8 { return Err("Select up to eight message identifiers".into()); }
+    let mut keys = Vec::new();
+    for id in ids {
+        let Some(inner) = id.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else { return Err("Invalid message identifier".into()) };
+        if id.len() > 998 || !inner.contains('@') || !inner.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'<' | b'>' | b'"' | b'\\')) { return Err("Invalid message identifier".into()); }
+        for field in ["Message-ID", "References", "In-Reply-To"] {
+            keys.push(format!("HEADER {field} \"{id}\""));
+        }
+    }
+    // OR has exactly two operands; N terms require N-1 leading ORs.
+    Ok(format!("UNDELETED {}{}", "OR ".repeat(keys.len()-1), keys.join(" ")))
+}
+
 // Each request visits at most four folders and returns at most 200 headers. A
 // continuation carries independent UIDVALIDITY and UID cursors for each folder.
 pub fn starred_page(
@@ -767,7 +840,7 @@ fn parse_content(raw: &[u8]) -> Res<Value> {
         reply = address(&parsed.headers, "From").1;
     }
     Ok(
-        json!({"body":body,"html":html,"preview":preview,"attachments":attachments,"messageId":parsed.headers.get_first_value("Message-ID").unwrap_or_default(),"references":parsed.headers.get_first_value("References").unwrap_or_default(),"replyTo":reply,"to":addresses(&parsed.headers,"To"),"cc":addresses(&parsed.headers,"Cc"),"mimeVersion":1}),
+        json!({"body":body,"html":html,"preview":preview,"attachments":attachments,"messageId":parsed.headers.get_first_value("Message-ID").unwrap_or_default(),"references":parsed.headers.get_first_value("References").unwrap_or_default(),"replyTo":reply,"to":addresses(&parsed.headers,"To"),"cc":addresses(&parsed.headers,"Cc"),"mimeVersion":1,"subject":crate::headers::subject(&parsed.headers),"inReplyTo":parsed.headers.get_first_value("In-Reply-To").unwrap_or_default(),"headerVersion":crate::headers::VERSION}),
     )
 }
 pub fn read(a: &Account, p: &str, m: &MessageRef) -> Res<Value> {
@@ -1222,5 +1295,30 @@ mod mime_tests {
         assert!(files
             .iter()
             .any(|f| f.get_body_raw().unwrap().as_slice() == b"hello"));
+    }
+}
+
+#[cfg(test)]
+mod conversation_tests {
+    use super::*;
+    #[test]
+    fn repaired_headers_preserve_existing_body_and_flags() {
+        let mut old = json!({"subject":"=?utf-8?Q?bad?=","preview":"cached","body":"keep","html":"<p>keep</p>","mimeVersion":1,"unread":true,"star":true});
+        merge_refreshed_header(&mut old,&json!({"subject":"سلام","preview":"","references":"<root@example.test>","headerVersion":crate::headers::VERSION}));
+        assert_eq!(old["subject"], "سلام");
+        assert_eq!(old["body"], "keep");
+        assert_eq!(old["preview"], "cached");
+        assert_eq!(old["mimeVersion"], 1);
+        assert_eq!(old["unread"], true);
+        assert_eq!(old["star"], true);
+    }
+    #[test]
+    fn conversation_search_uses_bounded_safe_header_terms() {
+        assert_eq!(conversation_criteria(&["<a@example.test>".into()]).unwrap(), "UNDELETED OR OR HEADER Message-ID \"<a@example.test>\" HEADER References \"<a@example.test>\" HEADER In-Reply-To \"<a@example.test>\"");
+        for invalid in ["no brackets", "<a@b\r\nUID FETCH>", "<a@b\"oops>", "<a@b\\oops>", "<>" ] {
+            assert!(conversation_criteria(&[invalid.into()]).is_err());
+        }
+        assert!(conversation_criteria(&[]).is_err());
+        assert!(conversation_criteria(&vec!["<a@b>".into();9]).is_err());
     }
 }

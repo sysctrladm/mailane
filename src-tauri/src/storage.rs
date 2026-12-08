@@ -236,7 +236,6 @@ pub fn trim_bodies(data: &mut Data) {
                 "replyTo",
                 "to",
                 "cc",
-                "references",
             ] {
                 r.remove(f);
             }
