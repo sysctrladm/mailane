@@ -14,9 +14,18 @@ test('read actions use distinct open and closed envelope paths',()=>{
  assert.equal(readActionIcon(true),'mailOpen');
  assert.equal(readActionIcon(false),'mail');
  assert.notEqual(paths.mailOpen,paths.mail);
- assert.match(paths.mailOpen,/M7 12\.67V4h10v8\.67/);
+ assert.match(paths.mailOpen,/M2\.5 9\.5l9\.5 6\.2 9\.5-6\.2/);
+ assert.doesNotMatch(paths.mailOpen,/M7 12\.67V4h10v8\.67/);
  assert.match(source,/readActionIcon\(selected\.unread\)/);
  assert.match(fs.readFileSync('app/conversation-view.js','utf8'),/readActionIcon\(m\.unread\)/);
  assert.match(source,/'Mark as Read','mailOpen','read'/);
  assert.match(source,/'Mark as Unread','mail','unread'/);
+});
+
+test('overflow dots have a dedicated high-visibility treatment',()=>{
+ const css=fs.readFileSync('app/style.css','utf8');
+ assert.equal(paths.more,'M5 12h.01 M12 12h.01 M19 12h.01');
+ assert.match(source,/if\(name==='more'\)n.setAttribute\('class','icon-more'\)/);
+ assert.match(css,/svg\.icon-more\{stroke-width:3\.2\}/);
+ assert.match(css,/#sidebar \.more-folders svg\.icon-more\{color:var\(--ink\)\}/);
 });

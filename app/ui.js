@@ -11,7 +11,7 @@ const paths={
 
  lock:'M6 11h12a1 1 0 0 1 1 1v8H5v-8a1 1 0 0 1 1-1z M8 11V7a4 4 0 0 1 8 0v4 M12 15v2',
  copy:'M8 8h12v12H8z M16 8V4H4v12h4',
- mailOpen:'M3 10l4-3 M17 7l4 3v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9l9 6 9-6 M7 12.67V4h10v8.67 M10 7h4 M10 10h4',replyAll:'m9 5-6 6 6 6 M14 5l-6 6 6 6 M8 11h7a6 6 0 0 1 6 6',forward:'m15 5 6 6-6 6 M21 11h-9a8 8 0 0 0-8 8',paperclip:'M21 11.5l-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5',download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',pencil:'m4 16-1 5 5-1L20 8l-4-4z M13 7l4 4',
+ mailOpen:'M2.5 9.5l8.4-5.3a2 2 0 0 1 2.2 0l8.4 5.3v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z M2.5 9.5l9.5 6.2 9.5-6.2 M3.2 19.9l6.5-5.7 M20.8 19.9l-6.5-5.7',replyAll:'m9 5-6 6 6 6 M14 5l-6 6 6 6 M8 11h7a6 6 0 0 1 6 6',forward:'m15 5 6 6-6 6 M21 11h-9a8 8 0 0 0-8 8',paperclip:'M21 11.5l-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5',download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',pencil:'m4 16-1 5 5-1L20 8l-4-4z M13 7l4 4',
  inbox:'M4 4h16l2 12v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-3L4 4z M2 15h5l2 3h6l2-3h5',
  star:'m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2-5.5-3-5.5 3 1-6.2L3 9.6l6.2-.9L12 3z',
  compose:'M13 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8 M16 4l4 4 M10 14l-1 4 4-1 8-8a2.8 2.8 0 0 0-4-4z',
@@ -28,14 +28,14 @@ const paths={
  archive:'M4 4h16a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9 M10 13h4',
  reply:'m9 5-6 6 6 6 M3 11h9a8 8 0 0 1 8 8',close:'M6 6l12 12 M18 6 6 18',plus:'M12 5v14 M5 12h14',
  mail:'M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M3 7l9 6 9-6',
- spark:'M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z',filter:'M4 6h16 M7 12h10 M10 18h4',check:'M4 12l5 5L20 6',chevron:'m9 5 7 7-7 7',down:'m6 9 6 6 6-6',more:'M5 12h.1 M12 12h.1 M19 12h.1',syncOK:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M8 12l3 3 5-6',syncError:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5 M12 16h.01',syncOffline:'M3 3l18 18 M2 8a16 16 0 0 1 4-2 M10 5a16 16 0 0 1 12 3 M5 12a11 11 0 0 1 5-2 M15 10a11 11 0 0 1 4 2 M8 16a6 6 0 0 1 7-1 M12 20h.01',syncPaused:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M10 9v6 M14 9v6',syncUnknown:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l3 2'};
+ spark:'M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z',filter:'M4 6h16 M7 12h10 M10 18h4',check:'M4 12l5 5L20 6',chevron:'m9 5 7 7-7 7',down:'m6 9 6 6 6-6',more:'M5 12h.01 M12 12h.01 M19 12h.01',syncOK:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M8 12l3 3 5-6',syncError:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5 M12 16h.01',syncOffline:'M3 3l18 18 M2 8a16 16 0 0 1 4-2 M10 5a16 16 0 0 1 12 3 M5 12a11 11 0 0 1 5-2 M15 10a11 11 0 0 1 4 2 M8 16a6 6 0 0 1 7-1 M12 20h.01',syncPaused:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M10 9v6 M14 9v6',syncUnknown:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l3 2'};
 function node(tag,cls='',txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;}
 // Isolate user-authored text from the direction of the application chrome.
 function directional(tag,cls,txt){const n=node(tag,cls,txt);n.dir='auto';return n;}
 function quoteDetails(content){const d=node('details','quoted-content');d.append(node('summary','','Quoted text'),content);return d;}
 function messageText(txt,collapse=true){if(!collapse)return directional('div','bodytext bidi-text',txt);const root=node('div','bodytext bidi-text');for(const part of splitPlainQuotes(txt)){const text=directional('div','plain-paragraph',part.text);root.append(part.quoted?quoteDetails(text):text);}return root;}
 function readActionIcon(unread){return unread?'mailOpen':'mail';}
-function icon(name){const n=document.createElementNS('http://www.w3.org/2000/svg','svg');n.setAttribute('viewBox','0 0 24 24');n.setAttribute('aria-hidden','true');const p=document.createElementNS(n.namespaceURI,'path');p.setAttribute('d',paths[name]||paths.mail);n.append(p);return n;}
+function icon(name){const n=document.createElementNS('http://www.w3.org/2000/svg','svg');n.setAttribute('viewBox','0 0 24 24');n.setAttribute('aria-hidden','true');if(name==='more')n.setAttribute('class','icon-more');const p=document.createElementNS(n.namespaceURI,'path');p.setAttribute('d',paths[name]||paths.mail);n.append(p);return n;}
 function button(label,ic,fn,cls='',only=false){const b=node('button',cls);b.type='button';if(only){b.classList.add('icon-only');b.title=label;}b.setAttribute('aria-label',label);if(ic)b.append(icon(ic));if(!only)b.append(document.createTextNode(label));b.addEventListener('click',fn);return b;}
 const empty=(ic,title,description,action)=>{const e=node('div','empty');e.append(icon(ic),node('strong','',title),node('p','',description));if(action)e.append(action);return e;};
 const readySessionAccounts=new Set();

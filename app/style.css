@@ -352,3 +352,7 @@ html[data-theme=dark]{--selected:#30364b;--focus-ring:#aab8ff}
 .reader-person{gap:12px}.image-permission{margin-block:var(--panel-gap);padding:12px;gap:12px}
 .conversation-card-heading{background:var(--card);padding:12px}.conversation-card-heading[aria-expanded=true]{border-bottom:1px solid var(--line);background:var(--hover)}
 .conversation-card-heading:hover{background:var(--hover)}
+
+/* Keep overflow controls legible at small sizes, in both themes. */
+svg.icon-more{stroke-width:3.2}
+#sidebar .more-folders svg.icon-more{color:var(--ink)}

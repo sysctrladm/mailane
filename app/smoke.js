@@ -50,6 +50,8 @@
   accounts=[{id:'demo',label:'Work',email:'work@example.invalid',signature:'<p>Work signature</p>',signatureReplies:true},{id:'other',label:'Personal',email:'personal@example.invalid'}];
   await switchAccount('demo');
   assert(document.querySelectorAll('.message').length===8,'Connected list failed');
+  const moreFoldersIcon=document.querySelector('#sidebar .more-folders svg.icon-more');
+  assert(moreFoldersIcon&&parseFloat(getComputedStyle(moreFoldersIcon).strokeWidth)>=3,'More Folders dots are too faint');
   assert(!document.querySelector('#sidebar').hidden,'Sidebar missing');assert(!document.querySelector('#sidebar [aria-label="Credential Vault"],#sidebar [aria-label="Unlock Vault"]'),'Vault shortcut should not be in mailbox sidebar');
   const left=document.querySelector('#workspace').getBoundingClientRect(),right=document.querySelector('#reader').getBoundingClientRect();
   assert(Math.abs(left.top-right.top)<1&&Math.abs(left.bottom-right.bottom)<1,'Panel alignment failed');
