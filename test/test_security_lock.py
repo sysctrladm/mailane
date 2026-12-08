@@ -1,0 +1,43 @@
+import importlib.util
+import pathlib
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location('security_lock', pathlib.Path(__file__).resolve().parents[1] / 'build' / 'check-security-lock.py')
+policy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(policy)
+
+
+class SecurityLockTests(unittest.TestCase):
+    def fixture(self):
+        versions = {'rusqlite': '0.41.1', 'libsqlite3-sys': '0.39.1', 'imap': '3.0.0-alpha.15', 'imap-proto': '0.16.7', 'serde': '1.0.228', 'serde_core': '1.0.228', 'serde_derive': '1.0.228', 'nom': '7.1.3'}
+        return {'packages': [{'name': k, 'version': v} for k, v in versions.items()]}
+
+    def test_corrected_graph(self):
+        self.assertEqual(policy.verify(self.fixture()), [])
+
+    def test_old_graph_rejected(self):
+        for name, version in [('libsqlite3-sys', '0.30.1'), ('imap-proto', '0.10.2'), ('lexical-core', '0.7.6'), ('nom', '5.1.3'), ('serde', '1.0.229')]:
+            with self.subTest(name=name):
+                metadata = self.fixture()
+                metadata['packages'].append({'name': name, 'version': version})
+                self.assertTrue(policy.verify(metadata))
+
+    def test_missing_sqlite_rejected(self):
+        metadata = self.fixture()
+        metadata['packages'] = [p for p in metadata['packages'] if p['name'] != 'libsqlite3-sys']
+        self.assertTrue(policy.verify(metadata))
+
+    def test_committed_lockfile_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = pathlib.Path(tmp) / 'Cargo.lock'
+            def write(packages):
+                lock.write_text('version = 4\n' + ''.join('\n[[package]]\nname = "{}"\nversion = "{}"\n'.format(p['name'], p['version']) for p in packages))
+            packages = self.fixture()['packages']
+            write(packages)
+            self.assertEqual(policy.lock_status(lock), [])
+            write(packages + [{'name': 'serde', 'version': '1.0.229'}])
+            self.assertTrue(policy.lock_status(lock))
+            lock.write_text('not a valid lockfile')
+            with self.assertRaises(ValueError):
+                policy.lock_status(lock)

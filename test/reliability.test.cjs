@@ -28,5 +28,6 @@ test('develop pushes run CI but public release remains main-only',()=>{
  assert.ok(release);assert.match(release,/release_ready == 'true' && github.ref == 'refs\/heads\/main'/);
  assert.match(workflow,/cargo \+1\.95\.0 audit --file src-tauri\/Cargo\.lock/);
  assert.match(release,/needs: \[build, intel-test, dependency-audit\]/);
- assert.ok(fs.existsSync('build/RELEASE-HOLD'));
+ assert.match(workflow,/if \[\[ -f build\/RELEASE-HOLD \]\]; then echo "release_ready=false"/);
+ assert.match(workflow,/--deny unsound --deny yanked/);
 });

@@ -1379,7 +1379,9 @@ fn checked_mail_link(raw: &str) -> Res<String> {
     let url = tauri::Url::parse(raw).map_err(|_| "Invalid link".to_string())?;
     match url.scheme() {
         "http" | "https"
-            if url.host_str().is_some() && url.username().is_empty() && url.password().is_none() => {}
+            if url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none() => {}
         "mailto" if !url.path().is_empty() => {}
         _ => return Err("Unsupported link".into()),
     }

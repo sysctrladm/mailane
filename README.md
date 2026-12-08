@@ -4,23 +4,27 @@ Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and a local enc
 
 ## Review candidate — not a production release
 
-This v0.6.0 snapshot is a quality and stability review candidate. See `AUDIT-v060.md`, `AUDIT-v057.md`, `AUDIT-v056.md`, `AUDIT-v055.md`, `AUDIT-v054.md`, `AUDIT-v053.md`, `AUDIT-v052.md`, `AUDIT-v051.md` and `AUDIT-v050.md` for the remaining scope and mandatory native tests. Do not install over a production profile or merge into main. The release workflow deliberately holds public publishing for this candidate.
+This v0.6.0 snapshot is a quality and stability review candidate. See `AUDIT-v060-security.md` and the earlier `AUDIT-v060.md`, `AUDIT-v057.md`, `AUDIT-v056.md`, `AUDIT-v055.md`, `AUDIT-v054.md`, `AUDIT-v053.md`, `AUDIT-v052.md`, `AUDIT-v051.md` and `AUDIT-v050.md` for the remaining scope and mandatory native tests. Do not install over a production profile or merge into main. The release workflow deliberately holds public publishing for this candidate.
 
 ## Review update (Git only)
 
-Save `mailane-v060-update.patch` directly into Downloads. Starting from the distributed v0.5.7 review source, with a clean working tree:
+Save `mailane-v060-security-fix.patch` directly into Downloads. Starting from the v0.6.0 release-preparation commit (4fa4a7c or equivalent), with a clean working tree:
 
 ```sh
 git status --short
 # Continue on the existing develop branch, not main.
 git switch develop
 git pull --ff-only origin develop
-git apply --check ~/Downloads/mailane-v060-update.patch
-git apply ~/Downloads/mailane-v060-update.patch
+git apply --check ~/Downloads/mailane-v060-security-fix.patch
+git apply ~/Downloads/mailane-v060-security-fix.patch
+git apply --check ~/Downloads/mailane-v060-ci-lockfix.patch
+git apply ~/Downloads/mailane-v060-ci-lockfix.patch
 git add -A
-git commit -m "Mailane v0.6.0 - Release preparation"
+git commit -m "Mailane v0.6.0 - Dependency security correction"
 git push origin develop
 ```
+
+The security patch intentionally does not fabricate a new Cargo.lock. The first push to develop runs an explicit lockfile-resolution job on GitHub Actions, only while the release hold is present. If successful, download the `resolved-rust-lockfile` artifact, extract its `Cargo.lock`, and replace `src-tauri/Cargo.lock` with that file. Commit and push the lockfile. The next run performs the audit, builds and tests using the committed lockfile. If resolution fails, inspect the logs; do not remove the hold or commit an incompatible lockfile. No local Rust installation is required. CI never silently updates the lockfile during builds or releases.
 
 Apply review updates on the permanent `develop` branch without creating another branch. Existing review branches remain supported for CI. The branch push triggers GitHub Actions directly; no pull request or approval is needed for the development build. Repository-side rules and environment approvals, if configured, are independent. Stop if the compatibility check fails. Do not force the patch. The candidate must not be merged until the audit and native validation are complete.
 

@@ -1,1 +1,1 @@
-v0.6.0 release candidate. Keep until native build, live account and upgrade acceptance, dependency/security review, and remaining audit scope are verified. Apple Developer ID signing and notarization are intentionally deferred. See AUDIT-v060.md.
+v0.6.0 candidate: dependency remediation, native and live-account validation, upgrade acceptance and the remaining security review are required. See AUDIT-v060-security.md. Apple Developer ID signing and notarization are intentionally deferred.

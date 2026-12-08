@@ -1,5 +1,5 @@
 name: Build macOS
-run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.6.0 - Release preparation' }}
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.6.0 - Dependency security correction' }}
 on:
   push:
     branches: [main, develop, 'mailane-*-review', 'mailane-review']
@@ -12,18 +12,77 @@ concurrency:
   group: mailane-build-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
+  resolve-lockfile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - name: Check committed dependency versions
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Only version-policy mismatches enter the explicit resolution path.
+          # A malformed or missing lockfile fails closed.
+          python3 build/check-security-lock.py --lock-status src-tauri/Cargo.lock >> "$GITHUB_OUTPUT"
+      - name: Permit one-time resolution only on held develop pushes
+        if: steps.check.outputs.ready != 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          test "$EVENT" = push
+          test "$REF" = refs/heads/develop
+          test -f build/RELEASE-HOLD
+      - name: Resolve and validate Rust lockfile (runner only)
+        if: steps.check.outputs.ready != 'true'
+        run: bash build/refresh-security-lock.sh
+      - name: Upload corrected Cargo lockfile
+        if: steps.check.outputs.ready != 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: resolved-rust-lockfile
+          path: src-tauri/Cargo.lock
+          if-no-files-found: error
+      - name: Explain required lockfile commit
+        if: steps.check.outputs.ready != 'true'
+        run: |
+          echo 'Download resolved-rust-lockfile, replace src-tauri/Cargo.lock, commit and push to develop. No Rust installation is needed locally.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Native build and audit intentionally skipped until the resolved lockfile is committed.' >> "$GITHUB_STEP_SUMMARY"
   dependency-audit:
+    needs: resolve-lockfile
+    if: needs.resolve-lockfile.outputs.ready == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
-      - name: Install pinned RustSec auditor
+      - name: Prepare pinned Rust toolchain
         run: |
           rustup toolchain install 1.95.0 --profile minimal
-          cargo +1.95.0 install cargo-audit --version 0.22.1 --locked
+          rustup default 1.95.0
+      - name: Cache pinned RustSec auditor
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          key: rustsec-audit-0.22.1-rust-1.95.0
+          cache-bin: true
+          cache-on-failure: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+          save-if: ${{ github.event_name != 'pull_request' }}
+      - name: Install pinned RustSec auditor
+        run: |
+          if [[ "$(cargo +1.95.0 audit --version 2>/dev/null || true)" != 'cargo-audit 0.22.1' ]]; then
+            cargo +1.95.0 install cargo-audit --version 0.22.1 --locked --force
+          fi
       - name: Audit locked Rust dependencies
-        run: cargo +1.95.0 audit --file src-tauri/Cargo.lock
+        run: cargo +1.95.0 audit --file src-tauri/Cargo.lock --deny unsound --deny yanked
   build:
+    needs: resolve-lockfile
+    if: needs.resolve-lockfile.outputs.ready == 'true'
     runs-on: macos-15
     timeout-minutes: 45
     outputs:
@@ -69,7 +128,8 @@ jobs:
           test -f src-tauri/Cargo.lock
           npm ci --no-audit --no-fund
           npm run build:editor
-          cargo metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml > /dev/null
+          set -o pipefail
+          cargo metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml | python3 build/check-security-lock.py
       - name: Dependency and lint reports (review before release)
         if: steps.version.outputs.release_ready != 'true'
         run: |

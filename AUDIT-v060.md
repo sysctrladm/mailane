@@ -1,5 +1,7 @@
 # Mailane 0.6.0 — release preparation / acceptance record
 
+Historical record for the original v0.6.0 patch. See `AUDIT-v060-security.md` for the subsequent remediation of findings from CI run 130271012665.
+
 Baseline: distributed v0.5.7 source. This patch changes the version to 0.6.0 but does not publish or authorize a stable release. `build/RELEASE-HOLD` remains in effect.
 
 ## User-requested interface and packaging changes

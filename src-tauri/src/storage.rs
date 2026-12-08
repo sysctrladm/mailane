@@ -263,6 +263,14 @@ pub fn trim_bodies(data: &mut Data) {
 mod tests {
     use super::*;
     #[test]
+    fn bundled_sqlite_contains_security_fix() {
+        let c = Connection::open_in_memory().unwrap();
+        let version: String = c
+            .query_row("SELECT sqlite_version()", [], |row| row.get(0))
+            .unwrap();
+        assert!(rusqlite::version_number() >= 3_054_000, "SQLite {version}");
+    }
+    #[test]
     fn fresh_database_defaults_to_normal_view() {
         let mut c = Connection::open_in_memory().unwrap();
         let data = open(&mut c).unwrap();

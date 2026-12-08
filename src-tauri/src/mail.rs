@@ -1,5 +1,6 @@
 use crate::{err, Account, MessageRef, Res};
-use imap::types::{Flag, NameAttribute};
+use imap::types::Flag;
+use imap_proto::types::NameAttribute;
 use lettre::{
     message::{header::ContentType, Mailbox},
     transport::smtp::authentication::Credentials,
@@ -138,20 +139,17 @@ pub fn verify(a: &Account, p: &str) -> Res<()> {
 
 fn role(path: &str, attrs: &[NameAttribute<'_>]) -> String {
     for attr in attrs {
-        if let NameAttribute::Custom(v) = attr {
-            for r in [
-                "\\Sent",
-                "\\Trash",
-                "\\Archive",
-                "\\Drafts",
-                "\\All",
-                "\\Junk",
-            ] {
-                if v.eq_ignore_ascii_case(r) {
-                    return r.into();
-                }
-            }
-        }
+        let special = match attr {
+            NameAttribute::Sent => "\\Sent",
+            NameAttribute::Trash => "\\Trash",
+            NameAttribute::Archive => "\\Archive",
+            NameAttribute::Drafts => "\\Drafts",
+            NameAttribute::All => "\\All",
+            NameAttribute::Junk => "\\Junk",
+            NameAttribute::Flagged => "\\Flagged",
+            _ => continue,
+        };
+        return special.into();
     }
     let lower = path.to_ascii_lowercase();
     let leaf = lower.rsplit(['/', '.']).next().unwrap_or(&lower);
@@ -1321,7 +1319,11 @@ pub fn save_sent(a: &Account, p: &str, id: &str, raw: &[u8]) -> Res<()> {
                 return Err("Sent-copy search incomplete; will retry later".into());
             }
         }
-        s.append_with_flags(dest, raw, &[Flag::Seen]).map_err(err)
+        s.append(dest, raw)
+            .flag(Flag::Seen)
+            .finish()
+            .map(|_| ())
+            .map_err(err)
     })
 }
 
@@ -1329,6 +1331,23 @@ pub fn save_sent(a: &Account, p: &str, id: &str, raw: &[u8]) -> Res<()> {
 mod verify_tests {
     use super::*;
     use std::sync::{atomic::AtomicBool, mpsc};
+    #[test]
+    fn imap_special_use_attributes_override_localized_names() {
+        for (attr, expected) in [
+            (NameAttribute::Sent, "\\Sent"),
+            (NameAttribute::Trash, "\\Trash"),
+            (NameAttribute::Archive, "\\Archive"),
+            (NameAttribute::Drafts, "\\Drafts"),
+            (NameAttribute::All, "\\All"),
+            (NameAttribute::Junk, "\\Junk"),
+            (NameAttribute::Flagged, "\\Flagged"),
+        ] {
+            assert_eq!(role("Localized folder", &[attr]), expected);
+        }
+        assert_eq!(role("Sent Items", &[]), "\\Sent");
+        assert_eq!(role("Project", &[]), "");
+    }
+
     #[test]
     fn verification_timeout_reports_current_server() {
         let (_tx, rx) = mpsc::channel();
