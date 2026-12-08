@@ -395,6 +395,7 @@ impl Store {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(false)
             .mode(0o600)
             .open(dir.join("mailane.lock"))
             .map_err(err)?;
@@ -424,6 +425,7 @@ impl Store {
             session_passwords: HashMap::new(),
         })
     }
+    #[cfg(test)]
     fn mark_label(&self, id: &str) {
         let _ = self.db.execute(
             "INSERT OR IGNORE INTO credential_labels(account) VALUES(?1)",
@@ -459,7 +461,10 @@ impl Store {
         let pending = vault::native::pending();
         let limit = self.data.prefs.vault_timeout as f64 * 60.0;
         if (pending && self.data.prefs.vault_screen_lock)
-            || (self.vault.unlocked() && limit > 0.0 && self.vault.elapsed() >= limit && vault::native::idle() >= limit)
+            || (self.vault.unlocked()
+                && limit > 0.0
+                && self.vault.elapsed() >= limit
+                && vault::native::idle() >= limit)
         {
             self.vault.lock();
         }
@@ -868,7 +873,7 @@ impl Store {
                     if map.len() > 64
                         || map
                             .iter()
-                            .any(|(k, v)| k.len() > 64 || v.as_str().map_or(true, |s| s.len() > 64))
+                            .any(|(k, v)| k.len() > 64 || v.as_str().is_none_or(|s| s.len() > 64))
                     {
                         return Err("Invalid keyboard shortcuts".into());
                     }
@@ -881,12 +886,12 @@ impl Store {
                     next.prefs.debug_logging = b;
                 }
                 if let Some(l) = v["log_level"].as_str() {
-                    if matches!(l, "error" | "info" | "debug") {
+                    if matches!(l, "error" | "info" | "debug" | "trace") {
                         next.prefs.log_level = l.into();
                     }
                 }
                 if let Some(d) = v["log_days"].as_u64() {
-                    if [1, 3, 7, 14].contains(&d) {
+                    if [1, 3, 7, 14, 30].contains(&d) {
                         next.prefs.log_days = d;
                     }
                 }
@@ -1083,11 +1088,13 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
         if result.is_ok()&&!backend.smoke&&matches!(op.as_str(),"prefs"|"action"|"removeAccount"|"saveAccount"){sync::badge(&app);}
         result
     }).await.map_err(err).and_then(|r|r);
-    handle.state::<Backend>().diagnostics.record(
-        &event,
-        result.as_ref().map(|_| ()).map_err(|e| e.as_str()),
-        start.elapsed().as_millis(),
-    );
+    let diagnostics = handle.state::<Backend>().diagnostics.clone();
+    let outcome = result.as_ref().map(|_| ()).map_err(|e| e.clone());
+    let elapsed = start.elapsed().as_millis();
+    // Disk I/O stays on the blocking pool; recording failure must not change mail delivery results.
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        diagnostics.record(&event, outcome.as_ref().map(|_| ()).map_err(String::as_str), elapsed);
+    }).await;
     result
 }
 fn vault_status(s: &Store) -> Value {
@@ -1165,21 +1172,19 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
  s.enforce_vault_lock();let value=vault_status(&s);drop(s);if op!="status"{let _=app.emit("mail-vault-changed",json!({"unlocked":value["unlocked"]}));}Ok(value)
  }).await.map_err(err).and_then(|r|r);
     if !matches!(event.as_str(), "status" | "sessionStatus") {
-        handle.state::<Backend>().diagnostics.record(
-            "vault",
-            result.as_ref().map(|_| ()).map_err(|e| {
-                if matches!(
-                    event.as_str(),
-                    "enableTouch" | "unlockTouch" | "disableTouch"
-                ) && e.contains("-34018")
-                {
-                    "touch_id_missing_entitlement"
-                } else {
-                    "credential vault operation failed"
-                }
-            }),
-            started.elapsed().as_millis(),
-        );
+        let diagnostics = handle.state::<Backend>().diagnostics.clone();
+        let outcome = result.as_ref().map(|_| ()).map_err(|e| {
+            if matches!(event.as_str(), "enableTouch" | "unlockTouch" | "disableTouch")
+                && e.contains("-34018") {
+                "touch_id_missing_entitlement"
+            } else {
+                "credential vault operation failed"
+            }
+        });
+        let elapsed = started.elapsed().as_millis();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            diagnostics.record("vault", outcome, elapsed);
+        }).await;
     }
     result
 }
@@ -1197,10 +1202,15 @@ async fn diagnostics_request(app: tauri::AppHandle, op: String, event: String) -
                 Ok(json!(true))
             }
             "read" => Ok(json!(d.read()?)),
+            "stats" => d.stats(),
             "page" => {
-                let cursor: Value = if event.is_empty() { Value::Null } else { serde_json::from_str(&event).map_err(|_| "Invalid diagnostic cursor")? };
+                let cursor: Value = if event.is_empty() {
+                    Value::Null
+                } else {
+                    serde_json::from_str(&event).map_err(|_| "Invalid diagnostic cursor")?
+                };
                 d.read_page(&cursor)
-            },
+            }
             "clear" => {
                 d.clear()?;
                 Ok(json!(true))

@@ -8,7 +8,11 @@ const MAX_PENDING_BYTES: i64 = 256 * 1024 * 1024;
 const MAX_PENDING_RECORDS: i64 = 500;
 pub fn start(db: &Connection, id: &str, account: &str, endpoint: &str, raw: &[u8]) -> Res<()> {
     let cutoff = crate::sync::now().saturating_sub(30 * 86400) as i64;
-    db.execute("DELETE FROM deliveries WHERE state IN ('copied','failed') AND created<?1", [cutoff]).map_err(err)?;
+    db.execute(
+        "DELETE FROM deliveries WHERE state IN ('copied','failed') AND created<?1",
+        [cutoff],
+    )
+    .map_err(err)?;
     let (count, bytes): (i64, i64) = db.query_row("SELECT count(*),coalesce(sum(length(raw)),0) FROM deliveries WHERE state IN ('sending','accepted')", [], |r| Ok((r.get(0)?,r.get(1)?))).map_err(err)?;
     if count >= MAX_PENDING_RECORDS || bytes.saturating_add(raw.len() as i64) > MAX_PENDING_BYTES {
         return Err("Sent-copy recovery storage is full. Synchronise mail or resolve pending copies before sending.".into());
@@ -46,10 +50,19 @@ pub fn pending(db: &Connection, account: &str, endpoint: &str) -> Res<Vec<(Strin
     rows.collect::<Result<Vec<_>, _>>().map_err(err)
 }
 pub fn summary(db: &Connection, account: &str) -> Res<serde_json::Value> {
-    let mut stmt = db.prepare("SELECT state,count(*) FROM deliveries WHERE account=?1 GROUP BY state").map_err(err)?;
-    let rows = stmt.query_map([account], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).map_err(err)?;
+    let mut stmt = db
+        .prepare("SELECT state,count(*) FROM deliveries WHERE account=?1 GROUP BY state")
+        .map_err(err)?;
+    let rows = stmt
+        .query_map([account], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })
+        .map_err(err)?;
     let mut out = serde_json::Map::new();
-    for row in rows { let (state, count) = row.map_err(err)?; out.insert(state, serde_json::json!(count)); }
+    for row in rows {
+        let (state, count) = row.map_err(err)?;
+        out.insert(state, serde_json::json!(count));
+    }
     Ok(serde_json::Value::Object(out))
 }
 pub fn endpoint(a: &crate::Account) -> String {
@@ -92,7 +105,10 @@ fn bounded_delivery_queue_refuses_new_sends_before_submission() {
         start(&c, &i.to_string(), "account", "endpoint", b"mail").unwrap();
     }
     assert!(start(&c, "overflow", "account", "endpoint", b"mail").is_err());
-    assert_eq!(summary(&c, "account").unwrap()["sending"].as_i64(), Some(MAX_PENDING_RECORDS));
+    assert_eq!(
+        summary(&c, "account").unwrap()["sending"].as_i64(),
+        Some(MAX_PENDING_RECORDS)
+    );
     finish(&c, "0", "copied").unwrap();
     start(&c, "overflow", "account", "endpoint", b"mail").unwrap();
 }

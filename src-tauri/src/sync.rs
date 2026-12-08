@@ -208,7 +208,10 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
         let mut store = backend.store.lock().map_err(err)?;
         store.enforce_vault_lock();
         let latest = store.account(id)?;
-        if !same_mailbox(&a,&latest) || (a.credential_storage == "vault" && !store.vault.unlocked()) || (a.credential_storage == "session" && !store.session_passwords.contains_key(id)) {
+        if !same_mailbox(&a, &latest)
+            || (a.credential_storage == "vault" && !store.vault.unlocked())
+            || (a.credential_storage == "session" && !store.session_passwords.contains_key(id))
+        {
             return Err("Account Locked or Changed; Sync Deferred".into());
         }
     }

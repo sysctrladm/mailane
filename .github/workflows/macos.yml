@@ -1,5 +1,5 @@
 name: Build macOS
-run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.5.0 - Stability, performance and security' }}
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.5.1 - Application logs and maintenance' }}
 on:
   push:
     branches: [main]
@@ -16,10 +16,11 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       release_ready: ${{ steps.version.outputs.release_ready }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: '24'
+          package-manager-cache: false
       - name: Verify release version
         id: version
         shell: bash
@@ -51,6 +52,13 @@ jobs:
           npm audit --audit-level=high || echo '::warning::npm audit reported issues or could not complete'
           cargo fmt --manifest-path src-tauri/Cargo.toml --check || echo '::warning::Rust formatting requires cleanup'
           cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets || echo '::warning::Clippy requires review'
+          cargo report future-incompatibilities --manifest-path src-tauri/Cargo.toml || true
+      - name: Enforce release lint and security gates
+        if: steps.version.outputs.release_ready == 'true'
+        run: |
+          npm audit --audit-level=high
+          cargo fmt --manifest-path src-tauri/Cargo.toml --check
+          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: npm run check
       - run: npm test
         env:
@@ -108,18 +116,18 @@ jobs:
           echo "Universal DMG: $MB MB" | tee "$GITHUB_STEP_SUMMARY"
           if [[ "$BYTES" -gt 8000000 ]]; then echo "::warning::DMG exceeds 8 MB target ($MB MB)"; fi
           (cd release && shasum -a 256 *.dmg > SHA256SUMS.txt)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: Mailane-v${{ steps.version.outputs.version }}-universal
           path: release/*.dmg
           if-no-files-found: error
           compression-level: 0
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: Mailane-v${{ steps.version.outputs.version }}-checksums
           path: release/SHA256SUMS.txt
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: dependency-lockfiles
           path: |
@@ -131,7 +139,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           name: Mailane-v${{ needs.build.outputs.version }}-universal
           path: downloads
@@ -158,10 +166,10 @@ jobs:
       group: mailane-release-${{ needs.build.outputs.version }}
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           ref: ${{ github.sha }}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           pattern: Mailane-v${{ needs.build.outputs.version }}-*
           merge-multiple: true

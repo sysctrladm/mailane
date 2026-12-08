@@ -11,6 +11,6 @@ test('enrollment wraps with the public key and verifies using one biometric priv
  assert.doesNotMatch(wrap,/enclave\.sharedSecretFromKeyAgreement|evaluatePolicy\(/);
  assert.match(unwrap,/enclave\.sharedSecretFromKeyAgreement\(with: peer\)/);
  assert.match(swift,/touchIDAuthenticationAllowableReuseDuration = 0/);
- assert.match(rust,/letchecked=native::retrieve\(&f.id,&record\)\?;if&\*checked!=&\*o.key/);
- assert.match(rust,/letchecked=native::retrieve\(&next.id,&record\)\?;if&\*checked!=&\*opened.key/);
+ assert.match(rust,/letchecked=native::retrieve\(&f.id,&record\)\?;if\*checked!=\*o.key/);
+ assert.match(rust,/letchecked=native::retrieve\(&next.id,&record\)\?;if\*checked!=\*opened.key/);
 });

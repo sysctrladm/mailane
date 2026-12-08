@@ -317,6 +317,7 @@ impl Vault {
         self.retire_touch(Some(previous));
         Ok(())
     }
+    #[cfg(test)]
     pub fn export(&self, path: &Path) -> Res<()> {
         let mut f = read(&self.path)?;
         f.touch = false;
@@ -382,7 +383,7 @@ impl Vault {
                     .secrets
                     .0
                     .get(&identity_key)
-                    .map_or(true, |v| v == identity);
+                    .is_none_or(|v| v == identity);
             let source = if direct {
                 id.clone()
             } else {
@@ -461,6 +462,7 @@ impl Vault {
         o.secrets = next;
         Ok(())
     }
+    #[cfg(test)]
     pub fn restore(&mut self, path: &Path, password: &str, required: &[String]) -> Res<()> {
         let backup = read(path)?;
         let opened = unlock_file(&backup, password)?;
@@ -508,7 +510,7 @@ impl Vault {
             let opened = unlock_file(&next, password)?;
             let record = native::enroll(&next.id, &opened.key)?;
             let checked = native::retrieve(&next.id, &record)?;
-            if &*checked != &*opened.key {
+            if *checked != *opened.key {
                 return Err("Touch ID verification failed".into());
             }
             let mut next = next;
@@ -520,7 +522,7 @@ impl Vault {
         }
         let record = native::enroll(&f.id, &o.key)?;
         let checked = native::retrieve(&f.id, &record)?;
-        if &*checked != &*o.key {
+        if *checked != *o.key {
             return Err("Touch ID verification failed; use your master password".into());
         }
         f.biometric = Some(record);
@@ -530,9 +532,15 @@ impl Vault {
     pub fn begin_touch_unlock(&self) -> Res<PendingTouchUnlock> {
         let file = read(&self.path)?;
         if file.biometric.is_none() {
-            return Err("Touch ID is not enabled. Unlock with your master password and enroll again.".into());
+            return Err(
+                "Touch ID is not enabled. Unlock with your master password and enroll again."
+                    .into(),
+            );
         }
-        Ok(PendingTouchUnlock { file, epoch: self.epoch })
+        Ok(PendingTouchUnlock {
+            file,
+            epoch: self.epoch,
+        })
     }
     pub fn commit_touch_unlock(&mut self, verified: VerifiedTouchUnlock) -> Res<()> {
         if self.epoch != verified.epoch || read(&self.path)? != verified.file {
@@ -553,13 +561,24 @@ impl Vault {
 }
 // Only an authenticated result with the same on-disk snapshot and lock generation
 // can unlock the live vault. Hardware interaction does not hold the store mutex.
-pub struct PendingTouchUnlock { file: FileData, epoch: u64 }
-pub struct VerifiedTouchUnlock { file: FileData, epoch: u64, open: Open }
+pub struct PendingTouchUnlock {
+    file: FileData,
+    epoch: u64,
+}
+pub struct VerifiedTouchUnlock {
+    file: FileData,
+    epoch: u64,
+    open: Open,
+}
 impl PendingTouchUnlock {
     pub fn authenticate(self) -> Res<VerifiedTouchUnlock> {
         let record = self.file.biometric.as_ref().ok_or("Touch ID not enabled")?;
         let open = decode(&self.file, native::retrieve(&self.file.id, record)?)?;
-        Ok(VerifiedTouchUnlock { file: self.file, epoch: self.epoch, open })
+        Ok(VerifiedTouchUnlock {
+            file: self.file,
+            epoch: self.epoch,
+            open,
+        })
     }
 }
 pub mod native {
@@ -781,7 +800,13 @@ fn delayed_touch_result_cannot_reopen_explicitly_locked_vault() {
     let pending = vault.begin_touch_unlock().unwrap();
     let open = unlock_file(&pending.file, pw).unwrap(); // simulate successful hardware verification
     vault.lock();
-    assert!(vault.commit_touch_unlock(VerifiedTouchUnlock { file: pending.file, epoch: pending.epoch, open }).is_err());
+    assert!(vault
+        .commit_touch_unlock(VerifiedTouchUnlock {
+            file: pending.file,
+            epoch: pending.epoch,
+            open
+        })
+        .is_err());
     assert!(!vault.unlocked());
     fs::remove_dir_all(dir).unwrap();
 }

@@ -8,7 +8,8 @@ use std::{
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
-const LIMIT: u64 = 25 * 1024 * 1024;
+const LIMIT: u64 = 50 * 1024 * 1024;
+const SEGMENT_LIMIT: u64 = 1024 * 1024;
 const EVENTS: &[&str] = &[
     "vault",
     "startup",
@@ -98,7 +99,7 @@ impl From<&Prefs> for Config {
         Self {
             enabled: p.debug_logging,
             level: p.log_level.clone(),
-            days: p.log_days.clamp(1, 14),
+            days: p.log_days.clamp(1, 30),
         }
     }
 }
@@ -106,27 +107,34 @@ pub struct Diagnostics {
     dir: PathBuf,
     config: Mutex<Config>,
 }
+// Legacy day-only files are segment zero. New files are numbered per day.
+fn log_key(path: &Path) -> Option<(u64, u64)> {
+    let name = path
+        .file_name()?
+        .to_str()?
+        .strip_prefix("mailane-")?
+        .strip_suffix(".log")?;
+    match name.split_once('-') {
+        Some((day, segment)) => Some((day.parse().ok()?, segment.parse().ok()?)),
+        None => Some((name.parse().ok()?, 0)),
+    }
+}
 fn files(dir: &Path) -> Vec<(PathBuf, u64, u64)> {
     let mut files = Vec::new();
     if let Ok(entries) = fs::read_dir(dir) {
-        for e in entries.flatten() {
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            let Some(day) = name
-                .strip_prefix("mailane-")
-                .and_then(|s| s.strip_suffix(".log"))
-                .and_then(|s| s.parse::<u64>().ok())
-            else {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some((day, _)) = log_key(&path) else {
                 continue;
             };
-            if let Ok(meta) = e.metadata() {
-                if meta.is_file() && e.file_type().map(|t| t.is_file()).unwrap_or(false) {
-                    files.push((e.path(), day, meta.len()));
+            if entry.file_type().is_ok_and(|t| t.is_file()) {
+                if let Ok(meta) = entry.metadata() {
+                    files.push((path, day, meta.len()));
                 }
             }
         }
     }
-    files.sort_by_key(|x| x.1);
+    files.sort_by_key(|x| log_key(&x.0));
     files
 }
 impl Diagnostics {
@@ -156,8 +164,7 @@ impl Diagnostics {
         let today = now() / 86400;
         f.retain(|(p, day, _)| {
             if today.saturating_sub(*day) >= c.days {
-                let _ = fs::remove_file(p);
-                false
+                fs::remove_file(p).is_err()
             } else {
                 true
             }
@@ -182,9 +189,6 @@ impl Diagnostics {
             return;
         }
         let Ok(c) = self.config.lock() else { return };
-        if !c.enabled {
-            return;
-        }
         let (level, kind) = match outcome {
             Err(e) => {
                 let cat = category(e);
@@ -198,9 +202,11 @@ impl Diagnostics {
                 )
             }
             Ok(()) => {
-                if matches!(
+                if matches!(event, "state" | "syncSummary") {
+                    ("TRACE", "ok")
+                } else if matches!(
                     event,
-                    "cache" | "cachedFolders" | "state" | "syncSummary" | "draftList" | "draftGet"
+                    "cache" | "cachedFolders" | "draftList" | "draftGet"
                 ) {
                     ("DEBUG", "ok")
                 } else {
@@ -208,7 +214,13 @@ impl Diagnostics {
                 }
             }
         };
-        if c.level == "error" && level != "ERROR" || c.level == "info" && level == "DEBUG" {
+        let essential = matches!(level, "ERROR" | "WARN");
+        if !essential
+            && (!c.enabled
+                || c.level == "error"
+                || (c.level == "info" && matches!(level, "DEBUG" | "TRACE"))
+                || (c.level != "trace" && level == "TRACE"))
+        {
             return;
         }
         let line = format!(
@@ -225,7 +237,26 @@ impl Diagnostics {
             return;
         }
         self.prune_locked(&c, line.len() as u64);
-        let path = self.dir.join(format!("mailane-{}.log", now() / 86400));
+        let day = now() / 86400;
+        let retained = files(&self.dir);
+        let bytes = retained.iter().map(|x| x.2).sum::<u64>();
+        if bytes.saturating_add(line.len() as u64) > LIMIT {
+            eprintln!("Mailane diagnostic storage limit could not be enforced");
+            return;
+        }
+        let last = retained.iter().rev().find(|x| x.1 == day);
+        let path = match last {
+            Some((path, _, size)) if size.saturating_add(line.len() as u64) <= SEGMENT_LIMIT => {
+                path.clone()
+            }
+            Some((path, _, _)) => {
+                let Some(segment) = log_key(path).and_then(|(_, n)| n.checked_add(1)) else {
+                    return;
+                };
+                self.dir.join(format!("mailane-{day}-{segment}.log"))
+            }
+            None => self.dir.join(format!("mailane-{day}-1.log")),
+        };
         if let Ok(mut f) = OpenOptions::new()
             .create(true)
             .append(true)
@@ -245,35 +276,69 @@ impl Diagnostics {
         let mut lines = Vec::new();
         let mut next = serde_json::Value::Null;
         let mut started = cursor.is_null();
-        for (p, day, _) in files(&self.dir).into_iter().rev() {
-            if !started && cursor["day"].as_u64() != Some(day) { continue; }
+        let retained = files(&self.dir);
+        let total_files = retained.len();
+        for (index, (p, day, _)) in retained.into_iter().rev().enumerate() {
+            if !started
+                && (cursor["day"].as_u64() != Some(day)
+                    || cursor["file"].as_str() != p.file_name().and_then(|v| v.to_str()))
+            {
+                continue;
+            }
             let meta = fs::metadata(&p).map_err(err)?;
             let s = fs::read_to_string(&p).map_err(err)?;
             let end = if !started {
                 started = true;
-                let offset = cursor["offset"].as_u64().and_then(|v| usize::try_from(v).ok()).ok_or("Invalid log cursor")?;
-                if cursor["inode"].as_str() != Some(meta.ino().to_string().as_str()) || offset > s.len() || !s.is_char_boundary(offset) { return Err("Log history changed; return to latest logs".into()); }
+                let offset = cursor["offset"]
+                    .as_u64()
+                    .and_then(|v| usize::try_from(v).ok())
+                    .ok_or("Invalid log cursor")?;
+                if cursor["inode"].as_str() != Some(meta.ino().to_string().as_str())
+                    || offset > s.len()
+                    || !s.is_char_boundary(offset)
+                {
+                    return Err("Log history changed; return to latest logs".into());
+                }
                 offset
-            } else { s.len() };
+            } else {
+                s.len()
+            };
             let mut offset = end;
             for line in s[..end].split_inclusive('\n').rev() {
                 offset -= line.len();
-                let line = line.trim_end_matches(['\r','\n']);
-                if line.is_empty() { continue; }
+                let line = line.trim_end_matches(['\r', '\n']);
+                if line.is_empty() {
+                    continue;
+                }
                 lines.push(line.to_owned());
                 if lines.len() >= 2000 {
-                    next = serde_json::json!({"day":day,"inode":meta.ino().to_string(),"offset":offset});
+                    if offset > 0 || index + 1 < total_files {
+                        next = serde_json::json!({"day":day,"file":p.file_name().and_then(|v| v.to_str()),"inode":meta.ino().to_string(),"offset":offset});
+                    }
                     break;
                 }
             }
-            if lines.len() >= 2000 { break; }
+            if lines.len() >= 2000 {
+                break;
+            }
         }
-        if !started { return Err("Log history expired; return to latest logs".into()); }
+        if !started {
+            return Err("Log history expired; return to latest logs".into());
+        }
         lines.reverse();
         Ok(serde_json::json!({"text":lines.join("\n"),"next":next}))
     }
+    pub fn stats(&self) -> Res<serde_json::Value> {
+        let c = self.config.lock().map_err(err)?;
+        self.prune_locked(&c, 0);
+        let bytes = files(&self.dir).iter().map(|x| x.2).sum::<u64>();
+        Ok(serde_json::json!({"bytes": bytes, "limit": LIMIT}))
+    }
     pub fn read(&self) -> Res<String> {
-        Ok(self.read_page(&serde_json::Value::Null)?["text"].as_str().unwrap_or("").to_owned())
+        Ok(self.read_page(&serde_json::Value::Null)?["text"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned())
     }
     pub fn clear(&self) -> Res<()> {
         let _c = self.config.lock().map_err(err)?;
@@ -332,21 +397,70 @@ impl Diagnostics {
                     .join("\n"),
             )
             .map_err(err)?;
-            for (name, events) in [("mail-engine.log", &["sync","background_sync","send","sent_copy","page","starredPage","action","bulkAction","forwardAttachments"][..]), ("vault.log", &["vault","vault_unlock","vault_enrollment","vault_backup","vault_restore","keychain","keychain_migration"][..])] {
-                let selected = all.lines().filter(|line| line.split_whitespace().nth(2).is_some_and(|event| events.contains(&event))).collect::<Vec<_>>().join("\n");
+            for (name, events) in [
+                (
+                    "mail-engine.log",
+                    &[
+                        "sync",
+                        "background_sync",
+                        "send",
+                        "sent_copy",
+                        "page",
+                        "starredPage",
+                        "action",
+                        "bulkAction",
+                        "forwardAttachments",
+                    ][..],
+                ),
+                (
+                    "vault.log",
+                    &[
+                        "vault",
+                        "vault_unlock",
+                        "vault_enrollment",
+                        "vault_backup",
+                        "vault_restore",
+                        "keychain",
+                        "keychain_migration",
+                    ][..],
+                ),
+            ] {
+                let selected = all
+                    .lines()
+                    .filter(|line| {
+                        line.split_whitespace()
+                            .nth(2)
+                            .is_some_and(|event| events.contains(&event))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 fs::write(temp.join(name), selected).map_err(err)?;
             }
-            let mut timings = std::collections::BTreeMap::<String,(u64,u128,u128,u64)>::new();
+            let mut timings = std::collections::BTreeMap::<String, (u64, u128, u128, u64)>::new();
             for line in all.lines() {
                 let fields = line.split_whitespace().collect::<Vec<_>>();
-                if fields.len() < 5 || !EVENTS.contains(&fields[2]) { continue; }
-                if let Some(ms) = fields[4].strip_prefix("duration_ms=").and_then(|v| v.parse::<u128>().ok()) {
+                if fields.len() < 5 || !EVENTS.contains(&fields[2]) {
+                    continue;
+                }
+                if let Some(ms) = fields[4]
+                    .strip_prefix("duration_ms=")
+                    .and_then(|v| v.parse::<u128>().ok())
+                {
                     let entry = timings.entry(fields[2].to_owned()).or_default();
-                    entry.0 += 1; entry.1 = entry.1.saturating_add(ms); entry.2 = entry.2.max(ms); if fields[1] == "ERROR" { entry.3 += 1; }
+                    entry.0 += 1;
+                    entry.1 = entry.1.saturating_add(ms);
+                    entry.2 = entry.2.max(ms);
+                    if fields[1] == "ERROR" {
+                        entry.3 += 1;
+                    }
                 }
             }
             let performance: serde_json::Map<String,serde_json::Value> = timings.into_iter().map(|(event,(count,total,max,errors))| (event,serde_json::json!({"count":count,"meanMs":(total/count.max(1) as u128).min(u64::MAX as u128) as u64,"maxMs":max.min(u64::MAX as u128) as u64,"errors":errors}))).collect();
-            fs::write(temp.join("performance.json"),serde_json::to_vec_pretty(&performance).map_err(err)?).map_err(err)?;
+            fs::write(
+                temp.join("performance.json"),
+                serde_json::to_vec_pretty(&performance).map_err(err)?,
+            )
+            .map_err(err)?;
             fs::write(temp.join("system-info.json"),serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"macOS":system,"architecture":std::env::consts::ARCH}).to_string()).map_err(err)?;
             fs::write(temp.join("diagnostics-summary.txt"),"Mailane structured diagnostics. Times are UTC Unix seconds. No request payloads or raw error strings are collected.\n").map_err(err)?;
             let archive = temp.join("report.zip");
@@ -382,8 +496,10 @@ mod tests {
     #[test]
     fn logs_never_contain_error_or_event_payload() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        let mut p = Prefs::default();
-        p.debug_logging = true;
+        let p = Prefs {
+            debug_logging: true,
+            ..Prefs::default()
+        };
         let d = Diagnostics::new(dir.clone(), &p);
         d.record(
             "send",
@@ -420,14 +536,82 @@ fn older_log_page_stays_stable_when_new_entries_arrive() {
     let d = Diagnostics::new(dir.clone(), &Prefs::default());
     d.ensure().unwrap();
     let path = dir.join(format!("mailane-{}.log", now() / 86400));
-    let content = (0..2005).map(|i| format!("event-{i}\n")).collect::<String>();
+    let content = (0..2005)
+        .map(|i| format!("event-{i}\n"))
+        .collect::<String>();
     fs::write(&path, content).unwrap();
     let latest = d.read_page(&serde_json::Value::Null).unwrap();
     assert_eq!(latest["text"].as_str().unwrap().lines().count(), 2000);
     let mut f = OpenOptions::new().append(true).open(&path).unwrap();
     f.write_all(b"new-event\n").unwrap();
     let older = d.read_page(&latest["next"]).unwrap();
-    assert_eq!(older["text"].as_str().unwrap(), "event-0\nevent-1\nevent-2\nevent-3\nevent-4");
+    assert_eq!(
+        older["text"].as_str().unwrap(),
+        "event-0\nevent-1\nevent-2\nevent-3\nevent-4"
+    );
     assert!(older["next"].is_null());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn essential_events_survive_disabled_debug_and_trace_is_opt_in() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let mut prefs = Prefs::default();
+    let d = Diagnostics::new(dir.clone(), &prefs);
+    d.record("send", Err("private authentication details"), 1);
+    d.record("sync", Err("sync already running"), 1);
+    d.record("send", Ok(()), 1);
+    let text = d.read().unwrap();
+    assert!(text.contains("ERROR send authentication"));
+    assert!(text.contains("WARN sync already_running"));
+    assert!(!text.contains("private") && !text.contains("INFO send"));
+    prefs.debug_logging = true;
+    d.configure(&prefs);
+    d.record("state", Ok(()), 1);
+    assert!(!d.read().unwrap().contains("TRACE state"));
+    prefs.log_level = "trace".into();
+    d.configure(&prefs);
+    d.record("state", Ok(()), 1);
+    assert!(d.read().unwrap().contains("TRACE state"));
+    assert!(d.stats().unwrap()["bytes"].as_u64().unwrap() > 0);
+    d.clear().unwrap();
+    assert_eq!(d.stats().unwrap()["bytes"].as_u64(), Some(0));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn rotation_preserves_older_segments_and_legacy_logs() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let d = Diagnostics::new(dir.clone(), &Prefs::default());
+    d.ensure().unwrap();
+    let day = now() / 86400;
+    let legacy = dir.join(format!("mailane-{day}.log"));
+    fs::write(&legacy, "legacy\n".repeat(150_000)).unwrap();
+    d.record("send", Err("timeout"), 1);
+    assert!(dir.join(format!("mailane-{day}-1.log")).exists());
+    let page = d.read_page(&serde_json::Value::Null).unwrap();
+    assert!(page["text"].as_str().unwrap().contains("ERROR send timeout"));
+    assert!(page["text"].as_str().unwrap().contains("legacy"));
+    assert!(!page["next"].is_null());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn retention_and_cap_remove_oldest_segments() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let d = Diagnostics::new(dir.clone(), &Prefs::default());
+    d.ensure().unwrap();
+    let day = now() / 86400;
+    let expired = dir.join(format!("mailane-{}.log", day - 7));
+    let old = dir.join(format!("mailane-{}-1.log", day - 1));
+    let recent = dir.join(format!("mailane-{day}-1.log"));
+    fs::write(&expired, "expired\n").unwrap();
+    fs::File::create(&old).unwrap().set_len(LIMIT).unwrap();
+    fs::write(&recent, "recent\n").unwrap();
+    assert_eq!(d.stats().unwrap()["bytes"].as_u64(), Some(7));
+    assert!(!expired.exists() && !old.exists() && recent.exists());
     fs::remove_dir_all(dir).unwrap();
 }

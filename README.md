@@ -1,31 +1,31 @@
-# Mailane 0.5.0
+# Mailane 0.5.1
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and a local encrypted credential vault (with optional macOS Keychain). No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, with an internal CI checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
 ## Review candidate — not a production release
 
-This v0.5.0 snapshot is an incomplete implementation of the full audit. See `AUDIT-v050.md` for the remaining scope and mandatory native tests. Do not install over a production profile or merge into main. The release workflow deliberately holds public publishing for this candidate.
+This v0.5.1 snapshot is an incomplete implementation of the full audit. See `AUDIT-v051.md` and `AUDIT-v050.md` for the remaining scope and mandatory native tests. Do not install over a production profile or merge into main. The release workflow deliberately holds public publishing for this candidate.
 
 ## Review update (Git only)
 
-Extract `mailane-v050-update.patch` from the update ZIP into Downloads. Starting from the distributed v0.4.6 source, with a clean working tree:
+Extract `mailane-v051-update.patch` from the update ZIP into Downloads. Starting from the distributed v0.5.0 audit-review source, with a clean working tree:
 
 ```sh
-git switch main
-git pull --ff-only origin main
-git switch -c mailane-v050-review
-git apply --check ~/Downloads/mailane-v050-update.patch
-git apply ~/Downloads/mailane-v050-update.patch
+git status --short
+# Start on the existing v0.5.0 review branch, not main.
+git switch -c mailane-v051-review
+git apply --check ~/Downloads/mailane-v051-update.patch
+git apply ~/Downloads/mailane-v051-update.patch
 git add -A
-git commit -m "Mailane v0.5.0 - Stability, performance and security"
-git push -u origin mailane-v050-review
+git commit -m "Mailane v0.5.1 - Application logs and maintenance"
+git push -u origin mailane-v051-review
 ```
 
 Open a draft pull request to run GitHub Actions. Stop if the compatibility check fails. Do not force the patch. The candidate must not be merged until the audit and native validation are complete.
 
 ## Build and install
 
-Releases → Mailane v0.5.0 (or Actions → successful run → `Mailane-v0.5.0-universal`). GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.5.0-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Releases → Mailane v0.5.1 (or Actions → successful run → `Mailane-v0.5.1-universal`). GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.5.1-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
 After the candidate release hold is removed, successful pushes to `main` (or manual runs on `main`) automatically publish the version after both native architecture tests and DMG verification succeed. The release job verifies the checksum and tags the tested commit without forcing any existing tag. Published versions are skipped, not overwritten. A conflicting unpublished tag or existing draft release requires manual review. An outdated build is skipped if `main` has advanced. Pull requests and tag-triggered builds only test/package. No personal access token is needed; the repository must permit the release job's `contents: write` token and tag creation.
 
@@ -87,7 +87,7 @@ Command-click toggles messages, Shift-click selects ranges, and Command-A select
 
 Paragraph, font and size menus and color palettes are attached directly to their respective buttons, overlapping the next toolbar row when needed. Colors have accessible names instead of visible hex strings. Normal-height palettes are compact; unusually short windows may still need scrolling.
 
-Settings → Diagnostics enables local structured logging without restarting. Reproduce the issue and use Export Debug Report to save a ZIP. Logs record event identifiers, safe error categories, UTC timestamps and durations, not raw errors or request payloads. The viewer shows a recent excerpt (up to 2,000 lines); the ZIP includes retained logs, errors, frontend events and basic system information. Logs expire by UTC day and are capped at 25 MiB; logging is off by default. Review the report before sharing. No telemetry or automatic upload.
+Settings → Diagnostics enables local structured logging without restarting. Reproduce the issue and use Export Debug Report to save a ZIP. Logs record event identifiers, safe error categories, UTC timestamps and durations, not raw errors or request payloads. The viewer shows a recent excerpt (up to 2,000 lines); the ZIP includes retained logs, errors, frontend events and basic system information. Logs expire by UTC day and are capped at 50 MiB; detailed logging is off by default, but essential errors and warnings remain enabled. Review the report before sharing. No telemetry or automatic upload.
 
 ## Interface cleanup in 0.3.0
 
@@ -103,8 +103,8 @@ Settings → Diagnostics enables local structured logging without restarting. Re
 
 ## Live diagnostics in 0.3.2
 
-- Logs load on opening Diagnostics and refresh automatically about every two seconds while logging is enabled. No manual refresh button.
-- Search, severity filters and reading position remain intact; new entries follow the tail only if already at the bottom. Polling stops when logging is disabled or the viewer closes. Temporary read failures preserve the last available snapshot and retry automatically while logging is enabled.
+- Open Application Logs using View Logs in Diagnostics. The independent resizable dialog polls every two seconds, even when debug logging is disabled. Errors and warnings are retained regardless of the debug setting.
+- Search, severity and component filters operate on the current page (up to 2,000 entries). Pause freezes the view, not recording. Auto-Scroll follows new events when checked. Older Logs browses retained pages. Closing the viewer stops its poller. Logs rotate at 1 MiB per segment with a 50 MiB total cap and 1–30 days retention.
 
 ## Credential Vault (native verification required)
 

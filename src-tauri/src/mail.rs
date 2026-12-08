@@ -473,18 +473,38 @@ pub fn page(
     query: &str,
     filter: &str,
 ) -> Res<Value> {
-    with_session(a, p, |s| page_session(s, a, folder, before, expected, query, filter, 150))
+    with_session(a, p, |s| {
+        page_session(
+            s,
+            a,
+            PageQuery {
+                folder,
+                before,
+                expected,
+                query,
+                filter,
+                limit: 150,
+            },
+        )
+    })
 }
-fn page_session(
-    s: &mut Session,
-    a: &Account,
-    folder: &str,
+struct PageQuery<'a> {
+    folder: &'a str,
     before: u32,
-    expected: &str,
-    query: &str,
-    filter: &str,
+    expected: &'a str,
+    query: &'a str,
+    filter: &'a str,
     limit: usize,
-) -> Res<Value> {
+}
+fn page_session(s: &mut Session, a: &Account, request: PageQuery<'_>) -> Res<Value> {
+    let PageQuery {
+        folder,
+        before,
+        expected,
+        query,
+        filter,
+        limit,
+    } = request;
     let b = s.select(folder).map_err(err)?;
     let validity = b
         .uid_validity
@@ -552,22 +572,40 @@ fn page_session(
 }
 // Each request visits at most four folders and returns at most 200 headers. A
 // continuation carries independent UIDVALIDITY and UID cursors for each folder.
-pub fn starred_page(a: &Account, p: &str, cursors: &Value, query: &str, unread: bool) -> Res<Value> {
+pub fn starred_page(
+    a: &Account,
+    p: &str,
+    cursors: &Value,
+    query: &str,
+    unread: bool,
+) -> Res<Value> {
     with_session(a, p, |s| {
         let listed = list(s)?;
-        let mut paths = listed.iter().filter_map(|f| f["path"].as_str()).collect::<Vec<_>>();
+        let mut paths = listed
+            .iter()
+            .filter_map(|f| f["path"].as_str())
+            .collect::<Vec<_>>();
         paths.sort_unstable();
         paths.dedup();
-        if paths.len() > 4096 { return Err("Too many folders for a Starred search".into()); }
+        if paths.len() > 4096 {
+            return Err("Too many folders for a Starred search".into());
+        }
         let mut queue = if cursors.is_null() {
-            paths.iter().map(|path| json!({"folder":path,"before":0,"validity":""})).collect::<Vec<_>>()
+            paths
+                .iter()
+                .map(|path| json!({"folder":path,"before":0,"validity":""}))
+                .collect::<Vec<_>>()
         } else {
             let cursors = cursors.as_array().ok_or("Invalid Starred cursor")?;
-            if cursors.len() > 4096 { return Err("Invalid Starred cursor".into()); }
+            if cursors.len() > 4096 {
+                return Err("Invalid Starred cursor".into());
+            }
             let mut seen = std::collections::HashSet::new();
             for cursor in cursors {
                 let folder = cursor["folder"].as_str().ok_or("Invalid Starred folder")?;
-                if !paths.contains(&folder) || !seen.insert(folder) { return Err("Folders Changed; Refresh Starred".into()); }
+                if !paths.contains(&folder) || !seen.insert(folder) {
+                    return Err("Folders Changed; Refresh Starred".into());
+                }
             }
             cursors.clone()
         };
@@ -577,15 +615,39 @@ pub fn starred_page(a: &Account, p: &str, cursors: &Value, query: &str, unread: 
         let mut failed = 0;
         for cursor in batch {
             let folder = cursor["folder"].as_str().ok_or("Invalid Starred folder")?;
-            let before = cursor["before"].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("Invalid Starred cursor")?;
-            let expected = cursor["validity"].as_str().ok_or("Invalid Starred validity")?;
-            match page_session(s, a, folder, before, expected, query, if unread { "starredUnread" } else { "starred" }, 50) {
+            let before = cursor["before"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or("Invalid Starred cursor")?;
+            let expected = cursor["validity"]
+                .as_str()
+                .ok_or("Invalid Starred validity")?;
+            match page_session(
+                s,
+                a,
+                PageQuery {
+                    folder,
+                    before,
+                    expected,
+                    query,
+                    filter: if unread { "starredUnread" } else { "starred" },
+                    limit: 50,
+                },
+            ) {
                 Ok(result) => {
-                    if let Some(items) = result["rows"].as_array() { rows.extend(items.iter().cloned()); }
+                    if let Some(items) = result["rows"].as_array() {
+                        rows.extend(items.iter().cloned());
+                    }
                     let next = result["nextCursor"].as_u64().unwrap_or(0);
-                    if next > 0 { queue.push(json!({"folder":folder,"before":next,"validity":result["uidValidity"]})); }
+                    if next > 0 {
+                        queue.push(
+                            json!({"folder":folder,"before":next,"validity":result["uidValidity"]}),
+                        );
+                    }
                 }
-                Err(_) => { failed += 1; }
+                Err(_) => {
+                    failed += 1;
+                }
             }
         }
         Ok(json!({"rows":rows,"cursors":queue,"failedFolders":failed}))
@@ -737,13 +799,17 @@ pub fn forward_attachments(a: &Account, p: &str, m: &MessageRef) -> Res<Value> {
         let parsed = mailparse::parse_mail(&raw).map_err(err)?;
         let mut parts = vec![];
         collect_parts(&parsed, &mut vec![], &mut vec![], &mut parts, 0);
-        if parts.len() > 30 { return Err("Original message exceeds the 30 attachment limit".into()); }
+        if parts.len() > 30 {
+            return Err("Original message exceeds the 30 attachment limit".into());
+        }
         let mut total = 0usize;
         let mut files = Vec::new();
         for (index, part) in parts.iter().enumerate() {
             let bytes = part.get_body_raw().map_err(err)?;
             total = total.saturating_add(bytes.len());
-            if total > 10 * 1024 * 1024 { return Err("Original attachments exceed the 10 MiB limit".into()); }
+            if total > 10 * 1024 * 1024 {
+                return Err("Original attachments exceed the 10 MiB limit".into());
+            }
             files.push(json!({"name":file_name(part,index),"mime":part.ctype.mimetype,"size":bytes.len(),"data":base64::engine::general_purpose::STANDARD.encode(&bytes)}));
         }
         Ok(Value::Array(files))
