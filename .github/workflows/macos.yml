@@ -1,5 +1,5 @@
 name: Build macOS
-run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.5.7 - Icon and installer alignment' }}
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.6.0 - Release preparation' }}
 on:
   push:
     branches: [main, develop, 'mailane-*-review', 'mailane-review']
@@ -12,6 +12,17 @@ concurrency:
   group: mailane-build-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - name: Install pinned RustSec auditor
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 install cargo-audit --version 0.22.1 --locked
+      - name: Audit locked Rust dependencies
+        run: cargo +1.95.0 audit --file src-tauri/Cargo.lock
   build:
     runs-on: macos-15
     timeout-minutes: 45
@@ -91,14 +102,8 @@ jobs:
           # Cargo emits the exact report command when an incompatibility is found.
           # Do not call the report command without a valid ID.
           echo "See cargo test/build output for any future-incompatibility report IDs."
-      - name: Optional Developer ID signing (trusted main only)
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        env:
-          MAILANE_APPLE_CERTIFICATE: ${{ secrets.MAILANE_APPLE_CERTIFICATE }}
-          MAILANE_APPLE_CERT_PASSWORD: ${{ secrets.MAILANE_APPLE_CERT_PASSWORD }}
-          MAILANE_APPLE_PROFILE: ${{ secrets.MAILANE_APPLE_PROFILE }}
-        shell: bash
-        run: bash build/sign-developer-id.sh src-tauri/target/universal-apple-darwin/release/bundle/macos/Mailane.app
+      # Developer ID signing and notarization are deferred for this release.
+      # Tauri produces the existing ad-hoc signature; verify it during packaging.
       - name: Prepare installer tool (runner only)
         run: |
           python3 -m venv "$RUNNER_TEMP/mailane-dmg"
@@ -177,7 +182,7 @@ jobs:
           "$APP/Contents/MacOS/$EXEC" --smoke-test
   release:
     if: needs.build.outputs.release_ready == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: [build, intel-test]
+    needs: [build, intel-test, dependency-audit]
     runs-on: ubuntu-latest
     permissions:
       contents: write

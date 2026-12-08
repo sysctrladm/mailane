@@ -1,24 +1,24 @@
-# Mailane 0.5.7
+# Mailane 0.6.0
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and a local encrypted credential vault (with optional macOS Keychain). No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, with an internal CI checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
 ## Review candidate — not a production release
 
-This v0.5.7 snapshot is a quality and stability review candidate. See `AUDIT-v057.md`, `AUDIT-v056.md`, `AUDIT-v055.md`, `AUDIT-v054.md`, `AUDIT-v053.md`, `AUDIT-v052.md`, `AUDIT-v051.md` and `AUDIT-v050.md` for the remaining scope and mandatory native tests. Do not install over a production profile or merge into main. The release workflow deliberately holds public publishing for this candidate.
+This v0.6.0 snapshot is a quality and stability review candidate. See `AUDIT-v060.md`, `AUDIT-v057.md`, `AUDIT-v056.md`, `AUDIT-v055.md`, `AUDIT-v054.md`, `AUDIT-v053.md`, `AUDIT-v052.md`, `AUDIT-v051.md` and `AUDIT-v050.md` for the remaining scope and mandatory native tests. Do not install over a production profile or merge into main. The release workflow deliberately holds public publishing for this candidate.
 
 ## Review update (Git only)
 
-Extract `mailane-v057-update.patch` from the update ZIP into Downloads. Starting from the distributed v0.5.6 review source, with a clean working tree:
+Save `mailane-v060-update.patch` directly into Downloads. Starting from the distributed v0.5.7 review source, with a clean working tree:
 
 ```sh
 git status --short
 # Continue on the existing develop branch, not main.
 git switch develop
 git pull --ff-only origin develop
-git apply --check ~/Downloads/mailane-v057-update.patch
-git apply ~/Downloads/mailane-v057-update.patch
+git apply --check ~/Downloads/mailane-v060-update.patch
+git apply ~/Downloads/mailane-v060-update.patch
 git add -A
-git commit -m "Mailane v0.5.7 - Icon and installer alignment"
+git commit -m "Mailane v0.6.0 - Release preparation"
 git push origin develop
 ```
 
@@ -26,18 +26,18 @@ Apply review updates on the permanent `develop` branch without creating another 
 
 ## Build and install
 
-Actions → successful run → `Mailane-v0.5.7-universal`. The candidate is not publicly released. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.5.7-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Actions → successful run → `Mailane-v0.6.0-universal`. The candidate is not publicly released. GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.6.0-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
-After the candidate release hold is removed, successful pushes to `main` (or manual runs on `main`) automatically publish the version after both native architecture tests and DMG verification succeed. The release job verifies the checksum and tags the tested commit without forcing any existing tag. Published versions are skipped, not overwritten. A conflicting unpublished tag or existing draft release requires manual review. An outdated build is skipped if `main` has advanced. Pull requests and tag-triggered builds only test/package. No personal access token is needed; the repository must permit the release job's `contents: write` token and tag creation.
+After the candidate release hold is removed, successful pushes to `main` (or manual runs on `main`) automatically publish the version after both native architecture tests, the RustSec dependency audit and DMG verification succeed. The release job verifies the checksum and tags the tested commit without forcing any existing tag. Published versions are skipped, not overwritten. A conflicting unpublished tag or existing draft release requires manual review. An outdated build is skipped if `main` has advanced. Pull requests and tag-triggered builds only test/package. No personal access token is needed; the repository must permit the release job's `contents: write` token and tag creation.
 
-Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. Same-version commits will not replace a published release; increment the version to distribute changes. The GitHub release contains only the universal DMG as an uploaded asset (GitHub also provides source archives). It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
+Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. Same-version commits will not replace a published release; increment the version to distribute changes. The GitHub release contains only the universal DMG as an uploaded asset (GitHub also provides source archives). It is ad-hoc signed, not notarised; Developer ID signing and notarization are intentionally deferred. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
 
 ## Features
 
 - Unicode subject repair for adjacent and folded MIME encoded words; existing cached headers refresh on synchronization without deleting account data. Normal View is the default; v0.5.4 resets older grouping preferences once, then preserves future selections. Settings → Appearance → Message List View selects Normal View or Conversation View; subsequent grouping preferences are preserved. Open in Conversation shows related cached messages across folders, with optional bounded server discovery. Grouping uses exact message IDs and reply headers rather than matching subjects. Individual replies, attachments and quoted sections can be opened separately.
 
 - Onboarding without a sample inbox; account switcher; editable accounts; connection testing with a 30-second network deadline; no autocorrection of technical inputs.
-- Consistent form controls, dark mode, read/unread icons, Settings Done and explicit Cancel/Send. Compact message density hides previews. Drag the dividers to resize sidebar/message list; double-click to reset. Default shortcuts are Cmd+Shift+S for the sidebar and Cmd+Option+P for the reader; Cmd+Option+R for Reply All and Cmd+Shift+F for Forward. Change these in Settings → Keyboard Shortcuts.
+- Consistent form controls, dark mode, read/unread icons, Settings Done and explicit Cancel/Send. Compact message density hides previews. The folder sidebar is fixed at 190 CSS pixels. Drag the message-list divider to resize the list; double-click to reset. Default shortcuts are Cmd+Shift+S for the sidebar and Cmd+Option+P for the reader; Cmd+Option+R for Reply All and Cmd+Shift+F for Forward. Change these in Settings → Keyboard Shortcuts.
 - Rich-text composer with automatic bidirectional direction, paragraph styles, fonts, size, colors, emphasis, lists, indentation, alignment, links, local inline images and emojis. Sends HTML and plain-text MIME alternatives. Formatting uses the locally bundled open-source Tiptap 3 editor, with sanitized rich-text paste, paragraph-level automatic direction and a bundled Vazirmatn Arabic-script font subset. No hosted editor service or font requests. Link, emoji, color and highlight controls use anchored popovers. Inline pictures use a native picker that returns cancellation separately from the composer.
 - Cc and Bcc are hidden for new messages. They can be revealed beside To; a populated recipient field cannot be hidden. Reply All excludes own accounts and duplicates; replies include message ID and references. Forward includes quoted original text and headers (original attachments must be attached separately). Bcc is included in the SMTP envelope and removed from transmitted message headers by lettre; a native MIME regression test checks this.
 - Rich signatures per account in Settings → Signature, including enable/disable and inclusion in replies/forwards. Changing From changes the signature preview separately from the user's draft. Embedded signature images become CID attachments when sending.
@@ -60,7 +60,7 @@ The service and label for each account are `Mailane - Mail Credentials: Account 
 
 For Keychain accounts, Settings → Mail Accounts → Remove offers Clear Stored Credentials, checked by default. Cleanup is limited to known Mailane service names and the selected account UUID. If unchecked, passwords are retained and will not automatically be reused for a new account. Unattributable legacy items are not removed. No server messages are deleted.
 
-The list defaults to 35% of space remaining after the sidebar. Saved sizes remain respected within responsive limits; use Settings → Panel Widths → Reset to apply new defaults if you previously resized. Both dividers support drag, arrow keys and double-click reset. The reading pane header has only mail actions.
+The folder sidebar has a fixed width of 190 CSS pixels; old saved sidebar widths are ignored. The list defaults to 35% of space remaining after the sidebar. The saved message-list width remains respected within responsive limits; use Settings → Appearance → Message List Width → Reset to restore its default. Only the message-list divider supports drag, arrow keys and double-click reset. The reading pane header has only mail actions.
 
 ## Editor in 0.2.6
 

@@ -1,6 +1,11 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const {remoteImageURL}=require('../app/rich.js');
+const {mailLinkURL,remoteImageURL}=require('../app/rich.js');
+test('mail links reject unsafe schemes, user-info, hidden controls and empty mailto addresses',()=>{
+ assert.equal(mailLinkURL('https://example.com/path'),'https://example.com/path');
+ assert.equal(mailLinkURL('mailto:person@example.com'),'mailto:person@example.com');
+ for(const value of ['javascript:alert(1)','file:///tmp/x','//example.com','https://user:pass@example.com','https://example.com/\n','https://example.com/\u202eexe','mailto:',' https://example.com'])assert.equal(mailLinkURL(value),null,value);
+});
 test('remote images accept only HTTPS DNS names on default port',()=>{
  assert.equal(remoteImageURL('https://images.example.com/photo.png'),'https://images.example.com/photo.png');
  assert.equal(remoteImageURL('https://images.example.com:443/photo.png'),'https://images.example.com/photo.png');
@@ -21,5 +26,7 @@ test('develop pushes run CI but public release remains main-only',()=>{
  assert.match(workflow,/push:\s*branches: \[main, develop,/);
  const release=workflow.split('  release:\n')[1];
  assert.ok(release);assert.match(release,/release_ready == 'true' && github.ref == 'refs\/heads\/main'/);
+ assert.match(workflow,/cargo \+1\.95\.0 audit --file src-tauri\/Cargo\.lock/);
+ assert.match(release,/needs: \[build, intel-test, dependency-audit\]/);
  assert.ok(fs.existsSync('build/RELEASE-HOLD'));
 });

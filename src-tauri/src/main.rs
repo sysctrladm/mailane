@@ -407,8 +407,19 @@ impl Store {
             "Another Mailane instance is already using this data directory".to_string()
         })?;
         let path = dir.join("mailane.sqlite3");
+        // Create with restrictive permissions before SQLite writes any pages.
+        let db_file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(&path)
+            .map_err(err)?;
+        db_file
+            .set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(err)?;
+        drop(db_file);
         let mut db = rusqlite::Connection::open(&path).map_err(err)?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(err)?;
         db.execute_batch("PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);").map_err(err)?;
         drafts::schema(&db)?;
         db.execute_batch(
@@ -982,16 +993,11 @@ impl Store {
                 if let Some(b) = v["compact"].as_bool() {
                     next.prefs.compact = b;
                 }
-                for k in ["list_width", "sidebar_width"] {
-                    if let Some(val) = v.get(k) {
-                        let width = val.as_u64().map(|x| x.clamp(120, 1200) as u32);
-                        if k == "list_width" {
-                            next.prefs.list_width = width;
-                        } else {
-                            next.prefs.sidebar_width = width;
-                        }
-                    }
+                if let Some(val) = v.get("list_width") {
+                    next.prefs.list_width = val.as_u64().map(|x| x.clamp(120, 1200) as u32);
                 }
+                // Ignore legacy sidebar width updates; the folder sidebar is fixed.
+                next.prefs.sidebar_width = None;
                 let theme = text(&v, "theme");
                 if matches!(theme, "system" | "light" | "dark") {
                     next.prefs.theme = theme.into();
@@ -1106,7 +1112,17 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
     let start = std::time::Instant::now();
     let result=tauri::async_runtime::spawn_blocking(move||{
         let backend=app.state::<Backend>();
-        if matches!(op.as_str(),"draftSave"|"draftList"|"draftGet"|"draftDelete"){let mut drafts=backend.drafts.lock().map_err(|_|"Draft store unavailable".to_string())?;return drafts.request(&op,data);}
+        if matches!(op.as_str(),"draftSave"|"draftList"|"draftGet"|"draftDelete"){
+            // Serialize account removal with draft writes, and reject unknown accounts.
+            // The isolated native smoke fixture uses synthetic account IDs.
+            let store = backend.store.lock().map_err(err)?;
+            if !backend.smoke { store.account(text(&data,"accountId"))?; }
+            let mut drafts=backend.drafts.lock().map_err(|_|"Draft store unavailable".to_string())?;
+            let result=drafts.request(&op,data);
+            drop(drafts);
+            drop(store);
+            return result;
+        }
         if op=="saveAccount"{if backend.smoke{return Err("Network disabled during smoke test".into());}let (a,old,p)={let mut s=backend.store.lock().map_err(err)?;s.prepare_account(data)?};mail::verify(&a,&p)?;let mut s=backend.store.lock().map_err(err)?;let result=s.commit_account(a,old,p);drop(s);if result.is_ok(){sync::badge(&app);}return result;}
         if op=="sync"{let f=checked_folder(text(&data,"folder"))?;return sync::run(&app,text(&data,"id"),f);}
         if op == "deliverySummary" {
@@ -1346,21 +1362,53 @@ async fn diagnostics_request(app: tauri::AppHandle, op: String, event: String) -
     .await
     .map_err(err)?
 }
-#[tauri::command]
-async fn open_mail_link(app: tauri::AppHandle, url: String) -> Res<()> {
-    if app.state::<Backend>().smoke {
-        return Err("Links disabled during smoke tests".into());
-    }
-    if url.len() > 4096 || control(&url) {
+fn misleading_text(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+fn checked_mail_link(raw: &str) -> Res<String> {
+    if raw.len() > 4096 || raw.chars().any(|c| misleading_text(c) || c == ' ') {
         return Err("Invalid link".into());
     }
-    let lower = url.to_ascii_lowercase();
+    let lower = raw.to_ascii_lowercase();
     if !lower.starts_with("https://")
         && !lower.starts_with("http://")
         && !lower.starts_with("mailto:")
     {
         return Err("Unsupported link".into());
     }
+    let url = tauri::Url::parse(raw).map_err(|_| "Invalid link".to_string())?;
+    match url.scheme() {
+        "http" | "https"
+            if url.host_str().is_some() && url.username().is_empty() && url.password().is_none() => {}
+        "mailto" if !url.path().is_empty() => {}
+        _ => return Err("Unsupported link".into()),
+    }
+    Ok(url.to_string())
+}
+fn safe_attachment_name(name: &str) -> String {
+    let mut safe = String::new();
+    for c in name.rsplit(['/', '\\']).next().unwrap_or("").chars() {
+        if misleading_text(c) || c == ':' {
+            continue;
+        }
+        if safe.len() + c.len_utf8() > 180 {
+            break;
+        }
+        safe.push(c);
+    }
+    let safe = safe.trim();
+    if safe.is_empty() || safe == "." || safe == ".." {
+        "Attachment".into()
+    } else {
+        safe.into()
+    }
+}
+#[tauri::command]
+async fn open_mail_link(app: tauri::AppHandle, url: String) -> Res<()> {
+    if app.state::<Backend>().smoke {
+        return Err("Links disabled during smoke tests".into());
+    }
+    let url = checked_mail_link(&url)?;
     tauri::async_runtime::spawn_blocking(move || {
         let status = std::process::Command::new("/usr/bin/open")
             .arg(&url)
@@ -1389,18 +1437,14 @@ async fn save_attachment(app: tauri::AppHandle, name: String, data: String) -> R
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(data)
             .map_err(err)?;
-        let safe = name
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or("Attachment")
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(180)
-            .collect::<String>();
+        if bytes.len() > 16 * 1024 * 1024 {
+            return Err("Attachment exceeds 16 MiB limit".into());
+        }
+        let safe = safe_attachment_name(&name);
         let Some(path) = app
             .dialog()
             .file()
-            .set_file_name(if safe.is_empty() { "Attachment" } else { &safe })
+            .set_file_name(&safe)
             .blocking_save_file()
         else {
             return Ok(false);
@@ -1542,6 +1586,27 @@ mod tests {
         assert_eq!(raster_kind(b"RIFF0000WEBP"), Some("image/webp"));
         assert_eq!(raster_kind(b"<svg onload=alert(1)>"), None);
     }
+    #[test]
+    fn link_and_attachment_names_are_validated() {
+        assert_eq!(
+            checked_mail_link("https://example.com/a").unwrap(),
+            "https://example.com/a"
+        );
+        assert!(checked_mail_link("mailto:person@example.com").is_ok());
+        for bad in [
+            "file:///tmp/x",
+            "https://person:pass@example.com/",
+            "https://example.com/\n",
+            "https://example.com/\u{202e}exe",
+            "mailto:",
+        ] {
+            assert!(checked_mail_link(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(safe_attachment_name("../../report.pdf"), "report.pdf");
+        assert_eq!(safe_attachment_name(".."), "Attachment");
+        assert_eq!(safe_attachment_name("file\u{202e}txt.exe"), "filetxt.exe");
+        assert!(safe_attachment_name(&"ش".repeat(200)).len() <= 180);
+    }
     fn input() -> Value {
         json!({"email":"me@example.com","label":"Work","imapHost":"imap.example.com","imapPort":"993","smtpHost":"smtp.example.com","smtpPort":"587","smtpSecure":false})
     }
@@ -1661,12 +1726,17 @@ mod tests {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         {
             let mut s = Store::open(dir.clone()).unwrap();
-            s.request("prefs",json!({"pane":false,"sidebar":false,"shortcuts":{"compose":"Meta+Shift+KeyN"},"custom_shortcuts":false}),true).unwrap();
+            let mut data = s.data.clone();
+            data.prefs.sidebar_width = Some(280);
+            s.save(data).unwrap();
+            s.request("prefs",json!({"pane":false,"sidebar":false,"sidebar_width":300,"list_width":320,"shortcuts":{"compose":"Meta+Shift+KeyN"},"custom_shortcuts":false}),true).unwrap();
         }
         {
             let s = Store::open(dir.clone()).unwrap();
             assert!(!s.data.prefs.pane);
             assert!(!s.data.prefs.sidebar);
+            assert_eq!(s.data.prefs.sidebar_width, None);
+            assert_eq!(s.data.prefs.list_width, Some(320));
             assert!(!s.data.prefs.custom_shortcuts);
             assert_eq!(
                 s.data.prefs.shortcuts.get("compose").map(String::as_str),

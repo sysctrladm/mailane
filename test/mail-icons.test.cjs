@@ -10,15 +10,15 @@ test('conversation toolbar uses the threaded list rather than a speech bubble',(
  assert.equal(paths.conversation,'M3 6v10a2 2 0 0 0 2 2h3 M3 12h5 M9 6h12 M12 12h9 M12 18h9');
  assert.match(source,/'Open in Conversation','conversation'/);
 });
-test('read actions use distinct open and closed envelope paths',()=>{
- assert.equal(readActionIcon(true),'mailOpen');
+test('read actions use approved envelope check and closed envelope paths',()=>{
+ assert.equal(readActionIcon(true),'mailCheck');
  assert.equal(readActionIcon(false),'mail');
- assert.notEqual(paths.mailOpen,paths.mail);
- assert.match(paths.mailOpen,/M2\.5 9\.5l9\.5 6\.2 9\.5-6\.2/);
- assert.doesNotMatch(paths.mailOpen,/M7 12\.67V4h10v8\.67/);
+ assert.notEqual(paths.mailCheck,paths.mail);
+ assert.equal(paths.mailCheck,'M12 19H5A2 2 0 0 1 3 17V6A2 2 0 0 1 5 4H19A2 2 0 0 1 21 6V12 M3 6L12 12L21 6 M15 18L18 21L23 15');
+
  assert.match(source,/readActionIcon\(selected\.unread\)/);
  assert.match(fs.readFileSync('app/conversation-view.js','utf8'),/readActionIcon\(m\.unread\)/);
- assert.match(source,/'Mark as Read','mailOpen','read'/);
+ assert.match(source,/'Mark as Read','mailCheck','read'/);
  assert.match(source,/'Mark as Unread','mail','unread'/);
 });
 
