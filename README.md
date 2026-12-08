@@ -1,18 +1,18 @@
-# Mailane 0.4.1
+# Mailane 0.4.2
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and a local encrypted credential vault (with optional macOS Keychain). No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, plus a checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
 ## Update (Git only)
 
-Save `mailane-v041-update.patch` to Downloads. From the v0.4.0 update, commit or back up any other changes, then:
+Save `mailane-v042-update.patch` to Downloads. From the v0.4.1 update, commit or back up any other changes, then:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git apply --check ~/Downloads/mailane-v041-update.patch
-git apply ~/Downloads/mailane-v041-update.patch
+git apply --check ~/Downloads/mailane-v042-update.patch
+git apply ~/Downloads/mailane-v042-update.patch
 git add -A
-git commit -m "Mailane v0.4.1 - Credential storage and vault dialog improvements"
+git commit -m "Mailane v0.4.2 - Compact vault dialogs and Touch ID compatibility"
 git push origin main
 ```
 
@@ -20,7 +20,7 @@ Stop if the compatibility check fails. Do not force the patch or overwrite your 
 
 ## Build and install
 
-Releases → Mailane v0.4.1 (or Actions → successful run → `Mailane-v0.4.1-universal`). GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.4.1-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Releases → Mailane v0.4.2 (or Actions → successful run → `Mailane-v0.4.2-universal`). GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.4.2-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
 Successful pushes to `main` (or manual runs on `main`) automatically publish the version after both native architecture tests and DMG verification succeed. The release job verifies the checksum and tags the tested commit without forcing any existing tag. Published versions are skipped, not overwritten. A conflicting unpublished tag or existing draft release requires manual review. An outdated build is skipped if `main` has advanced. Pull requests and tag-triggered builds only test/package. No personal access token is needed; the repository must permit the release job's `contents: write` token and tag creation.
 
@@ -114,3 +114,19 @@ Settings → Diagnostics enables local structured logging without restarting. Re
 ### Account setup in 0.4.1
 
 Credential Storage is below the server settings. Test and Save creates or unlocks the vault in a separate modal as needed; cancelling returns to the still-mounted account form without saving. Touch ID is offered only when enrolled and available. Session Only keeps the mail password in memory until quit and requires re-entry at the next launch. No account form or password is persisted by this dialog.
+
+## Vault dialog and Touch ID compatibility in 0.4.2
+
+Credential Vault is in Settings only; there is no permanent mailbox sidebar shortcut. A locked vault can be unlocked from the startup prompt or an explicit sync-status / refresh action. Cancelling leaves the cached mailbox available. All vault authentication forms use compact content-sized dialogs, with no empty error row.
+
+The native availability check now checks the running app's application-identifier entitlement as well as biometric capability. An ad-hoc build cannot enroll through the data-protection Keychain. Error -34018 is reported as missing signing entitlement rather than a fingerprint rejection; diagnostic logging records only the fixed `touch_id_missing_entitlement` category. This is a preflight, not proof of usable biometric enrollment. The real protected-key add and read-back remain required. No authentication-only bypass, plaintext unlock key, or fallback to an unprotected Keychain item is used.
+
+### Optional Developer ID signing (GitHub Actions)
+
+No changes to the local build workflow are necessary for password-only use. To enable the optional signed build, configure **all three** repository Actions secrets:
+
+- `MAILANE_APPLE_CERTIFICATE`: base64 of a Developer ID Application PKCS#12 export containing the signing certificate and private key.
+- `MAILANE_APPLE_CERT_PASSWORD`: password for that export.
+- `MAILANE_APPLE_PROFILE`: base64 of the Apple-issued macOS Developer ID provisioning profile for explicit App ID `com.mailane.desktop`, with authorized application-identifier entitlement. The current helper expects the application ID prefix to equal the Team ID.
+
+Generate these using your own Apple Developer account and authorized certificate; do not paste secrets into a chat, commit them, or send them in debug reports. With none configured the workflow retains ad-hoc signing. Partial configuration fails instead of silently publishing an unsigned fallback. Signing runs only on trusted main-branch push/manual builds, imports the certificate into a temporary runner keychain, embeds the matching profile, signs before the existing native smoke and DMG tests, and checks the signature and claimed entitlements. Profile and signing compatibility remain subject to Apple authorization. Notarization is not configured by this update; physical Touch ID still needs a manual acceptance test. Keep the master password and an encrypted backup.

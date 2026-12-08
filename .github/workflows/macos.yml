@@ -1,5 +1,5 @@
 name: Build macOS
-run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.4.1 - Credential storage and vault dialog improvements' }}
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.4.2 - Compact vault dialogs and Touch ID compatibility' }}
 on:
   push:
     branches: [main]
@@ -50,11 +50,21 @@ jobs:
       - run: npm test
         env:
           MAILANE_REQUIRE_EDITOR: "1"
+      - name: Signing profile tests
+        run: python3 -B -m unittest discover -s test -p 'test_*.py'
       - name: Rust tests
         run: |
           if [[ -f src-tauri/Cargo.lock ]]; then cargo test --locked --manifest-path src-tauri/Cargo.toml; else cargo test --manifest-path src-tauri/Cargo.toml; fi
       - name: Build universal native application
         run: npm run dist
+      - name: Optional Developer ID signing (trusted main only)
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          MAILANE_APPLE_CERTIFICATE: ${{ secrets.MAILANE_APPLE_CERTIFICATE }}
+          MAILANE_APPLE_CERT_PASSWORD: ${{ secrets.MAILANE_APPLE_CERT_PASSWORD }}
+          MAILANE_APPLE_PROFILE: ${{ secrets.MAILANE_APPLE_PROFILE }}
+        shell: bash
+        run: bash build/sign-developer-id.sh src-tauri/target/universal-apple-darwin/release/bundle/macos/Mailane.app
       - name: Prepare installer tool (runner only)
         run: |
           python3 -m venv "$RUNNER_TEMP/mailane-dmg"

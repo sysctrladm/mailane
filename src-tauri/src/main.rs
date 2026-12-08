@@ -247,7 +247,7 @@ async fn mail_request(app:tauri::AppHandle,op:String,data:Value)->Res<Value>{
     }).await.map_err(err).and_then(|r|r);
     handle.state::<Backend>().diagnostics.record(&event,result.as_ref().map(|_|()).map_err(|e|e.as_str()),start.elapsed().as_millis());result
 }
-fn vault_status(s:&Store)->Value{json!({"exists":s.vault.exists(),"unlocked":s.vault.unlocked(),"touchEnabled":s.vault.touch_enabled(),"touchAvailable":vault::native::available(),"warning":s.vault.warning,"accounts":s.data.accounts})}
+fn vault_status(s:&Store)->Value{let code=vault::native::availability();json!({"exists":s.vault.exists(),"unlocked":s.vault.unlocked(),"touchEnabled":s.vault.touch_enabled(),"touchAvailable":code==0,"touchReason":if code==0{None}else{Some(vault::native::reason(code))},"warning":s.vault.warning,"accounts":s.data.accounts})}
 fn start_vault_monitor(app:tauri::AppHandle){std::thread::spawn(move||{let mut last=false;loop{let backend=app.state::<Backend>();if let Ok(mut s)=backend.store.try_lock(){s.enforce_vault_lock();let unlocked=s.vault.unlocked();if last&&!unlocked{let _=app.emit("mail-vault-changed",json!({"unlocked":false,"automatic":true}));}last=unlocked;}std::thread::sleep(Duration::from_secs(1));}});}
 #[tauri::command]
 async fn vault_request(app:tauri::AppHandle,op:String,mut data:Value)->Res<Value>{
@@ -272,7 +272,7 @@ async fn vault_request(app:tauri::AppHandle,op:String,mut data:Value)->Res<Value
  _=>return Err("Unknown vault operation".into())}
  let value=vault_status(&s);drop(s);if op!="status"{let _=app.emit("mail-vault-changed",json!({"unlocked":value["unlocked"]}));}Ok(value)
  }).await.map_err(err).and_then(|r|r);
- if event!="status"{handle.state::<Backend>().diagnostics.record("vault",result.as_ref().map(|_|()).map_err(|_|"credential vault operation failed"),started.elapsed().as_millis());}result
+ if event=="status"{if result.as_ref().is_ok_and(|v|v["exists"].as_bool()==Some(true)&&v["touchReason"].as_str().is_some_and(|r|r.contains("-34018"))){handle.state::<Backend>().diagnostics.record("vault",Err("touch_id_missing_entitlement"),started.elapsed().as_millis());}}else{handle.state::<Backend>().diagnostics.record("vault",result.as_ref().map(|_|()).map_err(|e|if matches!(event.as_str(),"enableTouch"|"unlockTouch"|"disableTouch")&&e.contains("-34018"){"touch_id_missing_entitlement"}else{"credential vault operation failed"}),started.elapsed().as_millis());}result
 }
 #[tauri::command]
 async fn diagnostics_request(app:tauri::AppHandle,op:String,event:String)->Res<Value>{

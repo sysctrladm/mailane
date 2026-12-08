@@ -46,15 +46,22 @@ impl Vault {
  pub fn export(&self,path:&Path)->Res<()>{let mut f=read(&self.path)?;f.touch=false;if path==self.path||fs::canonicalize(path).ok().is_some_and(|p|fs::canonicalize(&self.path).ok()==Some(p)){return Err("Choose a separate backup location".into());}write(path,&f)}
  pub fn restore(&mut self,path:&Path,password:&str,required:&[String])->Res<()>{let backup=read(path)?;let opened=unlock_file(&backup,password)?;if required.iter().any(|id|!opened.secrets.0.contains_key(id)){return Err("Backup does not contain every current vault account; restore cancelled".into());}let previous=read(&self.path).ok();let had_unreadable=self.exists()&&previous.is_none();let f=fresh_file(password,&opened.secrets)?;let opened=unlock_file(&f,password)?;write(&self.path,&f)?;self.open=Some(opened);self.retire_touch(previous);if had_unreadable{self.warning=Some("The previous vault header was unreadable. Any old biometric item must be removed manually if present.".into());}Ok(())}
  pub fn reset(&mut self)->Res<()>{let previous=read(&self.path).ok();let had_unreadable=self.exists()&&previous.is_none();if self.exists(){fs::remove_file(&self.path).map_err(err)?;}self.lock();self.retire_touch(previous);if had_unreadable{self.warning=Some("The previous vault header was unreadable. Any old biometric item must be removed manually if present.".into());}Ok(())}
- pub fn enable_touch(&mut self,password:&str)->Res<()>{let mut f=read(&self.path)?;if !self.unlocked(){return Err("Unlock the vault first".into());}let o=unlock_file(&f,password)?;if f.touch{return Ok(());}native::remove(&f.id)?;native::enroll(&f.id,&o.key)?;let checked=native::retrieve(&f.id);if checked.as_ref().map_or(true,|k|&**k!=&*o.key){let _=native::remove(&f.id);return Err("Touch ID verification failed; use your master password".into());}f.touch=true;if let Err(e)=write(&self.path,&f){let _=native::remove(&f.id);return Err(e);}Ok(())}
- pub fn unlock_touch(&mut self)->Res<()>{let f=read(&self.path)?;if !f.touch{return Err("Touch ID is not enabled".into());}self.open=Some(decode(&f,native::retrieve(&f.id)?)?);Ok(())}
+ pub fn enable_touch(&mut self,password:&str)->Res<()>{let mut f=read(&self.path)?;if !self.unlocked(){return Err("Unlock the vault first".into());}let o=unlock_file(&f,password)?;if f.touch{return Ok(());}let availability=native::availability();if availability!=0{return Err(native::reason(availability));}native::remove(&f.id)?;native::enroll(&f.id,&o.key)?;let checked=match native::retrieve(&f.id){Ok(k)=>k,Err(e)=>{let _=native::remove(&f.id);return Err(e);}};if &*checked!=&*o.key{let _=native::remove(&f.id);return Err("Touch ID verification failed; use your master password".into());}f.touch=true;if let Err(e)=write(&self.path,&f){let _=native::remove(&f.id);return Err(e);}Ok(())}
+ pub fn unlock_touch(&mut self)->Res<()>{let f=read(&self.path)?;if !f.touch{return Err("Touch ID is not enabled".into());}let availability=native::availability();if availability!=0{return Err(native::reason(availability));}self.open=Some(decode(&f,native::retrieve(&f.id)?)?);Ok(())}
  pub fn disable_touch(&mut self)->Res<()>{let mut f=read(&self.path)?;if f.touch{native::remove(&f.id)?;f.touch=false;write(&self.path,&f)?;}Ok(())}
 }
 pub mod native {
  use super::*;use std::ffi::CString;
- extern "C" {fn mailane_touch_available()->i32;fn mailane_touch_put(id:*const std::ffi::c_char,key:*const u8)->i32;fn mailane_touch_get(id:*const std::ffi::c_char,key:*mut u8)->i32;fn mailane_touch_delete(id:*const std::ffi::c_char)->i32;fn mailane_lock_observe();fn mailane_lock_pending()->i32;fn mailane_idle_seconds()->f64;}
- fn status(code:i32)->Res<()>{if code==0{Ok(())}else{Err(format!("Touch ID unavailable or declined (macOS status {code}). Use your master password."))}}
- pub fn available()->bool{unsafe{mailane_touch_available()!=0}}
+ extern "C" {fn mailane_touch_status()->i32;fn mailane_touch_put(id:*const std::ffi::c_char,key:*const u8)->i32;fn mailane_touch_get(id:*const std::ffi::c_char,key:*mut u8)->i32;fn mailane_touch_delete(id:*const std::ffi::c_char)->i32;fn mailane_lock_observe();fn mailane_lock_pending()->i32;fn mailane_idle_seconds()->f64;}
+ pub fn reason(code:i32)->String{match code{
+ -34018=>"Touch ID requires a valid macOS signing entitlement (-34018). Use your master password.".into(),
+ -25291=>"Touch ID is currently unavailable or not configured on this Mac. Use your master password.".into(),
+ -128=>"Touch ID authentication was cancelled. Use your master password or try again.".into(),
+ -25293=>"Touch ID authentication failed. Use your master password or try again.".into(),
+ -25300=>"The biometric unlock item is missing. Use your master password and re-enroll Touch ID.".into(),
+ _=>format!("Touch ID operation failed (macOS status {code}). Use your master password.")}}
+ fn status(code:i32)->Res<()>{if code==0{Ok(())}else{Err(reason(code))}}
+ pub fn availability()->i32{unsafe{mailane_touch_status()}}
  pub fn enroll(id:&str,key:&[u8;32])->Res<()>{let id=CString::new(id).map_err(err)?;status(unsafe{mailane_touch_put(id.as_ptr(),key.as_ptr())})}
  pub fn retrieve(id:&str)->Res<Zeroizing<[u8;32]>>{let id=CString::new(id).map_err(err)?;let mut key=Zeroizing::new([0;32]);status(unsafe{mailane_touch_get(id.as_ptr(),key.as_mut_ptr())})?;Ok(key)}
  pub fn remove(id:&str)->Res<()>{let id=CString::new(id).map_err(err)?;status(unsafe{mailane_touch_delete(id.as_ptr())})}
@@ -63,3 +70,7 @@ pub mod native {
  pub fn idle()->f64{unsafe{mailane_idle_seconds()}}
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn roundtrip_lock_wrong_password_tamper_and_backup(){let dir=std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());fs::create_dir(&dir).unwrap();let path=dir.join("vault");let mut v=Vault::new(path.clone());let pw="long test passphrase";v.create(pw).unwrap();v.put("a",Some("secret-example")).unwrap();v.put("b",Some("other-secret")).unwrap();assert!(!String::from_utf8_lossy(&fs::read(&path).unwrap()).contains("secret-example"));v.lock();assert!(v.get("a").is_err());assert!(v.unlock("incorrect password").is_err());v.unlock(pw).unwrap();assert_eq!(&*v.get("a").unwrap(),"secret-example");v.put("a",None).unwrap();assert!(v.get("a").is_err());let backup=dir.join("backup");v.export(&backup).unwrap();assert!(v.restore(&backup,pw,&["a".into()]).is_err());v.change_password(pw,"new long password").unwrap();v.lock();assert!(v.unlock(pw).is_err());v.unlock("new long password").unwrap();let mut f=read(&path).unwrap();f.contents.cipher[0]^=1;write(&path,&f).unwrap();v.lock();assert!(v.unlock("new long password").is_err());v.restore(&backup,pw,&["b".into()]).unwrap();assert_eq!(&*v.get("b").unwrap(),"other-secret");fs::remove_dir_all(dir).unwrap();}}
+
+#[cfg(test)]
+#[test]
+fn touch_id_signing_error_is_distinct(){assert!(native::reason(-34018).contains("signing entitlement"));assert!(native::reason(-128).contains("cancelled"));assert!(native::reason(-25291).contains("not configured"));}

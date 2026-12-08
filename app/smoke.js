@@ -33,7 +33,8 @@
   click('#modal .modal-foot [aria-label="Cancel"]');
   stage='credential vault';
   const initialVault=await api.vault('status');assert(!initialVault.exists&&!initialVault.unlocked,'Unexpected vault at first launch');
-  settings('Credential Vault');assert(document.querySelector('[aria-label="Create Vault"]'),'Create Vault missing');assert([...document.querySelectorAll('select option')].some(o=>o.textContent==='Never'),'Never lock option missing');document.querySelector('#modal').close();
+  settings('Credential Vault');assert(document.querySelector('[aria-label="Create Vault"]'),'Create Vault missing');assert([...document.querySelectorAll('select option')].some(o=>o.textContent==='Never'),'Never lock option missing');
+  click('#modal [aria-label="Create Vault"]');assert(document.querySelector('#modal').classList.contains('vault-dialog'),'Compact vault dialog missing');assert(document.querySelector('#modal').getBoundingClientRect().width<=422,'Vault dialog too wide');assert(document.querySelector('#modal').getBoundingClientRect().height<380,'Vault dialog too tall');assert(getComputedStyle(document.querySelector('#modal .error')).display==='none','Empty error row takes space');click('#modal .modal-foot [aria-label="Cancel"]');assert(!document.querySelector('#modal').classList.contains('vault-dialog'),'Compact class leaked to Settings');document.querySelector('#modal').close();
   const smokePassword='local smoke test password';const createdVault=await api.vault('create',{password:smokePassword});assert(createdVault.exists&&createdVault.unlocked,'Vault creation failed');assert(!(await api.vault('lock')).unlocked,'Vault did not lock');assert((await api.vault('unlock',{password:smokePassword})).unlocked,'Password unlock failed');assert(!(await api.vault('reset',{confirm:'RESET'})).exists,'Vault reset failed');vaultState=await api.vault('status');
   // In-memory fixtures are enabled only in the native --smoke-test run; no real mail or Keychain access.
   stage='connected mailbox and settings';
@@ -42,7 +43,7 @@
   accounts=[{id:'demo',label:'Work',email:'work@example.invalid',signature:'<p>Work signature</p>',signatureReplies:true},{id:'other',label:'Personal',email:'personal@example.invalid'}];
   await switchAccount('demo');
   assert(document.querySelectorAll('.message').length===8,'Connected list failed');
-  assert(!document.querySelector('#sidebar').hidden,'Sidebar missing');
+  assert(!document.querySelector('#sidebar').hidden,'Sidebar missing');assert(!document.querySelector('#sidebar [aria-label="Credential Vault"],#sidebar [aria-label="Unlock Vault"]'),'Vault shortcut should not be in mailbox sidebar');
   const left=document.querySelector('#workspace').getBoundingClientRect(),right=document.querySelector('#reader').getBoundingClientRect();
   assert(Math.abs(left.top-right.top)<1&&Math.abs(left.bottom-right.bottom)<1,'Panel alignment failed');
   assert(right.width>left.width,'Default reader should be wider than list');
