@@ -1,7 +1,9 @@
 'use strict';
 function conversationCurrent(state){return conversation===state&&selected&&id(selected)===state.key&&accountId===state.accountId;}
 function conversationMembers(state,anchor){
- const merged=new Map();for(const m of [...state.headers,...state.loaded.values(),...rows]){const k=id(m);if(!state.removed.has(k))merged.set(k,{...merged.get(k),...m});}
+ const merged=new Map();for(const m of [...state.headers,...rows,...state.loaded.values()]){const k=id(m);if(!state.removed.has(k))merged.set(k,{...merged.get(k),...m});}
+ // Current list flags are authoritative; retain freshly loaded MIME bodies.
+ for(const row of rows){const value=merged.get(id(row));if(value){value.unread=row.unread;value.star=row.star;}}
  return relatedMessages(anchor,[...merged.values()]);
 }
 async function startConversation(anchor){

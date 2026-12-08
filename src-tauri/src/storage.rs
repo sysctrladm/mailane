@@ -78,6 +78,16 @@ pub fn backup_legacy(c: &Connection, dir: &std::path::Path) -> Res<()> {
     }
     Ok(())
 }
+// v0.5.2 made conversations the default. Older preferences cannot distinguish
+// that implicit default from an explicit choice; reset once on upgrade.
+fn normalize_message_view(c: &Connection, data: &mut Data) -> Res<()> {
+    if meta(c, "message_view_v054")?.is_none() {
+        data.prefs.group_conversations = false;
+        put(c, "prefs", &encode(&data.prefs)?)?;
+        put(c, "message_view_v054", "1")?;
+    }
+    Ok(())
+}
 pub fn open(c: &mut Connection) -> Res<Data> {
     c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;")
         .map_err(err)?;
@@ -89,7 +99,7 @@ pub fn open(c: &mut Connection) -> Res<Data> {
                 .query_row("SELECT data FROM state WHERE id=1", [], |r| r.get(0))
                 .optional()
                 .map_err(err)?;
-            let data = raw
+            let mut data = raw
                 .as_deref()
                 .map(parse::<Data>)
                 .transpose()?
@@ -97,6 +107,7 @@ pub fn open(c: &mut Connection) -> Res<Data> {
             persist(&tx, &Data::default(), &data)?;
             put(&tx, "prefs", &encode(&data.prefs)?)?;
             put(&tx, "schema", "1")?;
+            normalize_message_view(&tx, &mut data)?;
             tx.execute("DELETE FROM state WHERE id=1", [])
                 .map_err(err)?;
             tx.commit().map_err(err)?;
@@ -107,6 +118,7 @@ pub fn open(c: &mut Connection) -> Res<Data> {
             if let Some(p) = meta(&tx, "prefs")? {
                 data.prefs = parse(&p)?;
             }
+            normalize_message_view(&tx, &mut data)?;
             for (_, raw) in pairs(&tx, "SELECT id,data FROM accounts ORDER BY position")? {
                 data.accounts.push(parse(&raw)?);
             }
@@ -246,6 +258,22 @@ pub fn trim_bodies(data: &mut Data) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn message_view_upgrade_resets_once_and_preserves_later_choice() {
+        let mut c = Connection::open_in_memory().unwrap();
+        let old = open(&mut c).unwrap();
+        let mut next = old.clone();
+        next.prefs.group_conversations = true;
+        persist(&c, &old, &next).unwrap();
+        c.execute("DELETE FROM app_meta WHERE key='message_view_v054'", []).unwrap();
+        let migrated = open(&mut c).unwrap();
+        assert!(!migrated.prefs.group_conversations);
+        assert_eq!(meta(&c, "message_view_v054").unwrap().as_deref(), Some("1"));
+        let mut chosen = migrated.clone();
+        chosen.prefs.group_conversations = true;
+        persist(&c, &migrated, &chosen).unwrap();
+        assert!(open(&mut c).unwrap().prefs.group_conversations);
+    }
     #[test]
     fn migrate_and_update() {
         let mut c = Connection::open_in_memory().unwrap();

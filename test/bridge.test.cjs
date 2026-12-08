@@ -11,7 +11,7 @@ test('all UI calls map to Rust operations',async()=>{
  for(const [op,args,data] of cases){await api[op](...args);assert.equal(calls.at(-1),JSON.stringify(['mail_request',{op,data}]));}
 });
 test('IPC rejection is surfaced to UI',async()=>{const api=init(async()=>{throw 'Keychain unavailable';});await assert.rejects(api.state(),/Keychain unavailable/);});
-test('all frontend assets are present and no Electron references in package',()=>{const p=JSON.parse(fs.readFileSync('package.json'));assert.equal(p.version,'0.5.3');assert.ok(!JSON.stringify(p).includes('electron'));const html=fs.readFileSync('app/index.html','utf8');for(const m of html.matchAll(/(?:src|href)="([^"#]+)"/g)){if(m[1]!=='vendor/editor.js'||process.env.MAILANE_REQUIRE_EDITOR==='1')assert.ok(fs.existsSync('app/'+m[1]),m[1]);}});
+test('all frontend assets are present and no Electron references in package',()=>{const p=JSON.parse(fs.readFileSync('package.json'));assert.equal(p.version,'0.5.4');assert.ok(!JSON.stringify(p).includes('electron'));const html=fs.readFileSync('app/index.html','utf8');for(const m of html.matchAll(/(?:src|href)="([^"#]+)"/g)){if(m[1]!=='vendor/editor.js'||process.env.MAILANE_REQUIRE_EDITOR==='1')assert.ok(fs.existsSync('app/'+m[1]),m[1]);}});
 
 test('Unicode mail body and subject cross the IPC bridge unchanged',async()=>{const message={subject:'سلام / שלום',body:'مرحبا بالعالم\nEnglish 123\nשלום עולם\nاردو'};const api=init(async(cmd,args)=>{assert.equal(cmd,'mail_request');assert.deepEqual(JSON.parse(JSON.stringify(args.data.message)),message);return {accepted:['a@example.com'],rejected:[]};});await api.send('account',message);});
 

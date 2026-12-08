@@ -183,11 +183,10 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
         for (mid, raw) in pending {
             let active = {
                 let mut store = backend.store.lock().map_err(err)?;
-                store.enforce_vault_lock();
-                store
-                    .account(id)
-                    .is_ok_and(|latest| crate::same_endpoint(&a, &latest))
-                    && (a.credential_storage != "vault" || store.vault.unlocked())
+                store.check_mail_snapshot(&a, &password).is_ok()
+                    && store
+                        .account(id)
+                        .is_ok_and(|latest| crate::same_endpoint(&a, &latest))
             };
             if !active {
                 break;

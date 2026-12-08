@@ -1224,12 +1224,29 @@ pub fn save_sent(a: &Account, p: &str, id: &str, raw: &[u8]) -> Res<()> {
             .and_then(|v| v["path"].as_str())
             .ok_or("No Sent folder available")?;
         s.select(dest).map_err(err)?;
-        if !s
-            .uid_search(format!("UNDELETED HEADER Message-ID \"{id}\""))
-            .map_err(err)?
-            .is_empty()
-        {
-            return Ok(());
+        let matches = s.uid_search(format!("UNDELETED HEADER Message-ID \"{id}\""))
+            .map_err(err)?;
+        if matches.len() > 100 {
+            return Err("Sent-copy search returned too many matches".into());
+        }
+        if !matches.is_empty() {
+            let set = matches.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+            let headers = s.uid_fetch(set, "(UID FLAGS BODY.PEEK[HEADER])").map_err(err)?;
+            let mut checked = std::collections::HashSet::new();
+            for m in headers.iter() {
+                let Some(uid) = m.uid else { continue };
+                if !matches.contains(&uid) { continue; }
+                let Some(raw) = m.header() else { continue };
+                let Ok((h, _)) = mailparse::parse_headers(raw) else { continue };
+                checked.insert(uid);
+                if !m.flags().contains(&Flag::Deleted)
+                    && h.get_first_value("Message-ID").is_some_and(|v| v.trim() == id) {
+                    return Ok(());
+                }
+            }
+            if checked.len() != matches.len() {
+                return Err("Sent-copy search incomplete; will retry later".into());
+            }
         }
         s.append_with_flags(dest, raw, &[Flag::Seen]).map_err(err)
     })

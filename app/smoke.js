@@ -9,6 +9,7 @@
  try{
   for(let i=0;i<100&&document.body.classList.contains('starting');i++)await wait(100);
   assert(document.title==='Mailane','Wrong title');
+  assert((await window.mailAPI.state()).prefs.group_conversations===false,'Fresh install must use Normal View');
   assert(!document.querySelector('#welcome').hidden,'First launch did not open onboarding');
   assert(document.querySelectorAll('.message').length===0,'Unexpected sample messages');
   const logo=document.querySelector('#rail img.logo');await logo.decode();assert(logo.naturalWidth>0,'Logo failed to decode');

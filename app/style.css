@@ -338,3 +338,17 @@ input[type="password"]{font-family:-apple-system,BlinkMacSystemFont,system-ui,sa
 .message-row .message{flex:1;min-width:0;width:auto;border-bottom:0;padding-inline-start:4px;box-shadow:none}.message-row .message.selected{box-shadow:none}.message-row:has(.message.selected){background:var(--hover);box-shadow:inset 2px 0 var(--ink)}
 .message-row .thread-toggle,.message-row .thread-gutter{flex:0 0 24px;width:24px;align-self:stretch}.message-row .thread-toggle{border:0;border-radius:0;padding:0;min-height:0;color:var(--soft);background:transparent;display:grid;place-items:center}.message-row .thread-toggle:hover{background:var(--hover)}.message-row .thread-toggle svg{width:14px;height:14px}.message-row .thread-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}.message-row.thread-child .thread-gutter{border-inline-end:1px solid var(--line);margin-inline-end:5px}.message-row.thread-child .message{padding-inline-start:12px}.message-row .message-leading{margin-inline-start:0}
 .subject-line{display:flex;align-items:center;gap:6px;min-width:0}.subject-line .subject{flex:1;min-width:0}.thread-count{flex:none;font-size:10px;color:var(--soft);background:var(--hover);border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-variant-numeric:tabular-nums}
+
+/* v0.5.4: restrained focus and selection; align native toolbar groups. */
+:root{--selected:#edf0fb;--focus-ring:#415dce;--control-gap:8px;--panel-gap:16px}
+html[data-theme=dark]{--selected:#30364b;--focus-ring:#aab8ff}
+.message.selected,.message-row:has(.message.selected){background:var(--selected);box-shadow:inset 3px 0 var(--accent)}
+.message-row .message.selected{box-shadow:none;background:transparent}
+.message:focus-visible,.reader-tools button:focus-visible,.thread-toggle:focus-visible{outline:2px solid var(--focus-ring);outline-offset:-2px}
+.reader-tools>div{align-items:center;gap:2px;padding-block:4px}
+.reader-tools .reader-action-group{display:flex;align-items:center;gap:2px;flex-wrap:wrap}
+.reader-tools .reader-action-group+.reader-action-group{border-inline-start:1px solid var(--line);padding-inline-start:var(--control-gap);margin-inline-start:4px}
+.heading #count{line-height:1.35}.listhead{padding-block:6px;gap:var(--control-gap)}
+.reader-person{gap:12px}.image-permission{margin-block:var(--panel-gap);padding:12px;gap:12px}
+.conversation-card-heading{background:var(--card);padding:12px}.conversation-card-heading[aria-expanded=true]{border-bottom:1px solid var(--line);background:var(--hover)}
+.conversation-card-heading:hover{background:var(--hover)}
