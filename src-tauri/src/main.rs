@@ -214,10 +214,6 @@ impl Store{
             "cachedFolders"=>{let a=self.account(text(&v,"id"))?;Ok(self.data.folder_lists.get(&a.id).cloned().unwrap_or(Value::Null))},
             "cache"=>{let a=self.account(text(&v,"id"))?;let f=checked_folder(text(&v,"folder"))?;Ok(self.data.cache.get(&bucket(&a.id,f)).cloned().unwrap_or(Value::Null))},
             "ackNew"=>{let a=self.account(text(&v,"id"))?;let f=checked_folder(text(&v,"folder"))?;if let Some(c)=next.cache.get_mut(&bucket(&a.id,f)){c["newUids"]=json!([]);c["newCount"]=json!(0);}self.save(next)?;Ok(json!(true))},
-            "read"=>{let m=reference(v.clone())?;let a=self.account(&m.account_id)?;let data=mail::read(&a,&self.password(&a)?,&m)?;next.accounts=self.data.accounts.clone();Self::patch_row(&mut next,&v,data.clone(),false);self.save(next)?;Ok(data)},
-            "action"=>{let m=reference(v["message"].clone())?;let a=self.account(&m.account_id)?;let action=text(&v,"action");let moved=mail::action(&a,&self.password(&a)?,&m,action,text(&v,"destination"))?;let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};next.accounts=self.data.accounts.clone();Self::patch_row(&mut next,&v["message"],patch,matches!(action,"archive"|"trash"|"junk"|"move"));if let Some(dest)=moved{if let Some(c)=next.cache.get_mut(&bucket(&a.id,&dest)){c["syncedAt"]=Value::Null;}}self.save(next)?;Ok(json!(true))},
-            "attachment"=>{let m=reference(v["message"].clone())?;let a=self.account(&m.account_id)?;let index=v["index"].as_u64().ok_or("Invalid attachment")? as usize;let (name,mime,bytes)=mail::attachment(&a,&self.password(&a)?,&m,index)?;use base64::Engine;Ok(json!({"name":name,"mime":mime,"data":base64::engine::general_purpose::STANDARD.encode(bytes)}))},
-            "send"=>{let a=self.account(text(&v,"id"))?;mail::send(&a,&self.password(&a)?,&v["message"])},
             _=>Err("Unknown request".into())
         }
     }
@@ -240,6 +236,18 @@ async fn mail_request(app:tauri::AppHandle,op:String,data:Value)->Res<Value>{
             store.save(next)?;return Ok(json!({"folders":list,"path":new_path,"hiddenFolders":store.data.prefs.hidden_folders}));
         }
         if op=="folders"{if backend.smoke{return Err("Network disabled during smoke test".into());}let (a,p)={let mut store=backend.store.lock().map_err(err)?;let a=store.account(text(&data,"id"))?;let p=store.password(&a)?;(a,p)};let list=json!(mail::folders(&a,&p)?);let mut store=backend.store.lock().map_err(err)?;if !same_mailbox(&a,&store.account(&a.id)?){return Err("Account Changed".into());}let mut next=store.data.clone();next.folder_lists.insert(a.id,list.clone());store.save(next)?;return Ok(list);}
+        // Take a credential snapshot under the lock, then release it before blocking on IMAP/SMTP.
+        if matches!(op.as_str(),"read"|"action"|"attachment"|"send") {
+            if backend.smoke{return Err("Network disabled during smoke test".into());}
+            let (a,p,m)={let mut store=backend.store.lock().map_err(err)?;let m=if op=="send"{None}else{Some(reference(if op=="read"{data.clone()}else{data["message"].clone()})?)};let a=store.account(if let Some(ref m)=m{&m.account_id}else{text(&data,"id")})?;let p=store.password(&a).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;(a,p,m)};
+            if op=="send"{return mail::send(&a,&p,&data["message"]);}
+            let m=m.unwrap();
+            if op=="attachment"{let index=data["index"].as_u64().ok_or("Invalid attachment")? as usize;let (name,mime,bytes)=mail::attachment(&a,&p,&m,index)?;use base64::Engine;return Ok(json!({"name":name,"mime":mime,"data":base64::engine::general_purpose::STANDARD.encode(bytes)}));}
+            let (patch,moved,remove)=if op=="read"{(mail::read(&a,&p,&m)?,None,false)}else{let action=text(&data,"action");let moved=mail::action(&a,&p,&m,action,text(&data,"destination"))?;let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};(patch,moved,matches!(action,"archive"|"trash"|"junk"|"move"))};
+            let mut store=backend.store.lock().map_err(err)?;
+            if !same_mailbox(&a,&store.account(&a.id)?){return Err("Account Changed; Refresh Mail".into());}
+            let mut next=store.data.clone();Store::patch_row(&mut next,if op=="read"{&data}else{&data["message"]},patch.clone(),remove);if let Some(dest)=moved{if let Some(c)=next.cache.get_mut(&bucket(&a.id,&dest)){c["syncedAt"]=Value::Null;}}store.save(next)?;drop(store);if op=="action"{sync::badge(&app);return Ok(json!(true));}return Ok(patch);
+        }
         let mut store=if matches!(op.as_str(),"saveAccount"|"removeAccount") {backend.store.try_lock().map_err(|_|"Mailane is busy with another mail operation. Try again when it finishes.".to_string())?}else{backend.store.lock().map_err(|_|"Local store unavailable".to_string())?};
         let result=store.request(&op,data,backend.smoke);if op=="prefs"&&result.is_ok(){backend.diagnostics.configure(&store.data.prefs);}drop(store);
         if result.is_ok()&&!backend.smoke&&matches!(op.as_str(),"prefs"|"action"|"removeAccount"|"saveAccount"){sync::badge(&app);}
@@ -260,19 +268,33 @@ async fn vault_request(app:tauri::AppHandle,op:String,mut data:Value)->Res<Value
  let password=take(&mut data,"password");let new_password=take(&mut data,"newPassword");
  let chosen=if op=="export"{app.dialog().file().set_file_name("Mailane-Credentials.vault").blocking_save_file()}else if op=="import"{app.dialog().file().add_filter("Mailane Vault",&["vault"]).blocking_pick_file()}else{None};
  if matches!(op.as_str(),"export"|"import")&&chosen.is_none(){return Ok(json!({"cancelled":true}));}
+ if op=="sessionStatus"{let s=backend.store.lock().map_err(err)?;let a=s.account(text(&data,"id"))?;return Ok(json!({"ready":a.credential_storage=="session"&&s.session_passwords.contains_key(&a.id)}));}
+ if op=="sessionUnlock"{
+  if backend.smoke{return Err("Network disabled during smoke test".into());}
+  let a={let s=backend.store.lock().map_err(err)?;s.account(text(&data,"id"))?};
+  if a.credential_storage!="session"||password.is_empty()||password.len()>4096||control(&password){return Err("Invalid session credential".into());}
+  mail::verify(&a,&password)?;
+  let mut s=backend.store.lock().map_err(err)?;let latest=s.account(&a.id)?;if latest.credential_storage!="session"||!same_endpoint(&a,&latest){return Err("Account Changed; Try Again".into());}s.session_passwords.insert(a.id,password);return Ok(json!({"ready":true}));
+ }
+ if op=="cleanup"{
+  let (a,credential)={let mut s=backend.store.lock().map_err(err)?;s.enforce_vault_lock();let a=s.account(text(&data,"id"))?;if a.credential_storage!="vault"{return Err("Account does not use the vault".into());}let p=s.vault.get(&a.id)?;(a,p)};
+  mail::verify(&a,&credential)?;
+  let mut s=backend.store.lock().map_err(err)?;s.enforce_vault_lock();let latest=s.account(&a.id)?;if latest.credential_storage!="vault"||!same_endpoint(&a,&latest)||latest.credential_active!=a.credential_active||latest.credential_aliases!=a.credential_aliases||s.vault.get(&a.id)?.as_str()!=credential.as_str(){return Err("Account Changed or Vault Locked; Try Again".into());}
+  clear_credential(&latest)?;let mut next=s.data.clone();let account=next.accounts.iter_mut().find(|x|x.id==a.id).ok_or("Account not found")?;account.credential_aliases.clear();account.credential_active=None;s.save(next)?;return Ok(vault_status(&s));
+ }
  let mut s=backend.store.lock().map_err(err)?;
  s.enforce_vault_lock();
  match op.as_str(){
- "status"=>{},"create"=>s.vault.create(&password)?,"unlock"=>s.vault.unlock(&password)?,"lock"=>s.vault.lock(),"unlockTouch"=>s.vault.unlock_touch()?,"enableTouch"=>s.vault.enable_touch(&password)?,"disableTouch"=>s.vault.disable_touch()?,"changePassword"=>s.vault.change_password(&password,&new_password)?,
+ "status"=>{},"create"=>s.vault.create(&password)?,"unlock"=>s.vault.unlock(&password)?,"lock"=>s.vault.lock(),"unlockTouch"=>s.vault.unlock_touch()?,"enableTouch"=>s.vault.enable_touch(&password)?,"disableTouch"=>s.vault.disable_touch(&password)?,"changePassword"=>s.vault.change_password(&password,&new_password)?,
  "export"=>s.vault.export(&chosen.unwrap().into_path().map_err(err)?)?,
  "import"=>{let required=s.data.accounts.iter().filter(|a|a.credential_storage=="vault").map(|a|a.id.clone()).collect::<Vec<_>>();s.vault.restore(&chosen.unwrap().into_path().map_err(err)?,&password,&required)?;},
  "reset"=>{if text(&data,"confirm")!="RESET"{return Err("Type RESET to confirm".into());}s.vault.reset()?;},
  "migrate"=>{let a=s.account(text(&data,"id"))?;if a.credential_storage!="keychain"{return Err("Account does not use Keychain".into());}if !s.vault.unlocked(){return Err("Unlock the vault first".into());}let p=if password.is_empty(){let (_,p)=read_credential(&a).map_err(|_|"Keychain access declined; enter the mail password instead".to_string())?;Zeroizing::new(String::from_utf8(p.to_vec()).map_err(|_|"Invalid credential".to_string())?)}else{mail::verify(&a,&password)?;password.clone()};let previous=s.vault.get(&a.id).ok();s.vault.put(&a.id,Some(&p))?;let mut next=s.data.clone();let account=next.accounts.iter_mut().find(|x|x.id==a.id).ok_or("Account not found")?;account.credential_storage="vault".into();account.credential_aliases=credential_services(&a);if let Err(e)=s.save(next){let _=s.vault.put(&a.id,previous.as_deref().map(String::as_str));return Err(e);}s.session_passwords.remove(&a.id);},
- "cleanup"=>{let a=s.account(text(&data,"id"))?;if a.credential_storage!="vault"||!s.vault.contains(&a.id){return Err("Verify the account in the unlocked vault before clearing Keychain".into());}clear_credential(&a)?;let mut next=s.data.clone();let a=next.accounts.iter_mut().find(|a|a.id==text(&data,"id")).ok_or("Account not found")?;a.credential_aliases.clear();a.credential_active=None;s.save(next)?;},
+
  _=>return Err("Unknown vault operation".into())}
- let value=vault_status(&s);drop(s);if op!="status"{let _=app.emit("mail-vault-changed",json!({"unlocked":value["unlocked"]}));}Ok(value)
+ s.enforce_vault_lock();let value=vault_status(&s);drop(s);if op!="status"{let _=app.emit("mail-vault-changed",json!({"unlocked":value["unlocked"]}));}Ok(value)
  }).await.map_err(err).and_then(|r|r);
- if event=="status"{if result.as_ref().is_ok_and(|v|v["exists"].as_bool()==Some(true)&&v["touchReason"].as_str().is_some_and(|r|r.contains("-34018"))){handle.state::<Backend>().diagnostics.record("vault",Err("touch_id_missing_entitlement"),started.elapsed().as_millis());}}else{handle.state::<Backend>().diagnostics.record("vault",result.as_ref().map(|_|()).map_err(|e|if matches!(event.as_str(),"enableTouch"|"unlockTouch"|"disableTouch")&&e.contains("-34018"){"touch_id_missing_entitlement"}else{"credential vault operation failed"}),started.elapsed().as_millis());}result
+ if !matches!(event.as_str(),"status"|"sessionStatus"){handle.state::<Backend>().diagnostics.record("vault",result.as_ref().map(|_|()).map_err(|e|if matches!(event.as_str(),"enableTouch"|"unlockTouch"|"disableTouch")&&e.contains("-34018"){"touch_id_missing_entitlement"}else{"credential vault operation failed"}),started.elapsed().as_millis());}result
 }
 #[tauri::command]
 async fn diagnostics_request(app:tauri::AppHandle,op:String,event:String)->Res<Value>{

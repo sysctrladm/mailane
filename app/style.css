@@ -101,7 +101,7 @@ button,.field input,.field select,.setting select{min-height:36px;border-radius:
 
 /* Mailane 0.2.6: offline, script-specific typography and Tiptap toolbar. */
 @font-face{font-family:'Vazirmatn';src:url('vendor/vazirmatn-arabic.woff2') format('woff2');font-style:normal;font-weight:100 900;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+0870-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200D}
-.rich-editor,.rich-mail,.bodytext.bidi-text,.signature-content,.forward-quote,.subject[dir],.preview[dir],.message-title[dir],.field input[dir]{font-family:'Vazirmatn',-apple-system,BlinkMacSystemFont,'Geeza Pro',Tahoma,Arial,sans-serif;letter-spacing:normal}
+.rich-editor,.rich-mail,.bodytext.bidi-text,.signature-content,.forward-quote,.subject[dir],.preview[dir],.message-title[dir],.field input[dir]:not([type="password"]){font-family:'Vazirmatn',-apple-system,BlinkMacSystemFont,'Geeza Pro',Tahoma,Arial,sans-serif;letter-spacing:normal}
 .rich-wrap{border-radius:11px;overflow:hidden;background:var(--card);isolation:isolate}
 .format-bar{padding:8px;gap:4px 5px;align-items:center;background:var(--bg);border-bottom:1px solid var(--line)}
 .format-group{display:flex;gap:2px;align-items:center;flex-wrap:wrap;padding:1px 6px 1px 0;border-right:1px solid var(--line);min-width:0}
@@ -268,3 +268,6 @@ html[data-theme=dark] #modal .popover-choice[aria-pressed=true]{color:#19191b}
 .account-vault-dialog .account-vault-footer{padding:12px 18px}
 .account-vault-dialog .account-vault-touch{margin:0}
 .settings-tab svg{width:15px;height:15px;flex:none}
+
+/* Native WebKit password masking must not inherit Persian/custom font glyphs. */
+input[type="password"]{font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:normal;font-variant:normal;direction:ltr;text-align:left;}
