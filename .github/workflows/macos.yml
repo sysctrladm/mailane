@@ -1,5 +1,5 @@
 name: Build macOS
-run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.4.6 - Fixed settings layout and inline Touch ID unlock' }}
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.5.0 - Stability, performance and security' }}
 on:
   push:
     branches: [main]
@@ -14,9 +14,10 @@ jobs:
     timeout-minutes: 45
     outputs:
       version: ${{ steps.version.outputs.version }}
+      release_ready: ${{ steps.version.outputs.release_ready }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
       - name: Verify release version
@@ -30,10 +31,12 @@ jobs:
           test "$VERSION" = "$(sed -n 's/^version = "\([^"]*\)"$/\1/p' src-tauri/Cargo.toml | head -n 1)"
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "$GITHUB_REF_NAME" = "v$VERSION"; fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # Review candidate: hold publishing until remaining audit items and native tests are complete.
+          if [[ -f build/RELEASE-HOLD ]]; then echo "release_ready=false" >> "$GITHUB_OUTPUT"; else echo "release_ready=true" >> "$GITHUB_OUTPUT"; fi
       - name: Prepare Rust (runner only)
         run: |
-          rustup update stable
-          rustup default stable
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
+          rustup default 1.95.0
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Install build tools (runner only)
         run: |
@@ -46,6 +49,11 @@ jobs:
           npm run build:editor
           # Resolve newly added dependencies without updating unrelated locked versions.
           cargo metadata --format-version 1 --manifest-path src-tauri/Cargo.toml > /dev/null
+      - name: Dependency and lint reports (review before release)
+        run: |
+          npm audit --audit-level=high || echo '::warning::npm audit reported issues or could not complete'
+          cargo fmt --manifest-path src-tauri/Cargo.toml --check || echo '::warning::Rust formatting requires cleanup'
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets || echo '::warning::Clippy requires review'
       - run: npm run check
       - run: npm test
         env:
@@ -101,18 +109,18 @@ jobs:
           echo "Universal DMG: $MB MB" | tee "$GITHUB_STEP_SUMMARY"
           if [[ "$BYTES" -gt 8000000 ]]; then echo "::warning::DMG exceeds 8 MB target ($MB MB)"; fi
           (cd release && shasum -a 256 *.dmg > SHA256SUMS.txt)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Mailane-v${{ steps.version.outputs.version }}-universal
           path: release/*.dmg
           if-no-files-found: error
           compression-level: 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Mailane-v${{ steps.version.outputs.version }}-checksums
           path: release/SHA256SUMS.txt
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: dependency-lockfiles
           path: |
@@ -124,7 +132,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: Mailane-v${{ needs.build.outputs.version }}-universal
           path: downloads
@@ -142,7 +150,7 @@ jobs:
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Contents/Info.plist")
           "$APP/Contents/MacOS/$EXEC" --smoke-test
   release:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: needs.build.outputs.release_ready == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: [build, intel-test]
     runs-on: ubuntu-latest
     permissions:
@@ -151,10 +159,10 @@ jobs:
       group: mailane-release-${{ needs.build.outputs.version }}
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: Mailane-v${{ needs.build.outputs.version }}-*
           merge-multiple: true

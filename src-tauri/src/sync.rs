@@ -49,6 +49,7 @@ pub fn run(app:&tauri::AppHandle,id:&str,folder:&str)->Res<Value>{
     let _guard=Flight{set:&backend.sync_active,key:k.clone()};
     let (a,password,old)={let mut store=backend.store.lock().map_err(err)?;let a=store.account(id)?;let password=store.password(&a)?;let old=store.data.cache.get(&k).cloned().unwrap_or(Value::Null);(a,password,old)};
     let _=app.emit("mail-sync-start",json!({"accountId":id,"folder":folder}));
+    if folder=="INBOX"{let pending={let store=backend.store.lock().map_err(err)?;crate::delivery::pending(&store.db,id,&crate::delivery::endpoint(&a))?};for (mid,raw) in pending{let active={let mut store=backend.store.lock().map_err(err)?;store.enforce_vault_lock();store.account(id).is_ok_and(|latest|crate::same_endpoint(&a,&latest))&&(a.credential_storage!="vault"||store.vault.unlocked())};if !active{break;}let result=mail::save_sent(&a,&password,&mid,&raw);backend.diagnostics.record("sent_copy",result.as_ref().map(|_|()).map_err(|e|e.as_str()),0);if result.is_ok(){let store=backend.store.lock().map_err(err)?;crate::delivery::finish(&store.db,&mid,"copied")?;}}}
     let (mut fresh,unseen)=mail::incremental(&a,&password,folder,&old)?;
     let arrived=track_new(&old,&mut fresh,&unseen);fresh["syncedAt"]=json!(now());
     let prefs={let mut store=backend.store.lock().map_err(err)?;let latest=store.account(id)?;if !same_mailbox(&a,&latest)||store.data.cache.get(&k).unwrap_or(&Value::Null)!=&old{return Err("Mailbox Changed During Sync; Retry".into());}
@@ -57,26 +58,15 @@ pub fn run(app:&tauri::AppHandle,id:&str,folder:&str)->Res<Value>{
     let _=app.emit("mail-sync-updated",json!({"accountId":id,"folder":folder}));Ok(fresh)
 }
 pub fn start(app:tauri::AppHandle){
-    std::thread::spawn(move||{
-        let mut attempted:HashMap<String,(u64,u64)>=HashMap::new();
-        loop{
-            let backend=app.state::<Backend>();
-            let snapshot=backend.store.try_lock().ok().map(|s|(s.data.accounts.iter().filter(|a|match a.credential_storage.as_str(){"vault"=>s.vault.contains(&a.id),"session"=>s.session_passwords.contains_key(&a.id),_=>true}).map(|a|a.id.clone()).collect::<Vec<_>>(),s.data.prefs.clone(),s.data.accounts.iter().filter_map(|a|s.data.cache.get(&bucket(&a.id,"INBOX")).and_then(|c|c["syncedAt"].as_u64()).map(|t|(a.id.clone(),t))).collect::<HashMap<_,_>>()));
-            if let Some((accounts,prefs,synced))=snapshot{
-                attempted.retain(|id,_|accounts.contains(id));
-                let focused=app.get_webview_window("main").and_then(|w|w.is_focused().ok()).unwrap_or(false);
-                if prefs.auto_sync&&(prefs.background_sync||focused){for id in accounts{
-                    let last=synced.get(&id).copied().unwrap_or(0);let (next,delay)=attempted.get(&id).copied().unwrap_or((0,0));let t=now();
-                    if t<next||t.saturating_sub(last)<prefs.sync_minutes*60{continue;}
-                    // Each account has an independent retry schedule and no overlapping poll.
-                    attempted.insert(id.clone(),(t+prefs.sync_minutes*60,delay));
-                    let handle=app.clone();let account=id.clone();
-                    // Run sequentially to bound the number of simultaneous IMAP connections.
-                    let start=std::time::Instant::now();let result=run(&handle,&account,"INBOX");backend.diagnostics.record("background_sync",result.as_ref().map(|_|()).map_err(|e|e.as_str()),start.elapsed().as_millis());match result {Ok(_)=>{attempted.insert(id,(now()+prefs.sync_minutes*60,0));},Err(e)=>{let d=if delay==0{30}else{(delay*2).min(900)};attempted.insert(id.clone(),(now()+d,d));if e!="Sync Already Running"{let _=handle.emit("mail-sync-error",json!({"accountId":id,"folder":"INBOX","error":e}));}}}
-                }}
-            }
-            std::thread::sleep(Duration::from_secs(5));
-        }
-    });
+ std::thread::spawn(move||{
+  let mut attempted:HashMap<String,(u64,u64)>=HashMap::new();let mut running=HashSet::new();let (tx,rx)=std::sync::mpsc::channel::<(String,String,bool)>();
+  loop{
+   while let Ok((id,k,success))=rx.try_recv(){running.remove(&id);let (_,delay)=attempted.get(&k).copied().unwrap_or((0,0));let d=if success{0}else{if delay==0{30}else{(delay*2).min(900)}};attempted.insert(k,(now()+d,d));}
+   let backend=app.state::<Backend>();
+   let snapshot=backend.store.try_lock().ok().map(|s|{let mut jobs=Vec::new();for a in &s.data.accounts{if !match a.credential_storage.as_str(){"vault"=>s.vault.contains(&a.id),"session"=>s.session_passwords.contains_key(&a.id),_=>true}{continue;}let mut folders=vec!["INBOX".to_owned()];if let Some(fs)=s.data.folder_lists.get(&a.id).and_then(Value::as_array){for f in fs{let path=text(f,"path");if !path.is_empty()&&!path.eq_ignore_ascii_case("INBOX")&&matches!(text(f,"specialUse"),"\\Sent"|"\\Archive"|"\\Junk"|"\\Trash"){folders.push(path.to_owned());}}}for f in folders{let k=bucket(&a.id,&f);let last=s.data.cache.get(&k).and_then(|c|c["syncedAt"].as_u64()).unwrap_or(0);jobs.push((a.id.clone(),f,k,last));}}(jobs,s.data.prefs.clone())});
+   if let Some((jobs,prefs))=snapshot{attempted.retain(|k,_|jobs.iter().any(|j|&j.2==k));let focused=app.get_webview_window("main").and_then(|w|w.is_focused().ok()).unwrap_or(false);if prefs.auto_sync&&(prefs.background_sync||focused){for (id,folder,k,last) in jobs{if running.len()>=3{break;}let interval=if folder=="INBOX"{prefs.sync_minutes*60}else{(prefs.sync_minutes*60).max(600)};let (next,_)=attempted.get(&k).copied().unwrap_or((0,0));if running.contains(&id)||now()<next||now().saturating_sub(last)<interval{continue;}running.insert(id.clone());let handle=app.clone();let done=tx.clone();std::thread::spawn(move||{let start=std::time::Instant::now();let result=run(&handle,&id,&folder);handle.state::<Backend>().diagnostics.record("background_sync",result.as_ref().map(|_|()).map_err(|e|e.as_str()),start.elapsed().as_millis());if let Err(e)=&result{if e!="Sync Already Running"{let _=handle.emit("mail-sync-error",json!({"accountId":id,"folder":folder,"error":e}));}}let _=done.send((id,k,result.is_ok()));});}}}
+   std::thread::sleep(Duration::from_secs(5));
+  }
+ });
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn baseline_reset_and_duplicate_detection(){let mut f=json!({"uidValidity":"1","highWater":9});assert!(track_new(&Value::Null,&mut f,&HashSet::from([8,9])).is_empty());let old=f;let mut f=json!({"uidValidity":"1","highWater":11});assert_eq!(track_new(&old,&mut f,&HashSet::from([9,10,11])),vec![10,11]);let old=f;let mut f=json!({"uidValidity":"1","highWater":11});assert!(track_new(&old,&mut f,&HashSet::from([11])).is_empty());assert_eq!(f["newCount"],1);let old=f;let mut f=json!({"uidValidity":"2","highWater":99});assert!(track_new(&old,&mut f,&HashSet::from([99])).is_empty());assert_eq!(f["newCount"],0);}}

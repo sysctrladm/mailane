@@ -1,0 +1,6 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {mergeMessagePage,reconcileMessageRows}=require('../app/mail-list.js');
+const m=(uid,folder='INBOX',uidValidity='1',accountId='a')=>({uid,folder,uidValidity,accountId});
+test('history pages deduplicate by complete IMAP identity and preserve existing object',()=>{const first={...m(2),body:'cached'}, next=m(1);const result=mergeMessagePage([first],[m(2),next,m(2,'Sent'),m(2,'INBOX','2'),m(2,'INBOX','1','b')]);assert.equal(result.length,5);assert.equal(result[0],first);assert.equal(result[1],next);});
+test('row reconciliation retains existing nodes and removes only obsolete rows',()=>{let removals=0,moves=0;const c={children:[],insertBefore(n,b){const i=this.children.indexOf(n);if(i>=0)this.children.splice(i,1);const j=this.children.indexOf(b);this.children.splice(j<0?this.children.length:j,0,n);moves++;}};const make=()=>({remove(){c.children.splice(c.children.indexOf(this),1);removals++;}});const a=make(),b=make(),d=make();c.children=[a,b,d];reconcileMessageRows(c,[a,b]);assert.deepEqual(c.children,[a,b]);assert.equal(removals,1);assert.equal(moves,0);reconcileMessageRows(c,[b,a,d]);assert.deepEqual(c.children,[b,a,d]);assert.equal(moves,2);});

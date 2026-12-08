@@ -33,7 +33,7 @@ impl DraftStore {
                 Ok(json!(true))
             },
             "draftGet"=>{let raw:Option<String>=self.0.query_row("SELECT data FROM drafts WHERE id=?1 AND account=?2",params![id,account],|r|r.get(0)).optional().map_err(err)?;serde_json::from_str(&raw.ok_or("Draft no longer exists")?).map_err(err)},
-            "draftDelete"=>{self.0.execute("DELETE FROM drafts WHERE id=?1",[id]).map_err(err)?;Ok(json!(true))},
+            "draftDelete"=>{self.0.execute("DELETE FROM drafts WHERE id=?1 AND account=?2",params![id,account]).map_err(err)?;Ok(json!(true))},
             _=>Err("Unknown draft operation".into())
         }
     }

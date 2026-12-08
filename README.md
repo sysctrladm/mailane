@@ -1,28 +1,33 @@
-# Mailane 0.4.6
+# Mailane 0.5.0
 
 Lightweight macOS email using Tauri, Rust, native WebKit, SQLite and a local encrypted credential vault (with optional macOS Keychain). No bundled Chromium, Node.js or Electron. Build output is one universal DMG for Intel and Apple Silicon, with an internal CI checksum file. The target download size is 8 MB; the actual size is reported by CI and may be higher.
 
-## Update (Git only)
+## Review candidate — not a production release
 
-Save `mailane-v045-update.patch` to Downloads. From the v0.4.1 update, commit or back up any other changes, then:
+This v0.5.0 snapshot is an incomplete implementation of the full audit. See `AUDIT-v050.md` for the remaining scope and mandatory native tests. Do not install over a production profile or merge into main. The release workflow deliberately holds public publishing for this candidate.
+
+## Review update (Git only)
+
+Extract `mailane-v050-update.patch` from the update ZIP into Downloads. Starting from the distributed v0.4.6 source, with a clean working tree:
 
 ```sh
 git switch main
 git pull --ff-only origin main
-git apply --check ~/Downloads/mailane-v045-update.patch
-git apply ~/Downloads/mailane-v045-update.patch
+git switch -c mailane-v050-review
+git apply --check ~/Downloads/mailane-v050-update.patch
+git apply ~/Downloads/mailane-v050-update.patch
 git add -A
-git commit -m "Mailane v0.4.6 - Fixed settings layout and inline Touch ID unlock"
-git push origin main
+git commit -m "Mailane v0.5.0 - Stability, performance and security"
+git push -u origin mailane-v050-review
 ```
 
-Stop if the compatibility check fails. Do not force the patch or overwrite your `.git` directory. GitHub Actions installs all compilation and DMG tools remotely; no additional software is needed locally.
+Open a draft pull request to run GitHub Actions. Stop if the compatibility check fails. Do not force the patch. The candidate must not be merged until the audit and native validation are complete.
 
 ## Build and install
 
-Releases → Mailane v0.4.6 (or Actions → successful run → `Mailane-v0.4.6-universal`). GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.4.6-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
+Releases → Mailane v0.5.0 (or Actions → successful run → `Mailane-v0.5.0-universal`). GitHub wraps artifacts in a ZIP for delivery; extract it to get `Mailane-0.5.0-universal.dmg`. Open it and drag Mailane to Applications. The disk image uses a custom grey-arrow background, Finder icon positions and a native Applications symlink via `dmgbuild` on CI, rather than relying on interactive Finder scripting. Native tests and packaging checks must pass on both Mac architectures before tagging.
 
-Successful pushes to `main` (or manual runs on `main`) automatically publish the version after both native architecture tests and DMG verification succeed. The release job verifies the checksum and tags the tested commit without forcing any existing tag. Published versions are skipped, not overwritten. A conflicting unpublished tag or existing draft release requires manual review. An outdated build is skipped if `main` has advanced. Pull requests and tag-triggered builds only test/package. No personal access token is needed; the repository must permit the release job's `contents: write` token and tag creation.
+After the candidate release hold is removed, successful pushes to `main` (or manual runs on `main`) automatically publish the version after both native architecture tests and DMG verification succeed. The release job verifies the checksum and tags the tested commit without forcing any existing tag. Published versions are skipped, not overwritten. A conflicting unpublished tag or existing draft release requires manual review. An outdated build is skipped if `main` has advanced. Pull requests and tag-triggered builds only test/package. No personal access token is needed; the repository must permit the release job's `contents: write` token and tag creation.
 
 Download the `dependency-lockfiles` artifact, copy `package-lock.json` into the root and `Cargo.lock` into `src-tauri/`, and commit them if changed. Same-version commits will not replace a published release; increment the version to distribute changes. The GitHub release contains only the universal DMG as an uploaded asset (GitHub also provides source archives). It is ad-hoc signed, not notarised. Do not disable Gatekeeper globally. Minimum macOS version is configured as 12.0; actual older OS support is not yet verified.
 

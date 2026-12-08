@@ -11,7 +11,8 @@ fn connect(a: &Account, password: &str) -> Res<Session> {
     let tls = TlsConnector::builder().min_protocol_version(Some(native_tls::Protocol::Tlsv12)).build().map_err(err)?;
     let addrs = (a.imap_host.as_str(), a.imap_port).to_socket_addrs().map_err(err)?;
     let mut stream = None;
-    for addr in addrs { if let Ok(s) = TcpStream::connect_timeout(&addr, Duration::from_secs(10)) { stream = Some(s); break; } }
+    let deadline=std::time::Instant::now()+Duration::from_secs(10);
+    for addr in addrs { let remaining=deadline.saturating_duration_since(std::time::Instant::now());if remaining.is_zero(){break;}if let Ok(s) = TcpStream::connect_timeout(&addr, remaining) { stream = Some(s); break; } }
     let stream = stream.ok_or("IMAP connection failed")?;
     stream.set_read_timeout(Some(Duration::from_secs(30))).map_err(err)?;
     stream.set_write_timeout(Some(Duration::from_secs(30))).map_err(err)?;
@@ -51,7 +52,7 @@ pub fn verify(a:&Account,p:&str)->Res<()> {
         return Err("A previous connection test is still winding down. Wait briefly and try again; if it persists, restart Mailane.".into());
     }
     let guard = VerifyGuard;
-    let a=a.clone();let p=p.to_owned();let stage=Arc::new(AtomicBool::new(false));let worker_stage=stage.clone();
+    let a=a.clone();let p=zeroize::Zeroizing::new(p.to_owned());let stage=Arc::new(AtomicBool::new(false));let worker_stage=stage.clone();
     let (tx,rx)=mpsc::channel();
     let started=std::time::Instant::now();
     std::thread::Builder::new().name("mailane-account-check".into()).spawn(move || {
@@ -150,6 +151,16 @@ pub fn incremental(a:&Account,p:&str,folder:&str,old:&Value)->Res<(Value,std::co
     let mut rows:Vec<_>=rows.into_iter().map(|(uid,mut r)|{r["unread"]=json!(unseen.contains(&uid));r["star"]=json!(flagged.contains(&uid));r}).collect();rows.sort_by_key(|r|std::cmp::Reverse(r["uid"].as_u64().unwrap_or(0)));
     Ok((json!({"total":all.len(),"unread":unseen.len(),"uidValidity":validity,"highWater":high,"rows":rows}),unseen.into_iter().map(u64::from).collect()))
 })}
+// Fetch a bounded server page, without altering the background cache or notification baseline.
+pub fn page(a:&Account,p:&str,folder:&str,before:u32,expected:&str,query:&str,filter:&str)->Res<Value>{with_session(a,p,|s|{
+ let b=s.select(folder).map_err(err)?;let validity=b.uid_validity.ok_or("Server did not report UIDVALIDITY")?.to_string();
+ if !expected.is_empty()&&expected!=validity{return Err("Mailbox Changed; Return to Latest Messages".into());}
+ let mut criteria=String::from("UNDELETED");if filter=="unread"{criteria.push_str(" UNSEEN");}else if filter=="starred"{criteria.push_str(" FLAGGED");}
+ if !query.is_empty(){if query.len()>512||query.chars().any(char::is_control){return Err("Invalid Search Text".into());}let escaped=query.replace('\\',"\\\\").replace('"',"\\\"");criteria.push_str(&format!(" TEXT \"{}\"",escaped));if !query.is_ascii(){criteria=format!("CHARSET UTF-8 {criteria}");}}
+ let mut uids:Vec<u32>=s.uid_search(&criteria).map_err(|_|"Server Search or Mailbox Listing Failed".to_string())?.into_iter().filter(|u|before==0||*u<before).collect();uids.sort_unstable_by(|a,b|b.cmp(a));let more=uids.len()>150;uids.truncate(150);let cursor=uids.last().copied().unwrap_or(0);let mut rows=Vec::new();
+ for chunk in uids.chunks(100){let set=chunk.iter().map(u32::to_string).collect::<Vec<_>>().join(",");let messages=s.uid_fetch(set,"(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])").map_err(err)?;for m in messages.iter(){let Some(uid)=m.uid else{continue};if !chunk.contains(&uid)||m.flags().contains(&Flag::Deleted){continue;}let (h,_)=mailparse::parse_headers(m.header().unwrap_or(b"\r\n")).unwrap_or_default();let (name,email)=address(&h,"From");rows.push(json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":h.get_first_value("Subject").unwrap_or_else(||"(No Subject)".into()),"date":m.internal_date().map(|d|d.to_rfc3339()).unwrap_or_default(),"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default(),"unread":!m.flags().contains(&Flag::Seen),"star":m.flags().contains(&Flag::Flagged)}));}}
+ rows.sort_by_key(|r|std::cmp::Reverse(r["uid"].as_u64().unwrap_or(0)));Ok(json!({"rows":rows,"uidValidity":validity,"nextCursor":if more{cursor}else{0}}))
+})}
 fn select_ref(s:&mut Session,m:&MessageRef)->Res<()> {
     let b=s.select(&m.folder).map_err(err)?;
     if b.uid_validity.map(|v|v.to_string()).as_deref()!=Some(m.uid_validity.as_str()){return Err("Mailbox changed. Refresh before trying again.".into());} Ok(())
@@ -193,7 +204,10 @@ pub fn attachment(a:&Account,p:&str,m:&MessageRef,index:usize)->Res<(String,Stri
     let raw=fetch_raw(s,m)?;let parsed=mailparse::parse_mail(&raw).map_err(err)?;let mut files=vec![];collect_parts(&parsed,&mut vec![],&mut vec![],&mut files,0);
     let part=files.get(index).ok_or("Attachment not found")?;let bytes=part.get_body_raw().map_err(err)?;if bytes.len()>16*1024*1024{return Err("Attachment exceeds 16 MB limit".into());}Ok((file_name(part,index),part.ctype.mimetype.clone(),bytes))
 })}
-pub fn action(a:&Account,p:&str,m:&MessageRef,action:&str,destination:&str)->Res<Option<String>>{with_session(a,p,|s|{
+pub fn action(a:&Account,p:&str,m:&MessageRef,action:&str,destination:&str)->Res<Option<String>>{with_session(a,p,|s|action_session(s,m,action,destination))}
+fn action_session(s:&mut Session,m:&MessageRef,action:&str,destination:&str)->Res<Option<String>>{
+    if action=="permanentDelete"{let folders=list(s)?;if !folders.iter().any(|f|f["path"]==m.folder&&f["specialUse"]=="\\Trash"){return Err("Permanent deletion is only available inside Trash".into());}if !s.capabilities().map_err(err)?.has_str("UIDPLUS"){return Err("Server does not support safe UID-specific deletion".into());}select_ref(s,m)?;let uid=m.uid.to_string();s.uid_store(&uid,"+FLAGS.SILENT (\\Deleted)").map_err(err)?;s.uid_expunge(&uid).map_err(|_|"Permanent deletion not confirmed; refresh before retrying".to_string())?;return Ok(None);}
+
     let dest=if matches!(action,"archive"|"trash"|"junk"|"move") {let fs=list(s)?;let role=match action{"archive"=>"\\Archive","trash"=>"\\Trash","junk"=>"\\Junk",_=>""};fs.iter().find(|v|if action=="move"{v["path"]==destination&&v["specialUse"].as_str().unwrap_or("").is_empty()&&!destination.eq_ignore_ascii_case("INBOX")}else{v["specialUse"]==role}).or_else(||if action=="archive"{fs.iter().find(|v|v["specialUse"]=="\\All")}else{None}).and_then(|v|v["path"].as_str()).map(str::to_owned)}else{None};
     select_ref(s,m)?; let uid=m.uid.to_string();
     let flag=match action{"read"=>"+FLAGS.SILENT (\\Seen)","unread"=>"-FLAGS.SILENT (\\Seen)","star"=>"+FLAGS.SILENT (\\Flagged)","unstar"=>"-FLAGS.SILENT (\\Flagged)","archive"|"trash"|"junk"|"move"=>{
@@ -202,13 +216,26 @@ pub fn action(a:&Account,p:&str,m:&MessageRef,action:&str,destination:&str)->Res
         s.uid_mv(&uid,&dest).map_err(|_|"Server did not complete UID MOVE; refresh and check the mailbox".to_string())?;return Ok(Some(dest));
     },_=>return Err("Unknown mail action".into())};
     s.uid_store(&uid,flag).map_err(err)?;Ok(None)
+}
+pub fn bulk(a:&Account,p:&str,items:&[MessageRef],action:&str,destination:&str)->Res<Vec<Res<Option<String>>>>{with_session(a,p,|s|{
+    use std::collections::BTreeMap;
+    let mut groups:BTreeMap<(&str,&str),Vec<(usize,u32)>>=BTreeMap::new();
+    for (i,m) in items.iter().enumerate(){groups.entry((&m.folder,&m.uid_validity)).or_default().push((i,m.uid));}
+    let moving=matches!(action,"archive"|"trash"|"junk"|"move");
+    let dest=if moving{let role=match action{"archive"=>"\\Archive","trash"=>"\\Trash","junk"=>"\\Junk",_=>""};let fs=list(s)?;fs.iter().find(|v|if action=="move"{custom_folder(v)&&v["path"]==destination}else{v["specialUse"]==role}).and_then(|v|v["path"].as_str()).map(str::to_owned)}else{None};
+    let flag=match action{"read"=>"+FLAGS.SILENT (\\Seen)","unread"=>"-FLAGS.SILENT (\\Seen)","star"=>"+FLAGS.SILENT (\\Flagged)","unstar"=>"-FLAGS.SILENT (\\Flagged)",_ if moving=>"",_=>return Err("Unknown bulk action".into())};
+    let mut out=vec![Err("Operation not confirmed; refresh before retrying".into());items.len()];
+    for (_,group) in groups{if select_ref(s,&items[group[0].0]).is_err(){continue;}for chunk in group.chunks(100){let set=chunk.iter().map(|(_,u)|u.to_string()).collect::<Vec<_>>().join(",");
+      let result=if moving{match dest.as_ref().filter(|d|*d!=&items[group[0].0].folder){Some(d)=>s.uid_mv(&set,d).map(|_|Some(d.clone())).map_err(err),None=>Err("No distinct destination folder available".into())}}else{s.uid_store(&set,flag).map(|_|None).map_err(err)};
+      let failed=result.is_err();for &(i,_) in chunk{out[i]=result.clone();}if failed{break;}
+    }}Ok(out)
 })}
 fn build_message(a:&Account,input:&Value)->Res<(Message,Vec<String>)>{
     use lettre::message::{Attachment,MultiPart,SinglePart};use base64::Engine;
     let subject=input["subject"].as_str().unwrap_or("");let body=input["body"].as_str().unwrap_or("");let html=input["html"].as_str().unwrap_or("");
     if subject.len()>998||body.len()>500_000||html.len()>2_000_000||subject.contains(['\r','\n']){return Err("Check subject and message length".into());}
     let from=Mailbox::new(Some(if a.display_name.is_empty(){a.label.clone()}else{a.display_name.clone()}),a.email.parse().map_err(err)?);
-    let mut b=Message::builder().from(from).subject(subject);let mut accepted=vec![];let mut seen=std::collections::HashSet::new();
+    let mut b=Message::builder().from(from).subject(subject).message_id(Some(format!("<{}@mailane.local>",uuid::Uuid::new_v4())));let mut accepted=vec![];let mut seen=std::collections::HashSet::new();
     for kind in ["to","cc","bcc"]{let value=input[kind].as_str().unwrap_or("").trim();if value.is_empty(){continue;}if value.len()>4000||value.contains(['\r','\n']){return Err("Invalid recipients".into());}
         let recipients=mailparse::addrparse(value).map_err(err)?;for r in recipients.iter(){match r{MailAddr::Single(v)=>{if !seen.insert(v.addr.to_lowercase()){continue;}let mb=Mailbox::new(v.display_name.clone(),v.addr.parse().map_err(err)?);b=match kind{"to"=>b.to(mb),"cc"=>b.cc(mb),_=>b.bcc(mb)};accepted.push(v.addr.clone());},_=>return Err("Recipient groups are not supported".into())}}}
     if accepted.is_empty(){return Err("Enter at least one recipient".into());}
@@ -226,7 +253,14 @@ fn build_message(a:&Account,input:&Value)->Res<(Message,Vec<String>)>{
         if ordinary.is_empty(){b.multipart(alternative).map_err(err)?}else{let mut mixed=MultiPart::mixed().multipart(alternative);for p in ordinary{mixed=mixed.singlepart(p);}b.multipart(mixed).map_err(err)?}
     };Ok((email,accepted))
 }
-pub fn send(a:&Account,p:&str,input:&Value)->Res<Value>{let (email,accepted)=build_message(a,input)?;smtp(a,p)?.send(&email).map_err(|_|"SMTP submission failed or delivery is uncertain. Check with your provider before retrying.".to_string())?;Ok(json!({"accepted":accepted,"rejected":[]}))}
+pub fn prepare_send(a:&Account,input:&Value)->Res<(Message,Vec<String>,String,Vec<u8>)>{let (email,accepted)=build_message(a,input).map_err(|e|format!("Not Sent: {e}"))?;let raw=email.formatted();let (h,_)=mailparse::parse_headers(&raw).map_err(err)?;let id=h.get_first_value("Message-ID").ok_or("Not Sent: Missing Message-ID")?;Ok((email,accepted,id,raw))}
+pub fn submit(a:&Account,p:&str,email:&Message)->Res<()>{smtp(a,p).map_err(|e|format!("Not Sent: {e}"))?.send(email).map_err(|_|"SMTP submission failed or delivery is uncertain. Check with your provider before retrying.".to_string())?;Ok(())}
+// Only called after SMTP acceptance. A failed APPEND never causes another SMTP submission.
+pub fn save_sent(a:&Account,p:&str,id:&str,raw:&[u8])->Res<()>{if !id.starts_with('<')||!id.ends_with("@mailane.local>")||id.chars().any(|c|c.is_control()||c=='"'||c=='\\'){return Err("Invalid delivery identity".into());}with_session(a,p,|s|{
+ let folders=list(s)?;let dest=folders.iter().find(|v|v["specialUse"]=="\\Sent").and_then(|v|v["path"].as_str()).ok_or("No Sent folder available")?;s.select(dest).map_err(err)?;
+ if !s.uid_search(format!("UNDELETED HEADER Message-ID \"{id}\"")).map_err(err)?.is_empty(){return Ok(());}
+ s.append_with_flags(dest,raw,&[Flag::Seen]).map_err(err)
+})}
 
 #[cfg(test)]
 mod verify_tests {

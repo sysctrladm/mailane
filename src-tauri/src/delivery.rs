@@ -1,0 +1,10 @@
+//! Durable SMTP submission state; never retry SMTP automatically.
+use crate::{Res,err};
+use rusqlite::{Connection,params};
+pub fn schema(db:&Connection)->Res<()>{db.execute_batch("CREATE TABLE IF NOT EXISTS deliveries(id TEXT PRIMARY KEY,account TEXT NOT NULL,endpoint TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,raw BLOB); CREATE INDEX IF NOT EXISTS delivery_pending ON deliveries(account,state,created);").map_err(err)}
+pub fn start(db:&Connection,id:&str,account:&str,endpoint:&str,raw:&[u8])->Res<()>{db.execute("INSERT INTO deliveries(id,account,endpoint,state,created,raw) VALUES(?1,?2,?3,'sending',?4,?5)",params![id,account,endpoint,crate::sync::now() as i64,raw]).map_err(err)?;Ok(())}
+pub fn finish(db:&Connection,id:&str,state:&str)->Res<()>{let changed=db.execute("UPDATE deliveries SET state=?2,raw=CASE WHEN ?2='accepted' THEN raw ELSE NULL END WHERE id=?1",params![id,state]).map_err(err)?;if changed!=1{return Err("Delivery record no longer exists".into());}Ok(())}
+pub fn recover(db:&Connection)->Res<()>{db.execute("UPDATE deliveries SET state='uncertain',raw=NULL WHERE state='sending'",[]).map_err(err)?;Ok(())}
+pub fn pending(db:&Connection,account:&str,endpoint:&str)->Res<Vec<(String,Vec<u8>)>>{let mut s=db.prepare("SELECT id,raw FROM deliveries WHERE account=?1 AND endpoint=?2 AND state='accepted' AND created<=?3 ORDER BY created LIMIT 3").map_err(err)?;let rows=s.query_map(params![account,endpoint,crate::sync::now().saturating_sub(60) as i64],|r|Ok((r.get(0)?,r.get(1)?))).map_err(err)?;rows.collect::<Result<Vec<_>,_>>().map_err(err)}
+pub fn endpoint(a:&crate::Account)->String{serde_json::json!([a.email,a.username,a.imap_host,a.imap_port,a.smtp_host,a.smtp_port,a.smtp_secure]).to_string()}
+#[cfg(test)]mod tests{use super::*;#[test]fn uncertain_never_becomes_retryable(){let c=Connection::open_in_memory().unwrap();schema(&c).unwrap();start(&c,"a","account","endpoint",b"mail").unwrap();recover(&c).unwrap();assert!(pending(&c,"account","endpoint").unwrap().is_empty());assert_eq!(c.query_row("SELECT state FROM deliveries",[],|r|r.get::<_,String>(0)).unwrap(),"uncertain");}}

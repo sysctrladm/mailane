@@ -1,0 +1,42 @@
+//! Versioned row storage. Legacy state is migrated in one transaction; drafts and vault are untouched.
+use crate::{Data,Res,err,key};
+use rusqlite::{Connection,params,OptionalExtension};
+use serde_json::{Value,json};
+use std::collections::HashMap;
+const SCHEMA:&str="CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS folders (account TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS mailboxes (bucket TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS messages (bucket TEXT NOT NULL, identity TEXT NOT NULL, uid INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(bucket,identity));
+CREATE INDEX IF NOT EXISTS messages_uid ON messages(bucket,uid DESC);";
+fn encode<T:serde::Serialize>(v:&T)->Res<String>{serde_json::to_string(v).map_err(err)}
+fn parse<T:serde::de::DeserializeOwned>(v:&str)->Res<T>{serde_json::from_str(v).map_err(err)}
+fn meta(c:&Connection,k:&str)->Res<Option<String>>{c.query_row("SELECT data FROM app_meta WHERE key=?1",[k],|r|r.get(0)).optional().map_err(err)}
+fn put(c:&Connection,k:&str,v:&str)->Res<()>{c.execute("INSERT INTO app_meta(key,data) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET data=excluded.data",params![k,v]).map_err(err)?;Ok(())}
+fn pairs(c:&Connection,sql:&str)->Res<Vec<(String,String)>>{let mut s=c.prepare(sql).map_err(err)?;let rows=s.query_map([],|r|Ok((r.get(0)?,r.get(1)?))).map_err(err)?;rows.collect::<Result<Vec<_>,_>>().map_err(err)}
+fn split(v:&Value)->(Value,HashMap<String,&Value>){let mut m=v.clone();let rows=v["rows"].as_array().into_iter().flatten().map(|r|(key(r),r)).collect();if let Some(o)=m.as_object_mut(){o.remove("rows");}(m,rows)}
+pub fn backup_legacy(c:&Connection,dir:&std::path::Path)->Res<()>{let migrated:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_meta')",[],|r|r.get(0)).map_err(err)?;if migrated&&meta(c,"schema")?.is_some(){return Ok(());}let legacy:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM state WHERE id=1)",[],|r|r.get(0)).map_err(err)?;if legacy{let path=dir.join(format!("pre-v050-{}.sqlite3",uuid::Uuid::new_v4()));use std::os::unix::fs::{OpenOptionsExt,PermissionsExt};std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).map_err(err)?;let result=c.execute("VACUUM INTO ?1",[path.to_string_lossy().as_ref()]);if let Err(e)=result{let _=std::fs::remove_file(&path);return Err(err(e));}std::fs::set_permissions(&path,std::fs::Permissions::from_mode(0o600)).map_err(err)?;}Ok(())}
+pub fn open(c:&mut Connection)->Res<Data>{
+ c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;").map_err(err)?;
+ let tx=c.transaction().map_err(err)?;tx.execute_batch(SCHEMA).map_err(err)?;
+ match meta(&tx,"schema")?.as_deref(){
+ None=>{let raw:Option<String>=tx.query_row("SELECT data FROM state WHERE id=1",[],|r|r.get(0)).optional().map_err(err)?;let data=raw.as_deref().map(parse::<Data>).transpose()?.unwrap_or_default();persist(&tx,&Data::default(),&data)?;put(&tx,"prefs",&encode(&data.prefs)?)?;put(&tx,"schema","1")?;tx.execute("DELETE FROM state WHERE id=1",[]).map_err(err)?;tx.commit().map_err(err)?;Ok(data)},
+ Some("1")=>{let mut data=Data::default();if let Some(p)=meta(&tx,"prefs")?{data.prefs=parse(&p)?;}for (_,raw) in pairs(&tx,"SELECT id,data FROM accounts ORDER BY position")?{data.accounts.push(parse(&raw)?);}for (id,raw) in pairs(&tx,"SELECT account,data FROM folders")?{data.folder_lists.insert(id,parse(&raw)?);}for (id,raw) in pairs(&tx,"SELECT bucket,data FROM mailboxes")?{let mut v:Value=parse(&raw)?;v["rows"]=json!([]);data.cache.insert(id,v);}for (id,raw) in pairs(&tx,"SELECT bucket,data FROM messages ORDER BY bucket,uid DESC")?{if let Some(v)=data.cache.get_mut(&id){v["rows"].as_array_mut().ok_or("Invalid mailbox rows")?.push(parse(&raw)?);}}tx.commit().map_err(err)?;Ok(data)},
+ _=>Err("Unsupported Mailane database schema; use a compatible version".into())}
+}
+// Caller owns the transaction, including account removal and draft deletion.
+pub fn persist(c:&Connection,old:&Data,next:&Data)->Res<()>{
+ if encode(&old.prefs)?!=encode(&next.prefs)?{put(c,"prefs",&encode(&next.prefs)?)?;}
+ for a in &old.accounts{if !next.accounts.iter().any(|b|b.id==a.id){c.execute("DELETE FROM accounts WHERE id=?1",[&a.id]).map_err(err)?;}}
+ for (i,a) in next.accounts.iter().enumerate(){let raw=encode(a)?;if old.accounts.get(i).map(encode).transpose()?.as_deref()!=Some(raw.as_str()){c.execute("INSERT INTO accounts(id,position,data) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET position=excluded.position,data=excluded.data",params![a.id,i as i64,raw]).map_err(err)?;}}
+ for k in old.folder_lists.keys(){if !next.folder_lists.contains_key(k){c.execute("DELETE FROM folders WHERE account=?1",[k]).map_err(err)?;}}
+ for (k,v) in &next.folder_lists{if old.folder_lists.get(k)!=Some(v){c.execute("INSERT INTO folders(account,data) VALUES(?1,?2) ON CONFLICT(account) DO UPDATE SET data=excluded.data",params![k,encode(v)?]).map_err(err)?;}}
+ for k in old.cache.keys(){if !next.cache.contains_key(k){c.execute("DELETE FROM messages WHERE bucket=?1",[k]).map_err(err)?;c.execute("DELETE FROM mailboxes WHERE bucket=?1",[k]).map_err(err)?;}}
+ for (k,v) in &next.cache{if old.cache.get(k)==Some(v){continue;}let (m,rows)=split(v);let null=Value::Null;let (before,prev)=split(old.cache.get(k).unwrap_or(&null));if before!=m{c.execute("INSERT INTO mailboxes(bucket,data) VALUES(?1,?2) ON CONFLICT(bucket) DO UPDATE SET data=excluded.data",params![k,encode(&m)?]).map_err(err)?;}
+ for id in prev.keys(){if !rows.contains_key(id){c.execute("DELETE FROM messages WHERE bucket=?1 AND identity=?2",params![k,id]).map_err(err)?;}}
+ for (id,r) in rows{if prev.get(&id).copied()!=Some(r){c.execute("INSERT INTO messages(bucket,identity,uid,data) VALUES(?1,?2,?3,?4) ON CONFLICT(bucket,identity) DO UPDATE SET uid=excluded.uid,data=excluded.data",params![k,id,r["uid"].as_i64().unwrap_or(0),encode(r)?]).map_err(err)?;}}}
+ Ok(())
+}
+// Bound cached bodies independently of header history. Drafts are never evicted.
+pub fn trim_bodies(data:&mut Data){let mut entries=Vec::new();let mut bytes=0usize;for (k,v) in &data.cache{for (i,r) in v["rows"].as_array().into_iter().flatten().enumerate(){let n=["body","html"].iter().filter_map(|f|r[*f].as_str()).map(str::len).sum::<usize>();if n>0{bytes=bytes.saturating_add(n);entries.push((r["bodyCachedAt"].as_u64().unwrap_or(0),k.clone(),i,n));}}}entries.sort_by_key(|x|x.0);for (_,k,i,n) in entries{if bytes<=data.prefs.cache_body_mib.clamp(16,256) as usize*1024*1024{break;}if let Some(r)=data.cache.get_mut(&k).and_then(|v|v["rows"].as_array_mut()).and_then(|v|v.get_mut(i)).and_then(Value::as_object_mut){for f in ["body","html","attachments","mimeVersion","bodyCachedAt","replyTo","to","cc","references"]{r.remove(f);}bytes=bytes.saturating_sub(n);}}}
+#[cfg(test)] mod tests{use super::*;#[test]fn migrate_and_update(){let mut c=Connection::open_in_memory().unwrap();c.execute_batch("CREATE TABLE state(id INTEGER PRIMARY KEY,data TEXT NOT NULL);").unwrap();let mut d=Data::default();d.cache.insert("bucket".into(),json!({"total":2,"rows":[{"accountId":"a","folder":"INBOX","uidValidity":"1","uid":2},{"accountId":"a","folder":"INBOX","uidValidity":"1","uid":1}]}));c.execute("INSERT INTO state VALUES(1,?1)",[encode(&d).unwrap()]).unwrap();let old=open(&mut c).unwrap();assert_eq!(old.cache,d.cache);d.cache.get_mut("bucket").unwrap()["rows"][0]["unread"]=json!(true);let tx=c.transaction().unwrap();persist(&tx,&old,&d).unwrap();tx.commit().unwrap();assert_eq!(open(&mut c).unwrap().cache,d.cache);assert_eq!(c.query_row("SELECT count(*) FROM state",[],|r|r.get::<_,i64>(0)).unwrap(),0);}}
