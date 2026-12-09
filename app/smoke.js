@@ -71,7 +71,7 @@
   arrow('ArrowDown',document.activeElement,true);assert(selected?.uid===rows[2].uid,'Held arrow did not advance');
   arrow('ArrowUp');assert(selected?.uid===rows[1].uid,'Up arrow did not open previous message');
   arrow('ArrowUp');arrow('ArrowUp');assert(selected?.uid===rows[0].uid,'Up arrow wrapped at first message');
-  const input=document.querySelector('.global-search input');input.focus();arrow('ArrowDown',input);assert(selected?.uid===rows[0].uid,'Arrow navigation stole search input keys');
+  const input=document.querySelector('.global-search input');input.focus();assert(getComputedStyle(input).outlineStyle==='none','Search input shows a second focus outline');assert(getComputedStyle(input.closest('.global-search')).outlineStyle==='solid','Search container focus indicator missing');arrow('ArrowDown',input);assert(selected?.uid===rows[0].uid,'Arrow navigation stole search input keys');
   await setPref({reader_position:'bottom',list_height:null});await wait(50);
   const above=$('workspace').getBoundingClientRect(),below=$('reader').getBoundingClientRect(),side=$('sidebar').getBoundingClientRect();
   assert(Math.abs(above.left-below.left)<1&&Math.abs(above.width-below.width)<1&&above.bottom<below.top,'Bottom reading pane not aligned');
@@ -82,7 +82,7 @@
   assert(selected?.uid===rows[0].uid,'Resize arrow moved message selection');
   assert((await api.state()).prefs.reader_position==='bottom','Reading pane preference not persisted');
   await setPref({reader_position:'right',list_height:null});
-  settings('Appearance');assert(document.querySelector('select[aria-label="Reading Pane Position"]')?.value==='right','Reading pane selector missing');$('modal').close();
+  settings('Appearance');const panePosition=document.querySelector('select[aria-label="Reading Pane Position"]');assert(panePosition?.value==='right','Reading pane selector missing');assert([...panePosition.options].map(o=>o.textContent).join(',')==='Right,Bottom','Reading pane position labels incorrect');$('modal').close();
   rows.forEach((m,i)=>m.unread=i<3);selected=null;unreadOnly=true;render();
   document.querySelectorAll('.message')[0].click();arrow('ArrowDown');assert(selected?.uid===rows[1].uid,'Unread navigation skipped after row removal');
   arrow('ArrowDown');assert(selected?.uid===rows[2].uid,'Unread navigation did not advance');
