@@ -84,7 +84,9 @@ pub fn accepted_copy(db: &Connection, account: &str, endpoint: &str, id: &str) -
 pub fn recovery_list(db: &Connection, account: &str, endpoint: &str) -> Res<serde_json::Value> {
     let mut stmt = db.prepare("SELECT id,state,created,attempts,endpoint=?2 FROM deliveries WHERE account=?1 AND state IN ('accepted','uncertain','sending') ORDER BY created,id LIMIT 50").map_err(err)?;
     let rows = stmt.query_map(params![account,endpoint], |r| Ok(serde_json::json!({"id":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,"created":r.get::<_,i64>(2)?,"attempts":r.get::<_,i64>(3)?,"sameEndpoint":r.get::<_,bool>(4)?}))).map_err(err)?;
-    Ok(serde_json::Value::Array(rows.collect::<Result<Vec<_>, _>>().map_err(err)?))
+    Ok(serde_json::Value::Array(
+        rows.collect::<Result<Vec<_>, _>>().map_err(err)?,
+    ))
 }
 pub fn dismiss(db: &Connection, account: &str, id: &str) -> Res<()> {
     let changed = db.execute("DELETE FROM deliveries WHERE account=?1 AND id=?2 AND state IN ('accepted','uncertain')", params![account,id]).map_err(err)?;

@@ -1068,7 +1068,8 @@ impl Store {
                 // Do not delete its recovery record while that operation is active.
                 if self.network.mutation_active(&a.id) {
                     return Err(
-                        "A mail change is still in progress; wait before removing this account".into(),
+                        "A mail change is still in progress; wait before removing this account"
+                            .into(),
                     );
                 }
                 self.network.cancel_account(&a.id);

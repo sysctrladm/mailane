@@ -195,9 +195,10 @@ fn merge_cached_reads(old: &Value, current: &Value, fresh: &mut Value) -> bool {
             return false;
         };
         if crate::key(a) != crate::key(b)
-            || a_obj.keys().chain(b_obj.keys()).any(|k| {
-                !READ_FIELDS.contains(&k.as_str()) && a_obj.get(k) != b_obj.get(k)
-            })
+            || a_obj
+                .keys()
+                .chain(b_obj.keys())
+                .any(|k| !READ_FIELDS.contains(&k.as_str()) && a_obj.get(k) != b_obj.get(k))
         {
             return false;
         }
@@ -246,7 +247,9 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
         let a = store.account(id)?;
         let password = store.password(&a)?;
         let old = store.data.cache.get(&k).cloned().unwrap_or(Value::Null);
-        let scope = store.network.begin(id, a.credential_storage == "vault", false)?;
+        let scope = store
+            .network
+            .begin(id, a.credential_storage == "vault", false)?;
         (a, password, old, scope)
     };
     let _ = app.emit("mail-sync-start", json!({"accountId":id,"folder":folder}));
@@ -261,7 +264,9 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
                 if store.check_mail_snapshot(&a, &password).is_err() {
                     break;
                 }
-                let Ok(scope) = store.network.begin(id, a.credential_storage == "vault", true)
+                let Ok(scope) = store
+                    .network
+                    .begin(id, a.credential_storage == "vault", true)
                 else {
                     // A foreground mutation is already running; retry next sync.
                     break;

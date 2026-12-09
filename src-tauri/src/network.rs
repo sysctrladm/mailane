@@ -29,7 +29,9 @@ impl Operation {
     fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
         if let Ok(socket) = self.socket.lock() {
-            let _ = socket.as_ref().map(|stream| stream.shutdown(Shutdown::Both));
+            let _ = socket
+                .as_ref()
+                .map(|stream| stream.shutdown(Shutdown::Both));
         }
     }
     fn check(&self) -> Res<()> {

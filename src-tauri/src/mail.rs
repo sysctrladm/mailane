@@ -145,7 +145,8 @@ pub fn verify(a: &Account, p: &str) -> Res<()> {
         drop(guard);
         let _=tx.send(result);
     }).map_err(|_|"Could not start connection test. Please retry.".to_string())?;
-    let result = wait_for_verification(rx, VERIFY_TIMEOUT.saturating_sub(started.elapsed()), &stage);
+    let result =
+        wait_for_verification(rx, VERIFY_TIMEOUT.saturating_sub(started.elapsed()), &stage);
     if result.is_err() {
         crate::network::cancel_current();
     }
