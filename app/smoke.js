@@ -71,7 +71,7 @@
   arrow('ArrowDown',document.activeElement,true);assert(selected?.uid===rows[2].uid,'Held arrow did not advance');
   arrow('ArrowUp');assert(selected?.uid===rows[1].uid,'Up arrow did not open previous message');
   arrow('ArrowUp');arrow('ArrowUp');assert(selected?.uid===rows[0].uid,'Up arrow wrapped at first message');
-  const input=document.querySelector('.global-search input');input.focus();assert(getComputedStyle(input).outlineStyle==='none','Search input shows a second focus outline');assert(getComputedStyle(input.closest('.global-search')).outlineStyle==='solid','Search container focus indicator missing');arrow('ArrowDown',input);assert(selected?.uid===rows[0].uid,'Arrow navigation stole search input keys');
+  const input=document.querySelector('.global-search input');input.focus();assert(getComputedStyle(input).outlineStyle==='none','Search input shows a second focus outline');const searchBox=getComputedStyle(input.closest('.global-search'));assert(searchBox.outlineStyle==='none'&&searchBox.borderTopWidth==='1px'&&searchBox.borderTopColor!==getComputedStyle($('workspace')).borderTopColor,'Search focus border incorrect');assert(!input.hasAttribute('title'),'Search tooltip remains');arrow('ArrowDown',input);assert(selected?.uid===rows[0].uid,'Arrow navigation stole search input keys');
   await setPref({reader_position:'bottom',list_height:null});await wait(50);
   const above=$('workspace').getBoundingClientRect(),below=$('reader').getBoundingClientRect(),side=$('sidebar').getBoundingClientRect();
   assert(Math.abs(above.left-below.left)<1&&Math.abs(above.width-below.width)<1&&above.bottom<below.top,'Bottom reading pane not aligned');
@@ -89,19 +89,22 @@
   rows.forEach((m,i)=>m.unread=originalReadFlags[i]);selected=null;unreadOnly=false;folderStats.unread=rows.filter(m=>m.unread).length;render();
   stage='unified selection and reset dimensions';
   const originalTheme=prefs.theme;
-  for(const [mode,expected] of [['light','rgb(237, 237, 239)'],['dark','rgb(48, 48, 52)']]){
+  for(const [mode,expected] of [['light','rgb(226, 226, 230)'],['dark','rgb(60, 60, 64)']]){
    await setPref({theme:mode,reader_position:'right',list_width:320,list_height:230});
    document.querySelectorAll('.message')[0].click();
    const message=document.querySelector('.message.selected'),folderButton=document.querySelector('.folder-button.active'),filter=document.querySelector('.mail-filter button.active');
    const selectedRow=message.closest('.message-row')||message;
    assert([selectedRow,folderButton,filter].every(el=>el&&getComputedStyle(el).backgroundColor===expected),'Selection colors differ in '+mode);
    assert(getComputedStyle(selectedRow).boxShadow==='none','Email selection stripe remains');
+   const pointer=new Event('pointerdown',{bubbles:true});message.dispatchEvent(pointer);message.focus();assert(getComputedStyle(message).outlineStyle==='none','Pointer focus shows a row outline');
+   message.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}));assert(getComputedStyle(message).outlineWidth==='1px'&&getComputedStyle(message).outlineStyle==='solid','Keyboard row focus indicator missing');
    const handle=document.querySelector('.resize-handle[data-target=workspace]');assert(getComputedStyle(handle,'::after').content!== 'none','Divider grip missing');
    settings('Appearance');assert(getComputedStyle(document.querySelector('.settings-tab.active')).backgroundColor===expected,'Settings selection color differs');
    const reset=[...document.querySelectorAll('.setting')].filter(el=>el.querySelector('h3')?.textContent==='Message List Size');assert(reset.length===1&&reset[0].querySelector('button'),'Single size reset missing');
    reset[0].querySelector('button').click();
    let p;for(let i=0;i<30;i++){p=(await api.state()).prefs;if(p.list_width==null&&p.list_height==null)break;await wait(100);}
    assert(p.list_width==null&&p.list_height==null&&p.reader_position==='right','Reset did not persist both dimensions or changed layout');$('modal').close();
+   settings('Diagnostics');assert(!document.querySelector('.diagnostic-folder svg')&&document.querySelector('.diagnostic-folder .diagnostic-chevron'),'Open Logs Folder styling incorrect');$('modal').close();
   }
   await setPref({theme:originalTheme});selected=null;render();
   stage='connected mailbox and settings';

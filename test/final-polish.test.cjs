@@ -2,10 +2,10 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const css=fs.readFileSync('app/style.css','utf8'),settings=fs.readFileSync('app/settings.js','utf8');
 test('one neutral selection token per theme; selected rows have no stripe',()=>{
- assert.equal([...css.matchAll(/--selected:(#[a-f0-9]+)/g)].map(m=>m[1]).join(','),'#ededef,#303034');
+ assert.equal([...css.matchAll(/--selected:(#[a-f0-9]+)/g)].map(m=>m[1]).join(','),'#e2e2e6,#3c3c40');
  assert.match(css,/\.message\.selected,\.message\.selected:hover,\.message-row:has\(\.message\.selected\)\{background:var\(--selected\);box-shadow:none\}/);
  assert.match(css,/\.folder-button\.active,\.rail-button\.active,\.settings-tab\.active,[^{}]+\{background:var\(--selected\);color:var\(--ink\)\}/);
- assert.match(css,/\.message:focus-visible,[^{}]+\{outline:2px solid var\(--focus-ring\)/);
+ assert.match(css,/\.message:focus-visible,[^{}]+\{outline:1px solid var\(--keyboard-ring\)/);
 });
 test('single settings reset persists both dimensions in one preference update',()=>{
  assert.equal((settings.match(/setting\('Message List Size'/g)||[]).length,1);

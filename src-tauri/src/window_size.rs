@@ -1,4 +1,4 @@
-//! Persist only the main window's normal client dimensions, not position or fullscreen.
+//! Persist normal client dimensions and window mode, never the screen position.
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, OpenOptions},
@@ -34,10 +34,39 @@ impl Dimensions {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum WindowMode {
+    #[default]
+    Normal,
+    Maximized,
+    Fullscreen,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+struct Geometry {
+    #[serde(flatten)]
+    size: Dimensions,
+    #[serde(default)]
+    mode: WindowMode,
+}
+
+impl Default for Geometry {
+    fn default() -> Self {
+        Self {
+            size: Dimensions {
+                width: 1190,
+                height: 820,
+            },
+            mode: WindowMode::Normal,
+        }
+    }
+}
+
 pub(crate) struct WindowSize {
     path: PathBuf,
-    last: Option<Dimensions>,
-    written: Option<Dimensions>,
+    last: Option<Geometry>,
+    written: Option<Geometry>,
     last_write: Option<Instant>,
 }
 
@@ -46,8 +75,8 @@ impl WindowSize {
         let last = fs::read(&path)
             .ok()
             .filter(|data| data.len() <= 1024)
-            .and_then(|data| serde_json::from_slice::<Dimensions>(&data).ok())
-            .filter(|size| size.valid());
+            .and_then(|data| serde_json::from_slice::<Geometry>(&data).ok())
+            .filter(|geometry| geometry.size.valid());
         Self {
             path,
             last,
@@ -57,9 +86,10 @@ impl WindowSize {
     }
 
     pub(crate) fn restore(&self, window: &WebviewWindow) {
-        let Some(mut size) = self.last else {
+        let Some(geometry) = self.last else {
             return;
         };
+        let mut size = geometry.size;
         if let Some(monitor) = window
             .current_monitor()
             .ok()
@@ -77,16 +107,39 @@ impl WindowSize {
             );
         }
         let _ = window.set_size(LogicalSize::new(size.width, size.height));
+        let result = match geometry.mode {
+            WindowMode::Normal => Ok(()),
+            WindowMode::Maximized => window.maximize(),
+            WindowMode::Fullscreen => window.set_fullscreen(true),
+        };
+        if let Err(error) = result {
+            eprintln!("Could not restore main window mode: {error}");
+        }
     }
 
     fn capture(&mut self, window: &WebviewWindow) {
-        if window.is_fullscreen().ok() != Some(false)
-            || window.is_maximized().ok() != Some(false)
-            || window.is_minimized().ok() != Some(false)
-        {
+        let (Ok(fullscreen), Ok(maximized), Ok(minimized)) = (
+            window.is_fullscreen(),
+            window.is_maximized(),
+            window.is_minimized(),
+        ) else {
+            return;
+        };
+        if minimized {
             return;
         }
-        if let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) {
+        let mode = if fullscreen {
+            WindowMode::Fullscreen
+        } else if maximized {
+            WindowMode::Maximized
+        } else {
+            WindowMode::Normal
+        };
+        let mut geometry = self.last.unwrap_or_default();
+        if mode == WindowMode::Normal {
+            let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else {
+                return;
+            };
             if !scale.is_finite() || scale <= 0.0 {
                 return;
             }
@@ -95,10 +148,13 @@ impl WindowSize {
                 width: size.width,
                 height: size.height,
             };
-            if dimensions.valid() {
-                self.last = Some(dimensions);
+            if !dimensions.valid() {
+                return;
             }
+            geometry.size = dimensions;
         }
+        geometry.mode = mode;
+        self.last = Some(geometry);
     }
 
     fn persist(&mut self, force: bool) -> std::io::Result<()> {
@@ -178,9 +234,24 @@ mod tests {
             width: 1100,
             height: 740,
         };
-        state.last = Some(size);
-        state.persist(true).unwrap();
-        assert_eq!(WindowSize::load(path.clone()).last, Some(size));
+        for mode in [
+            WindowMode::Normal,
+            WindowMode::Maximized,
+            WindowMode::Fullscreen,
+        ] {
+            let geometry = Geometry { size, mode };
+            state.last = Some(geometry);
+            state.persist(true).unwrap();
+            assert_eq!(WindowSize::load(path.clone()).last, Some(geometry));
+        }
+        fs::write(&path, br#"{"width":1100,"height":740}"#).unwrap();
+        assert_eq!(
+            WindowSize::load(path.clone()).last,
+            Some(Geometry {
+                size,
+                mode: WindowMode::Normal,
+            })
+        );
         fs::write(&path, b"invalid").unwrap();
         assert_eq!(WindowSize::load(path).last, None);
         fs::remove_dir_all(dir).unwrap();
