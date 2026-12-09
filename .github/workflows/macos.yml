@@ -75,7 +75,8 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Install pinned RustSec auditor
         run: |
-          if [[ "$(cargo +1.95.0 audit --version 2>/dev/null || true)" != 'cargo-audit 0.22.1' ]]; then
+          version=$(cargo +1.95.0 audit --version 2>/dev/null || true)
+          if [[ "${version##* }" != '0.22.1' ]]; then
             cargo +1.95.0 install cargo-audit --version 0.22.1 --locked --force
           fi
       - name: Audit locked Rust dependencies
@@ -130,11 +131,25 @@ jobs:
           npm run build:editor
           set -o pipefail
           cargo metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml | python3 build/check-security-lock.py
-      - name: Enforce lint and security gates on release candidates
+      - name: Audit locked JavaScript dependencies
+        run: npm audit --audit-level=high
+      - name: Check Rust formatting (required)
+        id: rust_format
         run: |
-          npm audit --audit-level=high
-          cargo fmt --manifest-path src-tauri/Cargo.toml --check
-          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          if ! cargo fmt --manifest-path src-tauri/Cargo.toml --check; then
+            cargo fmt --manifest-path src-tauri/Cargo.toml
+            git diff --binary -- src-tauri/src > "$RUNNER_TEMP/rust-format.patch"
+            exit 1
+          fi
+      - name: Upload formatting correction if needed
+        if: failure() && steps.rust_format.outcome == 'failure'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: rust-format-correction
+          path: ${{ runner.temp }}/rust-format.patch
+          if-no-files-found: warn
+      - name: Enforce strict Rust lint gate
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: npm run check
       - run: npm test
         env:

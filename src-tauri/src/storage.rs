@@ -32,16 +32,24 @@ fn pairs(c: &Connection, sql: &str) -> Res<Vec<(String, String)>> {
     rows.collect::<Result<Vec<_>, _>>().map_err(err)
 }
 fn split(v: &Value) -> (Value, HashMap<String, &Value>) {
-    let mut m = v.clone();
     let rows = v["rows"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|r| (key(r), r))
         .collect();
-    if let Some(o) = m.as_object_mut() {
-        o.remove("rows");
-    }
+    // Avoid cloning every cached message body just to discard the rows.
+    let m = v.as_object().map_or_else(
+        || v.clone(),
+        |o| {
+            Value::Object(
+                o.iter()
+                    .filter(|(k, _)| k.as_str() != "rows")
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            )
+        },
+    );
     (m, rows)
 }
 pub fn backup_legacy(c: &Connection, dir: &std::path::Path) -> Res<()> {

@@ -3,6 +3,7 @@ mod diagnostics;
 mod drafts;
 mod headers;
 mod mail;
+mod network;
 mod storage;
 mod sync;
 mod vault;
@@ -274,6 +275,7 @@ struct Store {
     db: rusqlite::Connection,
     data: Data,
     session_passwords: HashMap<String, Zeroizing<String>>,
+    network: network::Registry,
 }
 struct Backend {
     diagnostics: Arc<diagnostics::Diagnostics>,
@@ -448,6 +450,7 @@ impl Store {
             db,
             data,
             session_passwords: HashMap::new(),
+            network: network::Registry::default(),
         })
     }
     #[cfg(test)]
@@ -491,8 +494,10 @@ impl Store {
                 && self.vault.elapsed() >= limit
                 && vault::native::idle() >= limit)
         {
+            self.network.cancel_vault();
             self.vault.lock();
         }
+        self.network.expire();
     }
     fn password(&mut self, a: &Account) -> Res<Zeroizing<String>> {
         if a.credential_storage == "vault" {
@@ -541,8 +546,9 @@ impl Store {
     // prompting Keychain again. Discard read results after a lock or credential change.
     fn check_mail_snapshot(&mut self, a: &Account, password: &str) -> Res<()> {
         self.enforce_vault_lock();
+        network::check()?;
         let current = self.account(&a.id)?;
-        let valid = same_mailbox(a, &current)
+        let valid = same_endpoint(a, &current)
             && a.credential_storage == current.credential_storage
             && if a.credential_storage == "vault" {
                 self.vault.get(&a.id).is_ok_and(|p| p.as_str() == password)
@@ -725,6 +731,7 @@ impl Store {
         p: Zeroizing<String>,
     ) -> Res<Value> {
         self.enforce_vault_lock();
+        network::check()?;
         let id = a.id.clone();
         if self.data.accounts.iter().find(|x| x.id == id) != old.as_ref() {
             return Err("Account Changed During Verification; Try Again".into());
@@ -732,6 +739,7 @@ impl Store {
         if a.credential_storage == "vault" && !self.vault.unlocked() {
             return Err("Credential Vault Locked; Unlock and Try Again".into());
         }
+        self.network.cancel_account(&id);
         let mut next = self.data.clone();
 
         if a.credential_storage != "keychain" {
@@ -1056,6 +1064,14 @@ impl Store {
                 } else {
                     None
                 };
+                // A submission or mutation may already have reached the server.
+                // Do not delete its recovery record while that operation is active.
+                if self.network.mutation_active(&a.id) {
+                    return Err(
+                        "A mail change is still in progress; wait before removing this account".into(),
+                    );
+                }
+                self.network.cancel_account(&a.id);
                 let tx = self.db.transaction().map_err(err)?;
                 storage::persist(&tx, &self.data, &next)?;
                 tx.execute("DELETE FROM drafts WHERE account=?1", [&a.id])
@@ -1141,23 +1157,49 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
             drop(store);
             return result;
         }
-        if op=="saveAccount"{if backend.smoke{return Err("Network disabled during smoke test".into());}let (a,old,p)={let mut s=backend.store.lock().map_err(err)?;s.prepare_account(data)?};mail::verify(&a,&p)?;let mut s=backend.store.lock().map_err(err)?;let result=s.commit_account(a,old,p);drop(s);if result.is_ok(){sync::badge(&app);}return result;}
+        if op=="saveAccount"{if backend.smoke{return Err("Network disabled during smoke test".into());}let (a,old,p,_network)={let mut s=backend.store.lock().map_err(err)?;let (a,old,p)=s.prepare_account(data)?;let scope=s.network.begin(&a.id,a.credential_storage=="vault",true)?;(a,old,p,scope)};mail::verify(&a,&p)?;let mut s=backend.store.lock().map_err(err)?;let result=s.commit_account(a,old,p);drop(s);if result.is_ok(){sync::badge(&app);}return result;}
         if op=="sync"{let f=checked_folder(text(&data,"folder"))?;return sync::run(&app,text(&data,"id"),f);}
         if op == "deliverySummary" {
             let s = backend.store.lock().map_err(err)?;
             let a = s.account(text(&data,"id"))?;
             return delivery::summary(&s.db, &a.id);
         }
+        if matches!(op.as_str(), "deliveryRecovery"|"retrySentCopy"|"dismissDelivery") {
+            if backend.smoke { return Err("Unavailable during smoke test".into()); }
+            let mid=text(&data,"deliveryId");
+            if op!="deliveryRecovery" && (mid.is_empty()||mid.len()>256||control(mid)){return Err("Invalid delivery record".into());}
+            let (a,p,raw,_network)={
+                let mut store=backend.store.lock().map_err(err)?;
+                let a=store.account(text(&data,"id"))?;
+                if op=="deliveryRecovery"{return delivery::recovery_list(&store.db,&a.id,&delivery::endpoint(&a));}
+                if op=="dismissDelivery"{
+                    if text(&data,"confirm")!="DISCARD"{return Err("Confirm removal of the local recovery record".into());}
+                    if store.network.mutation_active(&a.id){return Err("A mail change is still in progress; try again shortly".into());}
+                    delivery::dismiss(&store.db,&a.id,mid)?;return Ok(json!(true));
+                }
+                let p=store.password(&a)?;
+                let scope=store.network.begin(&a.id,a.credential_storage=="vault",true)?;
+                let raw=delivery::accepted_copy(&store.db,&a.id,&delivery::endpoint(&a),mid)?;
+                delivery::schedule_retry(&store.db,&a.id,mid)?;
+                (a,p,raw,scope)
+            };
+            // APPEND only; this path cannot submit another SMTP message.
+            mail::save_sent(&a,&p,mid,&raw)?;
+            let store=backend.store.lock().map_err(err)?;
+            delivery::finish(&store.db,mid,"copied")?;
+            return Ok(json!(true));
+        }
         if op == "conversationSearch" {
             if backend.smoke { return Err("Network disabled during smoke test".into()); }
             let ids = data["ids"].as_array().ok_or("Missing message identifiers")?;
             if ids.len() > 8 { return Err("Too many message identifiers".into()); }
             let ids = ids.iter().map(|v| v.as_str().map(str::to_owned).ok_or_else(|| "Invalid message identifier".to_string())).collect::<Res<Vec<_>>>()?;
-            let (a, p) = {
+            let (a, p, _network) = {
                 let mut store = backend.store.lock().map_err(err)?;
                 let a = store.account(text(&data,"id"))?;
                 let p = store.password(&a)?;
-                (a,p)
+                let scope = store.network.begin(&a.id, a.credential_storage == "vault", false)?;
+                (a,p,scope)
             };
             let result = mail::conversation_search(&a,&p,&ids)?;
             let mut store = backend.store.lock().map_err(err)?;
@@ -1173,29 +1215,29 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
                 return Ok(json!(rows));
             }
             if backend.smoke { return Err("Network disabled during smoke test".into()); }
-            let (a, p) = { let mut s = backend.store.lock().map_err(err)?; let a = s.account(account)?; let p = s.password(&a)?; (a,p) };
+            let (a, p, _network) = { let mut s = backend.store.lock().map_err(err)?; let a = s.account(account)?; let p = s.password(&a)?; let scope=s.network.begin(&a.id,a.credential_storage=="vault",false)?; (a,p,scope) };
             let result = mail::starred_page(&a, &p, &data["cursors"], text(&data,"query"), data["unread"].as_bool().unwrap_or(false))?;
             let mut s = backend.store.lock().map_err(err)?;
             s.check_mail_snapshot(&a, &p)?;
             return Ok(result);
         }
-        if op=="page"{if backend.smoke{return Err("Network disabled during smoke test".into());}let f=checked_folder(text(&data,"folder"))?;let (a,p)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(text(&data,"id"))?;let p=s.password(&a)?;(a,p)};let before=data["before"].as_u64().and_then(|n|u32::try_from(n).ok()).unwrap_or(0);let result=mail::page(&a,&p,f,before,text(&data,"validity"),text(&data,"query"),text(&data,"filter"))?;let mut s=backend.store.lock().map_err(err)?;s.check_mail_snapshot(&a,&p)?;return Ok(result);}
-        if op=="bulkAction"{if backend.smoke{return Err("Network disabled during smoke test".into());}let refs=data["messages"].as_array().ok_or("Missing Messages")?;if refs.is_empty()||refs.len()>2000{return Err("Select Between 1 and 2000 Messages".into());}let items=refs.iter().cloned().map(reference).collect::<Res<Vec<_>>>()?;let (a,p)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(&items[0].account_id)?;if items.iter().any(|m|m.account_id!=a.id){return Err("Select Messages From One Account".into());}let p=s.password(&a)?;(a,p)};let action=text(&data,"action");let results=mail::bulk(&a,&p,&items,action,text(&data,"destination"))?;let mut failed=Vec::new();let mut next;let mut s=backend.store.lock().map_err(err)?;if !same_mailbox(&a,&s.account(&a.id)?){return Err("Account Changed; Refresh Mail".into());}next=s.data.clone();for (i,r) in results.into_iter().enumerate(){match r{Ok(dest)=>{let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};Store::patch_row(&mut next,&refs[i],patch,matches!(action,"trash"|"archive"|"junk"|"move"));if let Some(dest)=dest{if let Some(c)=next.cache.get_mut(&bucket(&a.id,&dest)){c["syncedAt"]=Value::Null;}}},Err(_)=>failed.push(i)}}let cache_saved=s.save(next).is_ok();drop(s);sync::badge(&app);return Ok(json!({"failed":failed,"cacheSaved":cache_saved}));}
+        if op=="page"{if backend.smoke{return Err("Network disabled during smoke test".into());}let f=checked_folder(text(&data,"folder"))?;let (a,p,_network)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(text(&data,"id"))?;let p=s.password(&a)?;let scope=s.network.begin(&a.id,a.credential_storage=="vault",false)?;(a,p,scope)};let before=data["before"].as_u64().and_then(|n|u32::try_from(n).ok()).unwrap_or(0);let result=mail::page(&a,&p,f,before,text(&data,"validity"),text(&data,"query"),text(&data,"filter"))?;let mut s=backend.store.lock().map_err(err)?;s.check_mail_snapshot(&a,&p)?;return Ok(result);}
+        if op=="bulkAction"{if backend.smoke{return Err("Network disabled during smoke test".into());}let refs=data["messages"].as_array().ok_or("Missing Messages")?;if refs.is_empty()||refs.len()>2000{return Err("Select Between 1 and 2000 Messages".into());}let items=refs.iter().cloned().map(reference).collect::<Res<Vec<_>>>()?;let (a,p,_network)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(&items[0].account_id)?;if items.iter().any(|m|m.account_id!=a.id){return Err("Select Messages From One Account".into());}let p=s.password(&a)?;let scope=s.network.begin(&a.id,a.credential_storage=="vault",true)?;(a,p,scope)};let action=text(&data,"action");let results=mail::bulk(&a,&p,&items,action,text(&data,"destination"))?;let mut failed=Vec::new();let mut next;let mut s=backend.store.lock().map_err(err)?;if s.check_mail_snapshot(&a,&p).is_err(){return Ok(json!({"failed":results.iter().enumerate().filter_map(|(i,r)|r.is_err().then_some(i)).collect::<Vec<_>>(),"cacheSaved":false}));}next=s.data.clone();for (i,r) in results.into_iter().enumerate(){match r{Ok(dest)=>{let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};Store::patch_row(&mut next,&refs[i],patch,matches!(action,"trash"|"archive"|"junk"|"move"));if let Some(dest)=dest{if let Some(c)=next.cache.get_mut(&bucket(&a.id,&dest)){c["syncedAt"]=Value::Null;}}},Err(_)=>failed.push(i)}}let cache_saved=s.save(next).is_ok();drop(s);sync::badge(&app);return Ok(json!({"failed":failed,"cacheSaved":cache_saved}));}
         if matches!(op.as_str(),"createFolder"|"renameFolder"|"deleteFolder"){
             if backend.smoke{return Err("Network disabled during smoke test".into());}
             let path=text(&data,"path");if op!="createFolder"{checked_folder(path)?;}
-            let (a,p)={let mut store=backend.store.lock().map_err(err)?;let a=store.account(text(&data,"id"))?;let p=store.password(&a)?;(a,p)};
+            let (a,p,_network)={let mut store=backend.store.lock().map_err(err)?;let a=store.account(text(&data,"id"))?;let p=store.password(&a)?;let scope=store.network.begin(&a.id,a.credential_storage=="vault",true)?;(a,p,scope)};
             let (list,new_path)=mail::manage_folder(&a,&p,&op,path,text(&data,"name"))?;
-            let mut store=backend.store.lock().map_err(err)?;if !same_mailbox(&a,&store.account(&a.id)?){return Err("Account Changed; Refresh Folders".into());}
+            let mut store=backend.store.lock().map_err(err)?;store.check_mail_snapshot(&a,&p).map_err(|_|"Folder change may have completed; refresh before retrying".to_string())?;
             let mut next=store.data.clone();next.folder_lists.insert(a.id.clone(),json!(list));
             if op!="createFolder"{next.cache.remove(&bucket(&a.id,path));let hidden=next.prefs.hidden_folders.entry(a.id.clone()).or_default();let was_hidden=hidden.iter().any(|x|x==path);hidden.retain(|x|x!=path);if was_hidden{if let Some(ref n)=new_path{hidden.push(n.clone());}}}
             store.save(next)?;return Ok(json!({"folders":list,"path":new_path,"hiddenFolders":store.data.prefs.hidden_folders}));
         }
-        if op=="folders"{if backend.smoke{return Err("Network disabled during smoke test".into());}let (a,p)={let mut store=backend.store.lock().map_err(err)?;let a=store.account(text(&data,"id"))?;let p=store.password(&a)?;(a,p)};let list=json!(mail::folders(&a,&p)?);let mut store=backend.store.lock().map_err(err)?;if !same_mailbox(&a,&store.account(&a.id)?){return Err("Account Changed".into());}let mut next=store.data.clone();next.folder_lists.insert(a.id,list.clone());store.save(next)?;return Ok(list);}
+        if op=="folders"{if backend.smoke{return Err("Network disabled during smoke test".into());}let (a,p,_network)={let mut store=backend.store.lock().map_err(err)?;let a=store.account(text(&data,"id"))?;let p=store.password(&a)?;let scope=store.network.begin(&a.id,a.credential_storage=="vault",false)?;(a,p,scope)};let list=json!(mail::folders(&a,&p)?);let mut store=backend.store.lock().map_err(err)?;store.check_mail_snapshot(&a,&p)?;let mut next=store.data.clone();next.folder_lists.insert(a.id,list.clone());store.save(next)?;return Ok(list);}
         // Take a credential snapshot under the lock, then release it before blocking on IMAP/SMTP.
         if matches!(op.as_str(),"read"|"action"|"attachment"|"forwardAttachments"|"send") {
             if backend.smoke{return Err("Network disabled during smoke test".into());}
-            let (a,p,m)={let mut store=backend.store.lock().map_err(err)?;let m=if op=="send"{None}else{Some(reference(if op=="read"{data.clone()}else{data["message"].clone()})?)};let a=store.account(if let Some(ref m)=m{&m.account_id}else{text(&data,"id")})?;let p=store.password(&a).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;(a,p,m)};
+            let (a,p,m,_network)={let mut store=backend.store.lock().map_err(err)?;let m=if op=="send"{None}else{Some(reference(if op=="read"{data.clone()}else{data["message"].clone()})?)};let a=store.account(if let Some(ref m)=m{&m.account_id}else{text(&data,"id")})?;let p=store.password(&a).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;let scope=store.network.begin(&a.id,a.credential_storage=="vault",matches!(op.as_str(),"send"|"action")).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;(a,p,m,scope)};
             if op=="send"{let (email,accepted,id,raw)=mail::prepare_send(&a,&data["message"])?;let endpoint=delivery::endpoint(&a);{let mut s=backend.store.lock().map_err(err)?;s.check_mail_snapshot(&a,&p).map_err(|e|format!("Not Sent: {e}"))?;if !same_endpoint(&a,&s.account(&a.id)?){return Err("Not Sent: Account Changed".into());}delivery::start(&s.db,&id,&a.id,&endpoint,&raw).map_err(|e|format!("Not Sent: {e}"))?;}
               let result=mail::submit(&a,&p,&email);let s=backend.store.lock().map_err(err)?;match result{Ok(())=>{let persisted=delivery::finish(&s.db,&id,"accepted").is_ok();return Ok(json!({"accepted":accepted,"rejected":[],"sentCopyPending":persisted,"deliveryRecorded":persisted}));},Err(e)=>{let _=delivery::finish(&s.db,&id,if e.starts_with("Not Sent: "){"failed"}else{"uncertain"});return Err(e);}}}
             let m=m.unwrap();
@@ -1270,29 +1312,30 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
  if op=="sessionStatus"{let s=backend.store.lock().map_err(err)?;let a=s.account(text(&data,"id"))?;return Ok(json!({"ready":a.credential_storage=="session"&&s.session_passwords.contains_key(&a.id)}));}
  if op=="sessionUnlock"{
   if backend.smoke{return Err("Network disabled during smoke test".into());}
-  let a={let s=backend.store.lock().map_err(err)?;s.account(text(&data,"id"))?};
+  let (a,_network)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(text(&data,"id"))?;let scope=s.network.begin(&a.id,false,true)?;(a,scope)};
   if a.credential_storage!="session"||password.is_empty()||password.len()>4096||control(&password){return Err("Invalid session credential".into());}
   mail::verify(&a,&password)?;
-  let mut s=backend.store.lock().map_err(err)?;let latest=s.account(&a.id)?;if latest.credential_storage!="session"||!same_endpoint(&a,&latest){return Err("Account Changed; Try Again".into());}s.session_passwords.insert(a.id,password);return Ok(json!({"ready":true}));
+  let mut s=backend.store.lock().map_err(err)?;network::check()?;let latest=s.account(&a.id)?;if latest.credential_storage!="session"||!same_endpoint(&a,&latest){return Err("Account Changed; Try Again".into());}s.network.cancel_account(&a.id);s.session_passwords.insert(a.id,password);return Ok(json!({"ready":true}));
  }
  if op=="cleanup"{
-  let (a,credential)={let mut s=backend.store.lock().map_err(err)?;s.enforce_vault_lock();let a=s.account(text(&data,"id"))?;if a.credential_storage!="vault"{return Err("Account does not use the vault".into());}let p=s.vault.get(&a.id)?;(a,p)};
+  let (a,credential,_network)={let mut s=backend.store.lock().map_err(err)?;s.enforce_vault_lock();let a=s.account(text(&data,"id"))?;if a.credential_storage!="vault"{return Err("Account does not use the vault".into());}let p=s.vault.get(&a.id)?;let scope=s.network.begin(&a.id,true,true)?;(a,p,scope)};
   mail::verify(&a,&credential)?;
-  let mut s=backend.store.lock().map_err(err)?;s.enforce_vault_lock();let latest=s.account(&a.id)?;if latest.credential_storage!="vault"||!same_endpoint(&a,&latest)||latest.credential_active!=a.credential_active||latest.credential_aliases!=a.credential_aliases||s.vault.get(&a.id)?.as_str()!=credential.as_str(){return Err("Account Changed or Vault Locked; Try Again".into());}
+  let mut s=backend.store.lock().map_err(err)?;s.enforce_vault_lock();network::check()?;let latest=s.account(&a.id)?;if latest.credential_storage!="vault"||!same_endpoint(&a,&latest)||latest.credential_active!=a.credential_active||latest.credential_aliases!=a.credential_aliases||s.vault.get(&a.id)?.as_str()!=credential.as_str(){return Err("Account Changed or Vault Locked; Try Again".into());}
   clear_credential(&latest)?;let mut next=s.data.clone();let account=next.accounts.iter_mut().find(|x|x.id==a.id).ok_or("Account not found")?;account.credential_aliases.clear();account.credential_active=None;s.save(next)?;return Ok(vault_status(&s));
  }
- if op=="migrate"{let a={let mut s=backend.store.lock().map_err(err)?;s.enforce_vault_lock();let a=s.account(text(&data,"id"))?;if a.credential_storage!="keychain"||!s.vault.unlocked(){return Err("Unlock the vault and select a Keychain account".into());}a};let p=if password.is_empty(){let (_,p)=read_credential(&a).map_err(|_|"Keychain access declined; enter the mail password instead".to_string())?;Zeroizing::new(String::from_utf8(p.to_vec()).map_err(|_|"Invalid credential".to_string())?)}else{password.clone()};mail::verify(&a,&p)?;let mut s=backend.store.lock().map_err(err)?;s.enforce_vault_lock();if s.account(&a.id)?!=a||!s.vault.unlocked(){return Err("Account Changed or Vault Locked; Try Again".into());}let previous=s.vault.get(&a.id).ok();s.vault.put(&a.id,Some(&p))?;let mut next=s.data.clone();let account=next.accounts.iter_mut().find(|x|x.id==a.id).ok_or("Account not found")?;account.credential_storage="vault".into();account.credential_aliases=credential_services(&a);if let Err(e)=s.save(next){let _=s.vault.put(&a.id,previous.as_deref().map(String::as_str));return Err(e);}s.session_passwords.remove(&a.id);let value=vault_status(&s);drop(s);let _=app.emit("mail-vault-changed",json!({"unlocked":value["unlocked"]}));return Ok(value);}
+ if op=="migrate"{let (a,_network)={let mut s=backend.store.lock().map_err(err)?;s.enforce_vault_lock();let a=s.account(text(&data,"id"))?;if a.credential_storage!="keychain"||!s.vault.unlocked(){return Err("Unlock the vault and select a Keychain account".into());}let scope=s.network.begin(&a.id,true,true)?;(a,scope)};let p=if password.is_empty(){let (_,p)=read_credential(&a).map_err(|_|"Keychain access declined; enter the mail password instead".to_string())?;Zeroizing::new(String::from_utf8(p.to_vec()).map_err(|_|"Invalid credential".to_string())?)}else{password.clone()};mail::verify(&a,&p)?;let mut s=backend.store.lock().map_err(err)?;s.enforce_vault_lock();network::check()?;if s.account(&a.id)?!=a||!s.vault.unlocked(){return Err("Account Changed or Vault Locked; Try Again".into());}let previous=s.vault.get(&a.id).ok();s.vault.put(&a.id,Some(&p))?;let mut next=s.data.clone();let account=next.accounts.iter_mut().find(|x|x.id==a.id).ok_or("Account not found")?;account.credential_storage="vault".into();account.credential_aliases=credential_services(&a);if let Err(e)=s.save(next){let _=s.vault.put(&a.id,previous.as_deref().map(String::as_str));return Err(e);}s.network.cancel_account(&a.id);s.session_passwords.remove(&a.id);let value=vault_status(&s);drop(s);let _=app.emit("mail-vault-changed",json!({"unlocked":value["unlocked"]}));return Ok(value);}
  if op=="unlockTouch" {
   static TOUCH_UNLOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
   let _guard=TOUCH_UNLOCK.try_lock().map_err(|_|"Touch ID authentication already in progress")?;
   let pending={let mut s=backend.store.lock().map_err(err)?;s.enforce_vault_lock();s.vault.begin_touch_unlock()?};
   let verified=pending.authenticate()?;
   let mut s=backend.store.lock().map_err(err)?;
-  s.enforce_vault_lock();s.vault.commit_touch_unlock(verified)?;
+  s.enforce_vault_lock();s.vault.commit_touch_unlock(verified)?;s.network.cancel_vault();
   let value=vault_status(&s);drop(s);let _=app.emit("mail-vault-changed",json!({"unlocked":value["unlocked"]}));return Ok(value);
  }
  let mut s=backend.store.lock().map_err(err)?;
  s.enforce_vault_lock();
+ if matches!(op.as_str(),"create"|"unlock"|"lock"|"changePassword"|"enableTouch"|"disableTouch"|"import"|"reset"){s.network.cancel_vault();}
  match op.as_str(){
  "status"=>{},"create"=>s.vault.create(&password)?,"unlock"=>s.vault.unlock(&password)?,"lock"=>s.vault.lock(),"enableTouch"=>s.vault.enable_touch(&password)?,"disableTouch"=>s.vault.disable_touch(&password)?,"changePassword"=>s.vault.change_password(&password,&new_password)?,
  "export"=>{let identities=s.data.accounts.iter().filter(|a|a.credential_storage=="vault").map(|a|(a.id.clone(),delivery::endpoint(a))).collect::<Vec<_>>();s.vault.export_portable(&chosen.unwrap().into_path().map_err(err)?,&identities)?;},
@@ -1613,6 +1656,10 @@ fn main() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
                 window_size::remember(app, true);
+                let backend = app.state::<Backend>();
+                if let Ok(store) = backend.store.try_lock() {
+                    store.network.cancel_all();
+                };
             }
         });
 }

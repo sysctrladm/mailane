@@ -19,6 +19,8 @@ test('pane dividers retain an always-visible grip in both orientations and keybo
 });
 test('held candidates also enforce strict lint and audit without enabling publication',()=>{
  const workflow=fs.readFileSync('.github/workflows/macos.yml','utf8');
- const gate=workflow.slice(workflow.indexOf('      - name: Enforce lint and security gates on release candidates'),workflow.indexOf('      - run: npm run check'));
- assert.match(gate,/npm audit --audit-level=high/);assert.match(gate,/cargo fmt[^\n]+--check/);assert.match(gate,/cargo clippy[^\n]+-- -D warnings/);assert.doesNotMatch(gate,/if:|\|\|/);
+ const audit=workflow.slice(workflow.indexOf('      - name: Audit locked JavaScript dependencies'),workflow.indexOf('      - name: Check Rust formatting (required)'));
+ const fmt=workflow.slice(workflow.indexOf('      - name: Check Rust formatting (required)'),workflow.indexOf('      - name: Upload formatting correction if needed'));
+ const lint=workflow.slice(workflow.indexOf('      - name: Enforce strict Rust lint gate'),workflow.indexOf('      - run: npm run check'));
+ assert.match(audit,/npm audit --audit-level=high/);assert.match(fmt,/cargo fmt[^\n]+--check/);assert.match(fmt,/exit 1/);assert.match(lint,/cargo clippy[^\n]+-- -D warnings/);assert.doesNotMatch(audit+fmt+lint,/if:|\|\||continue-on-error/);
 });

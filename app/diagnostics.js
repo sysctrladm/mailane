@@ -5,7 +5,7 @@ window.addEventListener('error',()=>window.mailAPI?.diagnostics?.('record','fron
 window.addEventListener('unhandledrejection',()=>window.mailAPI?.diagnostics?.('record','frontend_error').catch(()=>{}));
 function diagnosticComponent(event){
  if (/^(vault|keychain)/.test(event)) return 'Security';
- if (/^(send|sent_copy|deliverySummary)$/.test(event)) return 'SMTP';
+ if (/^(send|sent_copy|deliverySummary|deliveryRecovery|retrySentCopy|dismissDelivery)$/.test(event)) return 'SMTP';
  if (/^(sync|background_sync|ackNew|notification)/.test(event)) return 'Sync';
  if (/^(saveAccount|removeAccount)$/.test(event)) return 'Authentication';
  if (/^(folders|page|starredPage|read|action|bulkAction|bulk_action|forwardAttachments|createFolder|renameFolder|deleteFolder|attachment)$/.test(event)) return 'IMAP';

@@ -151,6 +151,80 @@ fn notify(app: &tauri::AppHandle, a: &Account, p: &Prefs, arrived: &[u64], fresh
         }
     }
 }
+// A body fetch can safely finish while synchronization is in flight. Preserve
+// those newer cache fields, but never merge conflicting membership or flags.
+fn merge_cached_reads(old: &Value, current: &Value, fresh: &mut Value) -> bool {
+    if old == current {
+        return true;
+    }
+    let (Some(before), Some(after)) = (old.as_object(), current.as_object()) else {
+        return false;
+    };
+    if before.len() != after.len()
+        || before
+            .iter()
+            .any(|(k, v)| k != "rows" && after.get(k) != Some(v))
+    {
+        return false;
+    }
+    let (Some(before), Some(after)) = (old["rows"].as_array(), current["rows"].as_array()) else {
+        return false;
+    };
+    if before.len() != after.len() {
+        return false;
+    }
+    const READ_FIELDS: &[&str] = &[
+        "body",
+        "html",
+        "preview",
+        "attachments",
+        "bodyCachedAt",
+        "messageId",
+        "references",
+        "replyTo",
+        "to",
+        "cc",
+        "mimeVersion",
+        "subject",
+        "inReplyTo",
+        "headerVersion",
+    ];
+    let mut changes = HashMap::new();
+    for (a, b) in before.iter().zip(after) {
+        let (Some(a_obj), Some(b_obj)) = (a.as_object(), b.as_object()) else {
+            return false;
+        };
+        if crate::key(a) != crate::key(b)
+            || a_obj.keys().chain(b_obj.keys()).any(|k| {
+                !READ_FIELDS.contains(&k.as_str()) && a_obj.get(k) != b_obj.get(k)
+            })
+        {
+            return false;
+        }
+        if a != b {
+            changes.insert(crate::key(a), (a_obj, b_obj));
+        }
+    }
+    if let Some(rows) = fresh["rows"].as_array_mut() {
+        for row in rows {
+            if let Some((a, b)) = changes.get(&crate::key(row)) {
+                if let Some(out) = row.as_object_mut() {
+                    for &field in READ_FIELDS {
+                        if a.get(field) != b.get(field) {
+                            if let Some(v) = b.get(field) {
+                                out.insert(field.into(), v.clone());
+                            } else {
+                                out.remove(field);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
 pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
     let backend = app.state::<Backend>();
     if backend.smoke {
@@ -167,12 +241,13 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
         set: &backend.sync_active,
         key: k.clone(),
     };
-    let (a, password, old) = {
+    let (a, password, old, _network) = {
         let mut store = backend.store.lock().map_err(err)?;
         let a = store.account(id)?;
         let password = store.password(&a)?;
         let old = store.data.cache.get(&k).cloned().unwrap_or(Value::Null);
-        (a, password, old)
+        let scope = store.network.begin(id, a.credential_storage == "vault", false)?;
+        (a, password, old, scope)
     };
     let _ = app.emit("mail-sync-start", json!({"accountId":id,"folder":folder}));
     if folder == "INBOX" {
@@ -180,17 +255,28 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
             let store = backend.store.lock().map_err(err)?;
             crate::delivery::pending(&store.db, id, &crate::delivery::endpoint(&a))?
         };
-        for (mid, raw) in pending {
-            let active = {
+        for mid in pending {
+            let (raw, _copy_scope) = {
                 let mut store = backend.store.lock().map_err(err)?;
-                store.check_mail_snapshot(&a, &password).is_ok()
-                    && store
-                        .account(id)
-                        .is_ok_and(|latest| crate::same_endpoint(&a, &latest))
+                if store.check_mail_snapshot(&a, &password).is_err() {
+                    break;
+                }
+                let Ok(scope) = store.network.begin(id, a.credential_storage == "vault", true)
+                else {
+                    // A foreground mutation is already running; retry next sync.
+                    break;
+                };
+                let Ok(raw) = crate::delivery::accepted_copy(
+                    &store.db,
+                    id,
+                    &crate::delivery::endpoint(&a),
+                    &mid,
+                ) else {
+                    continue;
+                };
+                crate::delivery::schedule_retry(&store.db, id, &mid)?;
+                (raw, scope)
             };
-            if !active {
-                break;
-            }
             let result = mail::save_sent(&a, &password, &mid, &raw);
             backend.diagnostics.record(
                 "sent_copy",
@@ -213,7 +299,11 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
     let prefs = {
         let mut store = backend.store.lock().map_err(err)?;
         store.check_mail_snapshot(&a, &password)?;
-        if store.data.cache.get(&k).unwrap_or(&Value::Null) != &old {
+        if !merge_cached_reads(
+            &old,
+            store.data.cache.get(&k).unwrap_or(&Value::Null),
+            &mut fresh,
+        ) {
             return Err("Mailbox Changed During Sync; Retry".into());
         }
         let mut next = store.data.clone();
@@ -360,4 +450,21 @@ mod tests {
         assert!(track_new(&old, &mut f, &HashSet::from([99])).is_empty());
         assert_eq!(f["newCount"], 0);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn sync_merges_only_compatible_newer_body_fields() {
+    let old = json!({"uidValidity":"1","rows":[{"accountId":"a","folder":"INBOX","uidValidity":"1","uid":7,"unread":true,"body":"old"}]});
+    let mut current = old.clone();
+    current["rows"][0]["body"] = json!("new");
+    let mut fresh = old.clone();
+    fresh["rows"][0]["unread"] = json!(false);
+    assert!(merge_cached_reads(&old, &current, &mut fresh));
+    assert_eq!(fresh["rows"][0]["body"], "new");
+    assert_eq!(fresh["rows"][0]["unread"], false);
+    current["rows"][0]["unread"] = json!(false);
+    assert!(!merge_cached_reads(&old, &current, &mut fresh));
+    current["rows"][0]["uidValidity"] = json!("2");
+    assert!(!merge_cached_reads(&old, &current, &mut fresh));
 }

@@ -1,0 +1,248 @@
+//! Bounded, cancellable authenticated IMAP operations. SMTP has a separate
+//! transport; an in-flight SMTP submission is not retried on cancellation.
+use crate::Res;
+use std::{
+    cell::RefCell,
+    io::{self, Read, Write},
+    net::{Shutdown, TcpStream},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, Weak,
+    },
+    time::{Duration, Instant},
+};
+
+const MAX_OPERATIONS: usize = 8;
+const MAX_PER_ACCOUNT: usize = 4;
+const MAX_RECEIVE: usize = 48 * 1024 * 1024;
+const DEADLINE: Duration = Duration::from_secs(120);
+
+pub(crate) struct Operation {
+    account: String,
+    vault: bool,
+    mutation: bool,
+    cancelled: AtomicBool,
+    deadline: Instant,
+    socket: Mutex<Option<TcpStream>>,
+}
+impl Operation {
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        if let Ok(socket) = self.socket.lock() {
+            let _ = socket.as_ref().map(|stream| stream.shutdown(Shutdown::Both));
+        }
+    }
+    fn check(&self) -> Res<()> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err("Mail operation cancelled; refresh before retrying".into());
+        }
+        if Instant::now() >= self.deadline {
+            self.cancel();
+            return Err("Mail operation exceeded its time budget".into());
+        }
+        Ok(())
+    }
+    fn attach(&self, stream: &TcpStream) -> Res<()> {
+        let mut socket = self.socket.lock().map_err(crate::err)?;
+        self.check_without_lock()?;
+        *socket = Some(stream.try_clone().map_err(crate::err)?);
+        Ok(())
+    }
+    fn check_without_lock(&self) -> Res<()> {
+        if self.cancelled.load(Ordering::Acquire) || Instant::now() >= self.deadline {
+            return Err("Mail operation cancelled or timed out".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Registry(Vec<Weak<Operation>>);
+impl Registry {
+    pub(crate) fn begin(&mut self, account: &str, vault: bool, mutation: bool) -> Res<Scope> {
+        self.0.retain(|entry| entry.strong_count() != 0);
+        let active: Vec<_> = self.0.iter().filter_map(Weak::upgrade).collect();
+        if active.len() >= MAX_OPERATIONS
+            || active.iter().filter(|op| op.account == account).count() >= MAX_PER_ACCOUNT
+        {
+            return Err("Too many mail operations; try again shortly".into());
+        }
+        if mutation && active.iter().any(|op| op.account == account && op.mutation) {
+            return Err("Another mail change is in progress; refresh and retry".into());
+        }
+        let op = Arc::new(Operation {
+            account: account.into(),
+            vault,
+            mutation,
+            cancelled: AtomicBool::new(false),
+            deadline: Instant::now() + DEADLINE,
+            socket: Mutex::new(None),
+        });
+        self.0.push(Arc::downgrade(&op));
+        Ok(enter(Some(op)))
+    }
+    pub(crate) fn mutation_active(&self, id: &str) -> bool {
+        self.0
+            .iter()
+            .filter_map(Weak::upgrade)
+            .any(|op| op.account == id && op.mutation)
+    }
+    pub(crate) fn cancel_account(&self, id: &str) {
+        for op in self.0.iter().filter_map(Weak::upgrade) {
+            if op.account == id {
+                op.cancel();
+            }
+        }
+    }
+    pub(crate) fn cancel_vault(&self) {
+        for op in self.0.iter().filter_map(Weak::upgrade) {
+            if op.vault {
+                op.cancel();
+            }
+        }
+    }
+    pub(crate) fn cancel_all(&self) {
+        for op in self.0.iter().filter_map(Weak::upgrade) {
+            op.cancel();
+        }
+    }
+    pub(crate) fn expire(&self) {
+        for op in self.0.iter().filter_map(Weak::upgrade) {
+            if Instant::now() >= op.deadline {
+                op.cancel();
+            }
+        }
+    }
+}
+thread_local! {
+    static CURRENT: RefCell<Option<Arc<Operation>>> = const { RefCell::new(None) };
+}
+pub(crate) struct Scope(Option<Arc<Operation>>);
+impl Drop for Scope {
+    fn drop(&mut self) {
+        CURRENT.with(|slot| *slot.borrow_mut() = self.0.take());
+    }
+}
+pub(crate) fn current() -> Option<Arc<Operation>> {
+    CURRENT.with(|slot| slot.borrow().clone())
+}
+pub(crate) fn enter(op: Option<Arc<Operation>>) -> Scope {
+    Scope(CURRENT.with(|slot| slot.replace(op)))
+}
+pub(crate) fn check() -> Res<()> {
+    current().map_or(Ok(()), |op| op.check())
+}
+pub(crate) fn cancel_current() {
+    if let Some(op) = current() {
+        op.cancel();
+    }
+}
+pub(crate) fn detach() {
+    let Some(op) = current() else {
+        return;
+    };
+    let Ok(mut socket) = op.socket.lock() else {
+        return;
+    };
+    *socket = None;
+}
+pub(crate) fn attach(stream: &TcpStream) -> Res<()> {
+    current().map_or(Ok(()), |op| op.attach(stream))
+}
+
+/// Restrict cumulative decrypted response bytes, including dishonest IMAP
+/// literals and unsolicited responses. The cap bounds stream reads, not all
+/// allocations inside the parser.
+pub(crate) struct Bounded<S> {
+    inner: S,
+    remaining: usize,
+}
+impl<S> Bounded<S> {
+    pub(crate) fn new(inner: S) -> Self {
+        Self {
+            inner,
+            remaining: MAX_RECEIVE,
+        }
+    }
+}
+fn io_check() -> io::Result<()> {
+    check().map_err(io::Error::other)
+}
+impl<S: Read> Read for Bounded<S> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        io_check()?;
+        if out.is_empty() {
+            return Ok(0);
+        }
+        if self.remaining == 0 {
+            return Err(io::Error::other("IMAP response byte budget exceeded"));
+        }
+        let limit = out.len().min(self.remaining);
+        let n = self.inner.read(&mut out[..limit])?;
+        self.remaining -= n;
+        io_check()?;
+        Ok(n)
+    }
+}
+impl<S: Write> Write for Bounded<S> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        io_check()?;
+        self.inner.write(data)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        io_check()?;
+        self.inner.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lock_cancels_old_scope_but_not_other_accounts() {
+        let mut registry = Registry::default();
+        let old = registry.begin("vault", true, false).unwrap();
+        let other = registry.begin("keychain", false, false).unwrap();
+        registry.cancel_vault();
+        assert!(check().is_ok());
+        drop(other);
+        assert!(check().is_err());
+        drop(old);
+        let new = registry.begin("vault", true, false).unwrap();
+        assert!(check().is_ok());
+        drop(new);
+    }
+    #[test]
+    fn mutations_do_not_overlap_on_one_account() {
+        let mut registry = Registry::default();
+        let first = registry.begin("a", false, true).unwrap();
+        assert!(registry.begin("a", false, true).is_err());
+        let second = registry.begin("b", false, true).unwrap();
+        drop(second);
+        drop(first);
+        assert!(registry.begin("a", false, true).is_ok());
+    }
+    #[test]
+    fn cancellation_shuts_down_registered_socket() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut registry = Registry::default();
+        let _scope = registry.begin("vault", true, false).unwrap();
+        attach(&client).unwrap();
+        registry.cancel_vault();
+        assert!(check().is_err());
+        assert_eq!(peer.read(&mut [0; 1]).unwrap(), 0);
+    }
+    #[test]
+    fn receive_budget_never_reads_beyond_limit() {
+        let mut stream = Bounded {
+            inner: &b"abcdef"[..],
+            remaining: 3,
+        };
+        let mut out = [0; 8];
+        assert_eq!(stream.read(&mut out).unwrap(), 3);
+        assert!(stream.read(&mut out).is_err());
+    }
+}

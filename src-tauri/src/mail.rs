@@ -13,9 +13,10 @@ use std::{
     net::{TcpStream, ToSocketAddrs},
     time::Duration,
 };
-type Session = imap::Session<TlsStream<TcpStream>>;
+type Session = imap::Session<crate::network::Bounded<TlsStream<TcpStream>>>;
 
 fn connect(a: &Account, password: &str) -> Res<Session> {
+    crate::network::check()?;
     let tls = TlsConnector::builder()
         .min_protocol_version(Some(native_tls::Protocol::Tlsv12))
         .build()
@@ -26,6 +27,7 @@ fn connect(a: &Account, password: &str) -> Res<Session> {
     let mut stream = None;
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     for addr in addrs {
+        crate::network::check()?;
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
             break;
@@ -36,6 +38,8 @@ fn connect(a: &Account, password: &str) -> Res<Session> {
         }
     }
     let stream = stream.ok_or("IMAP connection failed")?;
+    crate::network::attach(&stream)?;
+    crate::network::check()?;
     stream
         .set_read_timeout(Some(Duration::from_secs(30)))
         .map_err(err)?;
@@ -45,7 +49,7 @@ fn connect(a: &Account, password: &str) -> Res<Session> {
     let stream = tls
         .connect(&a.imap_host, stream)
         .map_err(|_| "IMAP TLS handshake failed (check server name and certificate)".to_string())?;
-    let mut client = imap::Client::new(stream);
+    let mut client = imap::Client::new(crate::network::Bounded::new(stream));
     client.read_greeting().map_err(err)?;
     client
         .login(&a.username, password)
@@ -54,7 +58,10 @@ fn connect(a: &Account, password: &str) -> Res<Session> {
 fn with_session<T>(a: &Account, password: &str, f: impl FnOnce(&mut Session) -> Res<T>) -> Res<T> {
     let mut s = connect(a, password)?;
     let result = f(&mut s);
-    let _ = s.logout();
+    if crate::network::check().is_ok() {
+        let _ = s.logout();
+    }
+    crate::network::detach();
     result
 }
 fn smtp(a: &Account, p: &str) -> Res<SmtpTransport> {
@@ -117,13 +124,17 @@ pub fn verify(a: &Account, p: &str) -> Res<()> {
     let worker_stage = stage.clone();
     let (tx, rx) = mpsc::channel();
     let started = std::time::Instant::now();
+    let operation = crate::network::current();
     std::thread::Builder::new().name("mailane-account-check".into()).spawn(move || {
+        let _scope = crate::network::enter(operation);
         let result = (|| -> Res<()> {
             // No LOGOUT roundtrip is required for a connection probe; dropping closes the socket.
             let mut session=connect(&a,&p).map_err(|e|format!("IMAP: {e}"))?;
             session.list(Some(""),Some("*")).map_err(|e|format!("IMAP folder check failed: {}",err(e)))?;
             drop(session);
+            crate::network::detach();
             if started.elapsed() >= VERIFY_TIMEOUT { return Err("IMAP test timed out. No account was saved.".into()); }
+            crate::network::check()?;
             worker_stage.store(true,Ordering::Release);
             let transport=smtp(&a,&p).map_err(|e|format!("SMTP settings: {e}"))?;
             if !transport.test_connection().map_err(|e| if e.is_timeout() { "SMTP connection timed out; check server, port and TLS mode".to_string() } else { "SMTP connection or authentication failed; check server, port, TLS mode and password".to_string() })? {
@@ -134,7 +145,11 @@ pub fn verify(a: &Account, p: &str) -> Res<()> {
         drop(guard);
         let _=tx.send(result);
     }).map_err(|_|"Could not start connection test. Please retry.".to_string())?;
-    wait_for_verification(rx, VERIFY_TIMEOUT.saturating_sub(started.elapsed()), &stage)
+    let result = wait_for_verification(rx, VERIFY_TIMEOUT.saturating_sub(started.elapsed()), &stage);
+    if result.is_err() {
+        crate::network::cancel_current();
+    }
+    result
 }
 
 fn role(path: &str, attrs: &[NameAttribute<'_>]) -> String {
@@ -449,7 +464,7 @@ pub fn incremental(
                     continue;
                 }
                 let Some(raw) = m.header() else { continue };
-                let Ok((h, _)) = mailparse::parse_headers(raw) else {
+                let Ok((h, _)) = checked_headers(raw) else {
                     continue;
                 };
                 let (name, email) = address(&h, "From");
@@ -575,8 +590,7 @@ fn page_session(s: &mut Session, a: &Account, request: PageQuery<'_>) -> Res<Val
             if !chunk.contains(&uid) || m.flags().contains(&Flag::Deleted) {
                 continue;
             }
-            let (h, _) =
-                mailparse::parse_headers(m.header().unwrap_or(b"\r\n")).unwrap_or_default();
+            let (h, _) = checked_headers(m.header().unwrap_or(b"\r\n")).unwrap_or_default();
             let (name, email) = address(&h, "From");
             rows.push(json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":crate::headers::subject(&h),"date":m.internal_date().map(|d|d.to_rfc3339()).unwrap_or_default(),"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default(),"references":h.get_first_value("References").unwrap_or_default(),"inReplyTo":h.get_first_value("In-Reply-To").unwrap_or_default(),"headerVersion":crate::headers::VERSION,"unread":!m.flags().contains(&Flag::Seen),"star":m.flags().contains(&Flag::Flagged)}));
         }
@@ -665,7 +679,7 @@ pub fn conversation_search(a: &Account, p: &str, ids: &[String]) -> Res<Value> {
                 if !uids.contains(&uid) || m.flags().contains(&Flag::Deleted) {
                     continue;
                 }
-                let Ok((h, _)) = mailparse::parse_headers(m.header().unwrap_or(b"\r\n")) else {
+                let Ok((h, _)) = checked_headers(m.header().unwrap_or(b"\r\n")) else {
                     continue;
                 };
                 let (name, email) = address(&h, "From");
@@ -795,12 +809,68 @@ fn select_ref(s: &mut Session, m: &MessageRef) -> Res<()> {
     Ok(())
 }
 // Enumerate MIME parts consistently for metadata and on-demand downloads.
+const MAX_MESSAGE_BYTES: usize = 25 * 1024 * 1024;
+const MAX_HEADER_BYTES: usize = 256 * 1024;
+const MAX_BOUNDARY_LINES: usize = 256;
+
+fn checked_headers(raw: &[u8]) -> Res<(Vec<mailparse::MailHeader<'_>>, usize)> {
+    if raw.len() > MAX_HEADER_BYTES {
+        return Err("Message headers exceed the reading limit".into());
+    }
+    mailparse::parse_headers(raw).map_err(err)
+}
+
+// Cheap conservative preflight before asking the MIME library to build a tree.
+// This is an additional resource limit, not a proof of parser memory safety.
+fn parse_bounded_mail(raw: &[u8]) -> Res<ParsedMail<'_>> {
+    if raw.len() > MAX_MESSAGE_BYTES {
+        return Err("Message exceeds the 25 MB reading limit".into());
+    }
+    let mut boundary_lines = 0;
+    let mut header_bytes = 0usize;
+    let mut in_headers = true;
+    for line in raw.split(|b| *b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.starts_with(b"--") {
+            boundary_lines += 1;
+            if boundary_lines > MAX_BOUNDARY_LINES {
+                return Err("Message contains too many MIME boundary-like lines".into());
+            }
+            // A multipart boundary may start a new header block. Treat body
+            // lines that resemble headers conservatively until the next blank.
+            header_bytes = 0;
+            in_headers = true;
+        } else if in_headers {
+            if line.is_empty() {
+                in_headers = false;
+            } else {
+                header_bytes = header_bytes.saturating_add(line.len() + 1);
+                if header_bytes > MAX_HEADER_BYTES {
+                    return Err("Message headers exceed the reading limit".into());
+                }
+            }
+        }
+    }
+    let parsed = mailparse::parse_mail(raw).map_err(err)?;
+    let mut stack = vec![(&parsed, 0usize)];
+    let mut parts = 0;
+    while let Some((part, depth)) = stack.pop() {
+        parts += 1;
+        if depth > 64 || parts > MAX_BOUNDARY_LINES {
+            return Err("Message MIME structure exceeds the reading limit".into());
+        }
+        stack.extend(part.subparts.iter().map(|child| (child, depth + 1)));
+    }
+    Ok(parsed)
+}
+
 fn collect_parts<'a, 'b>(
     m: &'a ParsedMail<'b>,
     text: &mut Vec<String>,
     html: &mut Vec<String>,
     files: &mut Vec<&'a ParsedMail<'b>>,
     depth: usize,
+    include_text: bool,
 ) {
     if depth > 64 {
         return;
@@ -819,18 +889,18 @@ fn collect_parts<'a, 'b>(
         files.push(m);
         return;
     }
-    if m.ctype.mimetype.eq_ignore_ascii_case("text/plain") {
+    if include_text && m.ctype.mimetype.eq_ignore_ascii_case("text/plain") {
         if let Ok(s) = m.get_body() {
             text.push(s);
         }
     }
-    if m.ctype.mimetype.eq_ignore_ascii_case("text/html") {
+    if include_text && m.ctype.mimetype.eq_ignore_ascii_case("text/html") {
         if let Ok(s) = m.get_body() {
             html.push(s);
         }
     }
     for part in &m.subparts {
-        collect_parts(part, text, html, files, depth + 1);
+        collect_parts(part, text, html, files, depth + 1, include_text);
     }
 }
 fn file_name(m: &ParsedMail<'_>, index: usize) -> String {
@@ -851,7 +921,7 @@ fn fetch_raw(s: &mut Session, m: &MessageRef) -> Res<Vec<u8>> {
         .find(|v| v.uid == Some(m.uid))
         .and_then(|v| v.size)
         .ok_or("Message no longer exists")?;
-    if size > 25 * 1024 * 1024 {
+    if size as usize > MAX_MESSAGE_BYTES {
         return Err("Message exceeds the 25 MB reading limit".into());
     }
     let messages = s.uid_fetch(&uid, "(UID BODY.PEEK[])").map_err(err)?;
@@ -860,7 +930,7 @@ fn fetch_raw(s: &mut Session, m: &MessageRef) -> Res<Vec<u8>> {
         .find(|v| v.uid == Some(m.uid))
         .and_then(|v| v.body())
         .ok_or("Message body unavailable")?;
-    if raw.len() > 25 * 1024 * 1024 {
+    if raw.len() > MAX_MESSAGE_BYTES {
         return Err("Message exceeds the reading limit".into());
     }
     Ok(raw.to_vec())
@@ -883,16 +953,18 @@ fn addresses(headers: &[mailparse::MailHeader<'_>], key: &str) -> Vec<String> {
     out
 }
 fn parse_content(raw: &[u8]) -> Res<Value> {
-    let parsed = mailparse::parse_mail(raw).map_err(err)?;
+    let parsed = parse_bounded_mail(raw)?;
     let (mut text, mut html, mut files) = (vec![], vec![], vec![]);
-    collect_parts(&parsed, &mut text, &mut html, &mut files, 0);
+    collect_parts(&parsed, &mut text, &mut html, &mut files, 0, true);
     let attachments:Vec<Value>=files.iter().enumerate().map(|(i,m)|json!({"index":i,"name":file_name(m,i),"size":m.get_body_raw().map(|x|x.len()).unwrap_or(0),"mime":m.ctype.mimetype,"cid":m.headers.get_first_value("Content-ID").unwrap_or_default().trim_matches(['<','>'])})).collect();
     let body = text.join("\n\n").chars().take(500_000).collect::<String>();
     let html = html.join("\n").chars().take(750_000).collect::<String>();
     let preview = body
         .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+        .flat_map(|word| word.chars().chain(std::iter::once(' ')))
+        .take(181)
+        .collect::<String>()
+        .trim_end()
         .chars()
         .take(180)
         .collect::<String>();
@@ -915,9 +987,9 @@ pub fn attachment(
 ) -> Res<(String, String, Vec<u8>)> {
     with_session(a, p, |s| {
         let raw = fetch_raw(s, m)?;
-        let parsed = mailparse::parse_mail(&raw).map_err(err)?;
+        let parsed = parse_bounded_mail(&raw)?;
         let mut files = vec![];
-        collect_parts(&parsed, &mut vec![], &mut vec![], &mut files, 0);
+        collect_parts(&parsed, &mut vec![], &mut vec![], &mut files, 0, false);
         let part = files.get(index).ok_or("Attachment not found")?;
         let bytes = part.get_body_raw().map_err(err)?;
         if bytes.len() > 16 * 1024 * 1024 {
@@ -930,9 +1002,9 @@ pub fn forward_attachments(a: &Account, p: &str, m: &MessageRef) -> Res<Value> {
     use base64::Engine;
     with_session(a, p, |s| {
         let raw = fetch_raw(s, m)?;
-        let parsed = mailparse::parse_mail(&raw).map_err(err)?;
+        let parsed = parse_bounded_mail(&raw)?;
         let mut parts = vec![];
-        collect_parts(&parsed, &mut vec![], &mut vec![], &mut parts, 0);
+        collect_parts(&parsed, &mut vec![], &mut vec![], &mut parts, 0, false);
         if parts.len() > 30 {
             return Err("Original message exceeds the 30 attachment limit".into());
         }
@@ -1263,7 +1335,9 @@ pub fn prepare_send(a: &Account, input: &Value) -> Res<(Message, Vec<String>, St
     Ok((email, accepted, id, raw))
 }
 pub fn submit(a: &Account, p: &str, email: &Message) -> Res<()> {
-    smtp(a,p).map_err(|e|format!("Not Sent: {e}"))?.send(email).map_err(|_|"SMTP submission failed or delivery is uncertain. Check with your provider before retrying.".to_string())?;
+    let transport = smtp(a, p).map_err(|e| format!("Not Sent: {e}"))?;
+    crate::network::check().map_err(|e| format!("Not Sent: {e}"))?;
+    transport.send(email).map_err(|_|"SMTP submission failed or delivery is uncertain. Check with your provider before retrying.".to_string())?;
     Ok(())
 }
 // Only called after SMTP acceptance. A failed APPEND never causes another SMTP submission.
@@ -1304,7 +1378,7 @@ pub fn save_sent(a: &Account, p: &str, id: &str, raw: &[u8]) -> Res<()> {
                     continue;
                 }
                 let Some(raw) = m.header() else { continue };
-                let Ok((h, _)) = mailparse::parse_headers(raw) else {
+                let Ok((h, _)) = checked_headers(raw) else {
                     continue;
                 };
                 checked.insert(uid);
@@ -1403,7 +1477,7 @@ mod mime_tests {
         assert_eq!(content["attachments"].as_array().unwrap().len(), 2);
         assert_eq!(content["cc"], json!(["copy@example.com"]));
         let mut files = vec![];
-        collect_parts(&parsed, &mut vec![], &mut vec![], &mut files, 0);
+        collect_parts(&parsed, &mut vec![], &mut vec![], &mut files, 0, false);
         assert!(files
             .iter()
             .any(|f| f.get_body_raw().unwrap().as_slice() == b"hello"));
@@ -1442,4 +1516,17 @@ mod conversation_tests {
         assert!(conversation_criteria(&[]).is_err());
         assert!(conversation_criteria(&vec!["<a@b>".into(); 9]).is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn mime_preflight_rejects_excess_boundaries_and_headers() {
+    let large = format!("Subject: {}\r\n\r\nHi", "x".repeat(MAX_HEADER_BYTES));
+    assert!(parse_bounded_mail(large.as_bytes()).is_err());
+    let excessive = format!(
+        "Subject: Test\r\n\r\n{}",
+        "--part\r\n\r\n".repeat(MAX_BOUNDARY_LINES + 1)
+    );
+    assert!(parse_bounded_mail(excessive.as_bytes()).is_err());
+    assert!(parse_bounded_mail(b"Subject: Test\r\n\r\nHello").is_ok());
 }

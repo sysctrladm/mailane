@@ -423,3 +423,8 @@ html[data-input-mode=pointer] .message:focus .sender,html[data-input-mode=arrow]
 .about-website:focus-visible{outline:1px solid var(--keyboard-ring);outline-offset:3px;border-radius:2px;text-decoration:none}
 .about-privacy{margin:14px 0 0;text-align:center}
 .about-copyright{text-align:center;margin:14px 0 0}
+
+/* Delivery recovery uses the existing Settings typography and neutral borders. */
+.delivery-recovery-row{gap:12px;align-items:flex-start}
+.delivery-recovery-info{min-width:0;flex:1;overflow-wrap:anywhere}
+.delivery-recovery-actions{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex-shrink:0}
