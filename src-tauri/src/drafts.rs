@@ -1,6 +1,6 @@
-use super::{err, text, Res};
 #[cfg(test)]
 use super::database;
+use super::{err, text, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 #[cfg(test)]
@@ -68,12 +68,11 @@ pub(crate) fn request(db: &Connection, op: &str, v: Value) -> Res<Value> {
             serde_json::from_str(&raw.ok_or("Draft no longer exists")?).map_err(err)
         }
         "draftDelete" => {
-            db
-                .execute(
-                    "DELETE FROM drafts WHERE id=?1 AND account=?2",
-                    params![id, account],
-                )
-                .map_err(err)?;
+            db.execute(
+                "DELETE FROM drafts WHERE id=?1 AND account=?2",
+                params![id, account],
+            )
+            .map_err(err)?;
             Ok(json!(true))
         }
         _ => Err("Unknown draft operation".into()),

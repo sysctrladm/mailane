@@ -88,7 +88,7 @@ jobs:
     if: needs.resolve-lockfile.outputs.ready == 'true'
     runs-on: macos-15
     env:
-      MACOSX_DEPLOYMENT_TARGET: "12.0"
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
     timeout-minutes: 75
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -122,7 +122,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
-          key: macos-universal-rust-1.95.0
+          key: macos-universal-min15-rust-1.95.0
           # Preserve completed dependency work if a development test fails.
           cache-on-failure: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
           save-if: ${{ github.event_name != 'pull_request' }}
@@ -221,6 +221,10 @@ jobs:
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Contents/Info.plist")
           BIN="$APP/Contents/MacOS/$EXEC"
           lipo "$BIN" -verify_arch arm64 x86_64
+          test "$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$APP/Contents/Info.plist")" = '15.0'
+          for ARCH in arm64 x86_64; do
+            otool -arch "$ARCH" -l "$BIN" | awk '$1 == "minos" { seen++; if ($2 !~ /^15\.0(\.0)?$/) bad=1 } END { exit !(seen && !bad) }'
+          done
           # Report actual slices instead of guessing where encryption increased size.
           for ARCH in arm64 x86_64; do
             SLICE="$RUNNER_TEMP/mailane-$ARCH"
@@ -238,7 +242,7 @@ jobs:
           DMG="release/Mailane-$VERSION-universal.dmg"
           "$RUNNER_TEMP/mailane-dmg/bin/dmgbuild" -s build/dmg-settings.py -D app="$PWD/$APP" -D background="$PWD/build/dmg-background.png" Mailane "$DMG"
           # LZMA-compressed ULMO is supported by macOS 10.15+, below our
-          # macOS 12 minimum. Keep UDZO if conversion fails or is not smaller.
+          # macOS 15 minimum. Keep UDZO if conversion fails or is not smaller.
           SMALL="${DMG%.dmg}-compact.dmg"
           if hdiutil convert "$DMG" -format ULMO -o "$SMALL" && hdiutil verify "$SMALL"; then
             if [[ $(stat -f%z "$SMALL") -lt $(stat -f%z "$DMG") ]]; then
@@ -279,19 +283,42 @@ jobs:
             src-tauri/Cargo.lock
             package-lock.json
           if-no-files-found: error
-  intel-test:
+  native-test:
     needs: build
-    runs-on: macos-15-intel
-    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            major: '15'
+          - runner: macos-15-intel
+            arch: x86_64
+            major: '15'
+          - runner: macos-26
+            arch: arm64
+            major: '26'
+          - runner: macos-26-intel
+            arch: x86_64
+            major: '26'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           name: Mailane-v${{ needs.build.outputs.version }}-universal
           path: downloads
-      - name: Native Intel smoke test from DMG
+      - name: Native smoke test from DMG
         shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+          EXPECTED_MAJOR: ${{ matrix.major }}
         run: |
           set -euo pipefail
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          OS_VERSION=$(sw_vers -productVersion)
+          test "${OS_VERSION%%.*}" = "$EXPECTED_MAJOR"
+          echo "Testing $OS_VERSION ($EXPECTED_ARCH)" >> "$GITHUB_STEP_SUMMARY"
           DMG=$(find downloads -name '*.dmg' -print -quit)
           test -n "$DMG"
           MOUNT=$(mktemp -d)
@@ -303,7 +330,7 @@ jobs:
           "$APP/Contents/MacOS/$EXEC" --smoke-test
   release:
     if: needs.build.outputs.release_ready == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: [build, intel-test, dependency-audit]
+    needs: [build, native-test, dependency-audit]
     runs-on: ubuntu-latest
     permissions:
       contents: write

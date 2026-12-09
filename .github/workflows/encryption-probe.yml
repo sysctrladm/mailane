@@ -58,7 +58,7 @@ jobs:
           path: build/encryption-probe
       - name: Test patched SQLCipher on synthetic mailbox only
         env:
-          MACOSX_DEPLOYMENT_TARGET: '12.0'
+          MACOSX_DEPLOYMENT_TARGET: '15.0'
         run: |
           set -euo pipefail
           test -f build/RELEASE-HOLD

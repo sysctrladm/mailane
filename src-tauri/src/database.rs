@@ -24,6 +24,16 @@ pub(crate) fn random_key() -> Res<DatabaseKey> {
     Ok(key)
 }
 
+// Validate the decoded vault secret before using it as a database key.
+pub(crate) fn decode_key(bytes: Zeroizing<Vec<u8>>) -> Res<DatabaseKey> {
+    if bytes.len() != 32 {
+        return Err("Invalid mailbox key".into());
+    }
+    let mut key = Zeroizing::new([0; 32]);
+    key.copy_from_slice(&bytes);
+    Ok(key)
+}
+
 // Refuse legacy data without writing, truncating, or generating a replacement key.
 pub(crate) fn existing_database(path: &Path) -> Res<bool> {
     let metadata = match fs::symlink_metadata(path) {
@@ -201,5 +211,7 @@ mod tests {
         for size in [0, 31, 33] {
             assert!(decode_key(Zeroizing::new(vec![0; size])).is_err());
         }
+        let decoded = decode_key(Zeroizing::new(vec![42; 32])).unwrap();
+        assert_eq!(&decoded[..], &[42; 32]);
     }
 }

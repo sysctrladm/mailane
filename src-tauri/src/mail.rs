@@ -345,7 +345,9 @@ pub fn manage_folder(
                     .ok_or("This folder cannot be modified.")?;
                 let delim = old["delimiter"].as_str().unwrap_or("");
                 if !delim.is_empty()
-                    && paths.iter().any(|p| p.starts_with(&format!("{path}{delim}")))
+                    && paths
+                        .iter()
+                        .any(|p| p.starts_with(&format!("{path}{delim}")))
                 {
                     return Err("Move or remove child folders first.".into());
                 }
@@ -823,9 +825,7 @@ pub fn starred_page(
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok())
                 .ok_or("Invalid Todo cursor")?;
-            let expected = cursor["validity"]
-                .as_str()
-                .ok_or("Invalid Todo validity")?;
+            let expected = cursor["validity"].as_str().ok_or("Invalid Todo validity")?;
             match page_session(
                 s,
                 a,
@@ -1600,10 +1600,46 @@ fn mime_preflight_rejects_excess_boundaries_and_headers() {
 fn folder_reconciliation_distinguishes_confirmed_and_ambiguous_changes() {
     let visible = vec![json!({"path":"New"})];
     let paths = vec!["New".to_owned(), "Hidden".to_owned()];
-    assert!(folder_change_matches("deleteFolder", "Old", None, &visible, &paths));
-    assert!(!folder_change_matches("deleteFolder", "Hidden", None, &visible, &paths));
-    assert!(folder_change_matches("createFolder", "", Some("New"), &visible, &paths));
-    assert!(folder_change_matches("renameFolder", "Old", Some("New"), &visible, &paths));
-    assert!(!folder_change_matches("renameFolder", "Hidden", Some("New"), &visible, &paths));
-    assert!(!folder_change_matches("createFolder", "", Some("Hidden"), &visible, &paths));
+    assert!(folder_change_matches(
+        "deleteFolder",
+        "Old",
+        None,
+        &visible,
+        &paths
+    ));
+    assert!(!folder_change_matches(
+        "deleteFolder",
+        "Hidden",
+        None,
+        &visible,
+        &paths
+    ));
+    assert!(folder_change_matches(
+        "createFolder",
+        "",
+        Some("New"),
+        &visible,
+        &paths
+    ));
+    assert!(folder_change_matches(
+        "renameFolder",
+        "Old",
+        Some("New"),
+        &visible,
+        &paths
+    ));
+    assert!(!folder_change_matches(
+        "renameFolder",
+        "Hidden",
+        Some("New"),
+        &visible,
+        &paths
+    ));
+    assert!(!folder_change_matches(
+        "createFolder",
+        "",
+        Some("Hidden"),
+        &visible,
+        &paths
+    ));
 }

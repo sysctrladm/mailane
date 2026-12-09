@@ -312,16 +312,18 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
         let a = store.account(id)?;
         let password = store.password(&a)?;
         let old = store.data.cache.get(&k).cloned().unwrap_or(Value::Null);
-        let scope = store
-            .network
-            .begin(id, false)?;
+        let scope = store.network.begin(id, false)?;
         (a, password, old, scope)
     };
     let _ = app.emit("mail-sync-start", json!({"accountId":id,"folder":folder}));
     if folder == "INBOX" {
         let pending = {
             let store = backend.store.lock().map_err(err)?;
-            crate::delivery::pending(store.db.as_ref().ok_or("Mailbox locked")?, id, &crate::delivery::endpoint(&a))?
+            crate::delivery::pending(
+                store.db.as_ref().ok_or("Mailbox locked")?,
+                id,
+                &crate::delivery::endpoint(&a),
+            )?
         };
         for mid in pending {
             let (raw, _copy_scope) = {
@@ -329,10 +331,7 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
                 if store.check_mail_snapshot(&a, &password).is_err() {
                     break;
                 }
-                let Ok(scope) = store
-                    .network
-                    .begin(id, true)
-                else {
+                let Ok(scope) = store.network.begin(id, true) else {
                     // A foreground mutation is already running; retry next sync.
                     break;
                 };
@@ -344,7 +343,11 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
                 ) else {
                     continue;
                 };
-                crate::delivery::schedule_retry(store.db.as_ref().ok_or("Mailbox locked")?, id, &mid)?;
+                crate::delivery::schedule_retry(
+                    store.db.as_ref().ok_or("Mailbox locked")?,
+                    id,
+                    &mid,
+                )?;
                 (raw, scope)
             };
             // Failure keeps the durable accepted record eligible for backoff recovery.

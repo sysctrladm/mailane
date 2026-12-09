@@ -19,7 +19,7 @@ Mailane brings everyday email into a clean, compact desktop interface. Built wit
 
 | | Requirements |
 | --- | --- |
-| Operating system | macOS 12 Monterey or later (configured minimum; older-system compatibility is not fully verified) |
+| Operating system | macOS 15 Sequoia or later (latest security updates recommended) |
 | Processor | Apple Silicon or Intel |
 | Installer | Universal DMG |
 | Mail account | IMAP and SMTP with supported password or app-specific password authentication |
@@ -29,7 +29,7 @@ Mailane brings everyday email into a clean, compact desktop interface. Built wit
 3. Launch Mailane and create a strong master password. Keep it safe: there is no password recovery.
 4. Add your email account and let Mailane synchronize your mailbox. Enter your provider's server settings and an app-specific password if required.
 
-Public builds are ad-hoc signed and are not Apple-notarized. macOS may block the first launch or show a security warning. Only if you trust the download from the official repository, use the app-specific **Open Anyway** option in Privacy & Security (Security & Privacy on macOS 12), when offered after attempting to open Mailane. Do not disable Gatekeeper or bypass a malware warning.
+Public builds are ad-hoc signed and are not Apple-notarized. macOS may block the first launch or show a security warning. Only if you trust the download from the official repository, use the app-specific **Open Anyway** option in Privacy & Security, when offered after attempting to open Mailane. Do not disable Gatekeeper or bypass a malware warning.
 
 No Rust, Node.js or other development tools are required to install and use the app. If no public DMG is listed yet, a stable release has not been published.
 

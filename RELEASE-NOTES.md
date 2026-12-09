@@ -13,7 +13,7 @@ Mailane is a lightweight, privacy-conscious email client for macOS, built with R
 
 ## Installation and compatibility
 
-Download the universal DMG, open it and drag Mailane into Applications. See the [README](https://github.com/sysctrladm/mailane#readme) for authentication requirements, installation guidance and limitations. The configured minimum is macOS 12. This release uses ad-hoc signing and is not Apple-notarized. Accounts requiring OAuth-only authentication are not supported.
+Download the universal DMG, open it and drag Mailane into Applications. See the [README](https://github.com/sysctrladm/mailane#readme) for authentication requirements, installation guidance and limitations. The minimum operating system is macOS 15 Sequoia. This release uses ad-hoc signing and is not Apple-notarized. Accounts requiring OAuth-only authentication are not supported.
 
 Development builds using the old v2 profile are not migrated automatically. The new profile is separate; reconfigure accounts and sync from the server. Keep old data until you have recovered any local-only drafts you need. Remember your master password; no recovery backdoor exists.
 

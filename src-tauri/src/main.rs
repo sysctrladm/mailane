@@ -314,8 +314,7 @@ fn same_endpoint(a: &Account, b: &Account) -> bool {
 }
 fn read_quit_confirmation(dir: &std::path::Path) -> bool {
     let path = dir.join("confirm-quit");
-    let valid = std::fs::symlink_metadata(&path)
-        .is_ok_and(|m| m.is_file() && m.len() == 6);
+    let valid = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 6);
     !(valid && std::fs::read(path).is_ok_and(|bytes| bytes.as_slice() == b"false\n"))
 }
 fn cache_quit_confirmation(dir: &std::path::Path, confirm: bool) -> Res<()> {
@@ -396,7 +395,9 @@ impl Store {
         let exists = database::existing_database(&path)?;
         if create {
             if exists {
-                return Err("Existing mailbox requires its original vault; no reset was performed".into());
+                return Err(
+                    "Existing mailbox requires its original vault; no reset was performed".into(),
+                );
             }
             self.vault.create(password)?;
         } else {
@@ -407,7 +408,11 @@ impl Store {
             let mut db = database::open(&path, &key, !self.vault.database_ready())?;
             drafts::schema(&db)?;
             let data = storage::open(&mut db)?;
-            if data.accounts.iter().any(|a| a.credential_storage != "vault") {
+            if data
+                .accounts
+                .iter()
+                .any(|a| a.credential_storage != "vault")
+            {
                 return Err("Unsupported credential storage; the mailbox was not reset".into());
             }
             delivery::schema(&db)?;
@@ -483,7 +488,9 @@ impl Store {
         self.require_unlocked()?;
         network::check()?;
         let current = self.account(&a.id)?;
-        if !same_endpoint(a, &current) || !self.vault.get(&a.id).is_ok_and(|p| p.as_str() == password) {
+        if !same_endpoint(a, &current)
+            || !self.vault.get(&a.id).is_ok_and(|p| p.as_str() == password)
+        {
             return Err("Account Locked or Changed; Refresh Mail".into());
         }
         Ok(())
@@ -498,7 +505,12 @@ impl Store {
         let start = std::time::Instant::now();
         storage::trim_bodies(&mut next);
         let result = (|| -> Res<()> {
-            let tx = self.db.as_mut().ok_or("Mailbox locked")?.transaction().map_err(err)?;
+            let tx = self
+                .db
+                .as_mut()
+                .ok_or("Mailbox locked")?
+                .transaction()
+                .map_err(err)?;
             storage::persist(&tx, &self.data, &next)?;
             tx.commit().map_err(err)?;
             Ok(())
@@ -597,7 +609,10 @@ impl Store {
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let mut a = validate_account(&v, id.clone())?;
         self.require_unlocked()?;
-        if v["credentialStorage"].as_str().is_some_and(|mode| mode != "vault") {
+        if v["credentialStorage"]
+            .as_str()
+            .is_some_and(|mode| mode != "vault")
+        {
             return Err("Only Local Vault storage is supported".into());
         }
         if let Some(o) = &old {
@@ -904,7 +919,12 @@ impl Store {
                     );
                 }
                 self.network.cancel_account(&a.id);
-                let tx = self.db.as_mut().ok_or("Mailbox locked")?.transaction().map_err(err)?;
+                let tx = self
+                    .db
+                    .as_mut()
+                    .ok_or("Mailbox locked")?
+                    .transaction()
+                    .map_err(err)?;
                 storage::persist(&tx, &self.data, &next)?;
                 tx.execute("DELETE FROM drafts WHERE account=?1", [&a.id])
                     .map_err(err)?;
@@ -980,8 +1000,14 @@ fn submit_with_sent_copy(
         if !same_endpoint(a, &store.account(&a.id)?) {
             return Err("Not Sent: Account Changed".into());
         }
-        delivery::start(store.db.as_ref().ok_or("Mailbox locked")?, &id, &a.id, &endpoint, &raw)
-            .map_err(|e| format!("Not Sent: {e}"))?;
+        delivery::start(
+            store.db.as_ref().ok_or("Mailbox locked")?,
+            &id,
+            &a.id,
+            &endpoint,
+            &raw,
+        )
+        .map_err(|e| format!("Not Sent: {e}"))?;
     }
     if let Err(e) = mail::submit(a, p, &email, &raw) {
         if let Ok(store) = backend.store.lock() {
@@ -996,12 +1022,13 @@ fn submit_with_sent_copy(
         }
         return Err(e);
     }
-    let recorded = backend
-        .store
-        .lock()
-        .is_ok_and(|store| {
-            network::check().is_ok() && store.db.as_ref().is_some_and(|db| delivery::finish(db, &id, "accepted").is_ok())
-        });
+    let recorded = backend.store.lock().is_ok_and(|store| {
+        network::check().is_ok()
+            && store
+                .db
+                .as_ref()
+                .is_some_and(|db| delivery::finish(db, &id, "accepted").is_ok())
+    });
     if recorded {
         queue_sent_copy(app, a, p, &id);
     }
@@ -1033,7 +1060,12 @@ fn queue_sent_copy(app: &tauri::AppHandle, a: &Account, p: &str, id: &str) {
             let raw = {
                 let mut store = backend.store.lock().map_err(err)?;
                 store.check_mail_snapshot(&a, &password)?;
-                let raw = delivery::accepted_copy(store.db.as_ref().ok_or("Mailbox locked")?, &a.id, &delivery::endpoint(&a), &id)?;
+                let raw = delivery::accepted_copy(
+                    store.db.as_ref().ok_or("Mailbox locked")?,
+                    &a.id,
+                    &delivery::endpoint(&a),
+                    &id,
+                )?;
                 delivery::schedule_retry(store.db.as_ref().ok_or("Mailbox locked")?, &a.id, &id)?;
                 raw
             };
@@ -1190,7 +1222,10 @@ fn start_vault_monitor(app: tauri::AppHandle) {
         };
         if locked {
             sync::badge(&app);
-            let _ = app.emit("mail-vault-changed", json!({"unlocked":false,"automatic":true}));
+            let _ = app.emit(
+                "mail-vault-changed",
+                json!({"unlocked":false,"automatic":true}),
+            );
         }
         std::thread::sleep(Duration::from_secs(1));
     });
@@ -1221,9 +1256,15 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
         };
         let chosen = if dialog_generation.is_some() {
             if op == "export" {
-                app.dialog().file().set_file_name("Mailane-Credentials.vault").blocking_save_file()
+                app.dialog()
+                    .file()
+                    .set_file_name("Mailane-Credentials.vault")
+                    .blocking_save_file()
             } else {
-                app.dialog().file().add_filter("Mailane Vault", &["vault"]).blocking_pick_file()
+                app.dialog()
+                    .file()
+                    .add_filter("Mailane Vault", &["vault"])
+                    .blocking_pick_file()
             }
         } else {
             None
@@ -1249,8 +1290,16 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
                 s.generation = s.generation.wrapping_add(1);
             }
             "export" | "import" => {
-                let identities = s.data.accounts.iter().map(|a| (a.id.clone(), delivery::endpoint(a))).collect::<Vec<_>>();
-                let path = chosen.ok_or("No backup selected")?.into_path().map_err(err)?;
+                let identities = s
+                    .data
+                    .accounts
+                    .iter()
+                    .map(|a| (a.id.clone(), delivery::endpoint(a)))
+                    .collect::<Vec<_>>();
+                let path = chosen
+                    .ok_or("No backup selected")?
+                    .into_path()
+                    .map_err(err)?;
                 if op == "export" {
                     s.vault.export_portable(&path, &identities)?;
                 } else {
@@ -1263,7 +1312,12 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
                 if text(&data, "confirm") != "PURGE" {
                     return Err("Type PURGE to confirm".into());
                 }
-                let ids = s.data.accounts.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+                let ids = s
+                    .data
+                    .accounts
+                    .iter()
+                    .map(|a| a.id.clone())
+                    .collect::<Vec<_>>();
                 s.vault.purge_orphans(&ids)?;
             }
             _ => return Err("Unknown vault operation".into()),
@@ -1280,12 +1334,21 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
             }
         }
         Ok(value)
-    }).await.map_err(err).and_then(|r| r);
+    })
+    .await
+    .map_err(err)
+    .and_then(|r| r);
     if event != "status" {
         let diagnostics = handle.state::<Backend>().diagnostics.clone();
-        let outcome = result.as_ref().map(|_| ()).map_err(|_| "credential vault operation failed");
+        let outcome = result
+            .as_ref()
+            .map(|_| ())
+            .map_err(|_| "credential vault operation failed");
         let elapsed = started.elapsed().as_millis();
-        let _ = tauri::async_runtime::spawn_blocking(move || diagnostics.record("vault", outcome, elapsed)).await;
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            diagnostics.record("vault", outcome, elapsed)
+        })
+        .await;
     }
     result
 }
@@ -1729,7 +1792,6 @@ mod tests {
         assert!(!p.group_conversations);
     }
 
-
     #[test]
     fn legacy_reader_position_defaults_to_right() {
         let mut prefs = serde_json::to_value(Prefs::default()).unwrap();
@@ -1740,7 +1802,6 @@ mod tests {
         assert_eq!(restored.reader_position, "right");
         assert_eq!(restored.list_height, None);
     }
-
 
     #[test]
     fn locked_startup_quit_preference_defaults_safely() {
@@ -1769,8 +1830,10 @@ mod tests {
             assert!(store.request("state", json!({}), false).is_err());
             store.unlock_storage(pw, true).unwrap();
             let mut next = store.data.clone();
-            next.accounts.push(validate_account(&input(), "a".into()).unwrap());
-            next.accounts.push(validate_account(&input(), "b".into()).unwrap());
+            next.accounts
+                .push(validate_account(&input(), "a".into()).unwrap());
+            next.accounts
+                .push(validate_account(&input(), "b".into()).unwrap());
             next.cache.insert(cache_id.clone(), json!({"rows":[{"accountId":"a","folder":"INBOX","uidValidity":"1","uid":1,"subject":marker}]}));
             store.vault.put("a", Some("mail-secret")).unwrap();
             store.vault.put("b", Some("other-secret")).unwrap();
@@ -1779,7 +1842,13 @@ mod tests {
             drafts::request(db, "draftSave", json!({"draftId":draft_id,"accountId":"a","mode":"new","subject":marker,"html":marker,"files":[]})).unwrap();
             delivery::start(db, "sent", "a", "endpoint", marker.as_bytes()).unwrap();
             delivery::finish(db, "sent", "accepted").unwrap();
-            store.request("prefs", json!({"confirm_quit":false,"reader_position":"bottom","list_height":260}), false).unwrap();
+            store
+                .request(
+                    "prefs",
+                    json!({"confirm_quit":false,"reader_position":"bottom","list_height":260}),
+                    false,
+                )
+                .unwrap();
             let generation = store.unlocked_generation().unwrap();
             store.lock_storage();
             assert!(store.require_generation(generation).is_err());
@@ -1801,16 +1870,29 @@ mod tests {
             store.unlock_storage(pw, false).unwrap();
             assert_eq!(store.data.cache[&cache_id]["rows"][0]["subject"], marker);
             let db = store.db.as_ref().unwrap();
-            assert_eq!(drafts::request(db,"draftGet",json!({"draftId":draft_id,"accountId":"a"})).unwrap()["subject"], marker);
-            assert_eq!(delivery::accepted_copy(db,"a","endpoint","sent").unwrap(),marker.as_bytes());
+            assert_eq!(
+                drafts::request(db, "draftGet", json!({"draftId":draft_id,"accountId":"a"}))
+                    .unwrap()["subject"],
+                marker
+            );
+            assert_eq!(
+                delivery::accepted_copy(db, "a", "endpoint", "sent").unwrap(),
+                marker.as_bytes()
+            );
             assert!(!store.data.prefs.confirm_quit);
-            assert_eq!(store.data.prefs.reader_position,"bottom");
-            assert_eq!(store.data.prefs.list_height,Some(260));
-            assert_eq!(store.vault.get("a").unwrap().as_str(),"mail-secret");
-            store.request("removeAccount",json!({"id":"a","clearCredentials":true}),false).unwrap();
+            assert_eq!(store.data.prefs.reader_position, "bottom");
+            assert_eq!(store.data.prefs.list_height, Some(260));
+            assert_eq!(store.vault.get("a").unwrap().as_str(), "mail-secret");
+            store
+                .request(
+                    "removeAccount",
+                    json!({"id":"a","clearCredentials":true}),
+                    false,
+                )
+                .unwrap();
             assert!(store.vault.get("a").is_err());
-            assert_eq!(store.vault.get("b").unwrap().as_str(),"other-secret");
-            assert_eq!(store.data.accounts.len(),1);
+            assert_eq!(store.vault.get("b").unwrap().as_str(), "other-secret");
+            assert_eq!(store.data.accounts.len(), 1);
         }
         let bytes = std::fs::read(dir.join("mailane.sqlite3")).unwrap();
         assert!(!bytes.windows(marker.len()).any(|w| w == marker.as_bytes()));
@@ -1821,5 +1903,4 @@ mod tests {
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }
-
 }

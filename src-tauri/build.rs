@@ -5,7 +5,7 @@ fn main() {
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .flag("-std=gnu11")
-            .flag("-mmacosx-version-min=12.0")
+            .flag("-mmacosx-version-min=15.0")
             .compile("mailane_vault_native");
         for f in ["Foundation", "AppKit", "CoreGraphics"] {
             println!("cargo:rustc-link-lib=framework={f}");

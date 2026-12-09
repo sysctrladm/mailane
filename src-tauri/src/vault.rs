@@ -1,7 +1,7 @@
 //! Password-only authenticated storage of mail credentials and the SQLCipher key.
 use crate::{database, err, Res};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use argon2::{Algorithm, Argon2, Params, Version};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chacha20poly1305::{
     aead::{Aead, Payload},
     KeyInit, XChaCha20Poly1305, XNonce,
@@ -121,9 +121,7 @@ fn read(path: &Path) -> Res<FileData> {
     }
     let f: FileData =
         serde_json::from_slice(&bytes).map_err(|_| "Invalid vault file".to_string())?;
-    if f.version != FORMAT
-        || uuid::Uuid::parse_str(&f.id).is_err()
-        || f.wrapped.cipher.len() != 48
+    if f.version != FORMAT || uuid::Uuid::parse_str(&f.id).is_err() || f.wrapped.cipher.len() != 48
     {
         return Err("Unsupported or damaged vault".into());
     }
@@ -204,10 +202,7 @@ fn new_password(p: &str) -> Res<()> {
 }
 impl Vault {
     pub fn new(path: PathBuf) -> Self {
-        Self {
-            path,
-            open: None,
-        }
+        Self { path, open: None }
     }
     pub fn exists(&self) -> bool {
         self.path.exists()
@@ -239,17 +234,22 @@ impl Vault {
     }
     pub(crate) fn database_key(&self) -> Res<database::DatabaseKey> {
         let o = self.open.as_ref().ok_or("Mailbox locked")?;
-        let encoded = o.secrets.0.get(DB_KEY).ok_or("Mailbox key missing; restore the original vault")?;
-        let bytes = Zeroizing::new(STANDARD.decode(encoded).map_err(|_| "Invalid mailbox key")?);
-        if bytes.len() != 32 {
-            return Err("Invalid mailbox key".into());
-        }
-        let mut key = Zeroizing::new([0; 32]);
-        key.copy_from_slice(&bytes);
-        Ok(key)
+        let encoded = o
+            .secrets
+            .0
+            .get(DB_KEY)
+            .ok_or("Mailbox key missing; restore the original vault")?;
+        let bytes = Zeroizing::new(
+            STANDARD
+                .decode(encoded)
+                .map_err(|_| "Invalid mailbox key")?,
+        );
+        database::decode_key(bytes)
     }
     pub(crate) fn database_ready(&self) -> bool {
-        self.open.as_ref().is_some_and(|o| o.secrets.0.contains_key(DB_READY))
+        self.open
+            .as_ref()
+            .is_some_and(|o| o.secrets.0.contains_key(DB_READY))
     }
     pub(crate) fn mark_database_ready(&mut self) -> Res<()> {
         if !self.database_ready() {
@@ -343,22 +343,32 @@ impl Vault {
         if f.id != o.id {
             return Err("Vault changed; unlock again".into());
         }
-        if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("mailane.sqlite3") || matches!(n, "mailane.lock" | "credentials.vault" | "window-size.json"))
-            || path == self.path
+        if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+            n.starts_with("mailane.sqlite3")
+                || matches!(n, "mailane.lock" | "credentials.vault" | "window-size.json")
+        }) || path == self.path
             || fs::canonicalize(path)
                 .ok()
                 .is_some_and(|p| fs::canonicalize(&self.path).ok() == Some(p))
         {
             return Err("Choose a separate backup location".into());
         }
-        let profile = fs::canonicalize(self.path.parent().ok_or("Invalid vault path")?).map_err(err)?;
+        let profile =
+            fs::canonicalize(self.path.parent().ok_or("Invalid vault path")?).map_err(err)?;
         let parent = fs::canonicalize(path.parent().ok_or("Invalid backup path")?).map_err(err)?;
         if parent.starts_with(&profile)
             || fs::canonicalize(path).is_ok_and(|p| p.starts_with(&profile))
         {
             return Err("Choose a backup location outside Mailane's data directory".into());
         }
-        let mut secrets = Secrets(o.secrets.0.iter().filter(|(k, _)| !reserved(k)).map(|(k, v)| (k.clone(), v.clone())).collect());
+        let mut secrets = Secrets(
+            o.secrets
+                .0
+                .iter()
+                .filter(|(k, _)| !reserved(k))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        );
         for (id, identity) in identities {
             if secrets.0.contains_key(id) {
                 secrets
@@ -429,7 +439,10 @@ impl Vault {
             );
         }
         // Credential-only imports must never replace the live database key or password.
-        let o = self.open.as_mut().ok_or("Unlock the mailbox before restoring credentials")?;
+        let o = self
+            .open
+            .as_mut()
+            .ok_or("Unlock the mailbox before restoring credentials")?;
         for (k, v) in &o.secrets.0 {
             if reserved(k) {
                 mapped.0.insert(k.clone(), v.clone());
@@ -452,7 +465,13 @@ impl Vault {
     pub fn orphan_count(&self, ids: &[String]) -> usize {
         self.open
             .as_ref()
-            .map(|o| o.secrets.0.keys().filter(|k| !reserved(k) && !ids.contains(k)).count())
+            .map(|o| {
+                o.secrets
+                    .0
+                    .keys()
+                    .filter(|k| !reserved(k) && !ids.contains(k))
+                    .count()
+            })
             .unwrap_or(0)
     }
     pub fn purge_orphans(&mut self, ids: &[String]) -> Res<()> {
@@ -530,7 +549,8 @@ mod tests {
         let backup = dir.join("backup");
         assert!(v.export_portable(&profile.join("backup"), &[]).is_err());
         assert!(!profile.join("backup").exists());
-        v.export_portable(&backup, &[("old".into(), "identity".into())]).unwrap();
+        v.export_portable(&backup, &[("old".into(), "identity".into())])
+            .unwrap();
         let exported = unlock_file(&read(&backup).unwrap(), pw).unwrap();
         assert!(!exported.secrets.0.contains_key(DB_KEY));
         v.lock();
@@ -544,7 +564,8 @@ mod tests {
         assert_eq!(&v.database_key().unwrap()[..], &key[..]);
         write(&path, &original).unwrap();
         v.change_password(pw, "new long master password").unwrap();
-        v.restore_portable(&backup, pw, &[("new".into(), "identity".into())]).unwrap();
+        v.restore_portable(&backup, pw, &[("new".into(), "identity".into())])
+            .unwrap();
         assert_eq!(v.get("new").unwrap().as_str(), "secret-example");
         v.purge_orphans(&[]).unwrap();
         assert_eq!(v.orphan_count(&[]), 0);
