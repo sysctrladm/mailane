@@ -82,10 +82,12 @@ jobs:
       - name: Audit locked Rust dependencies
         run: cargo +1.95.0 audit --file src-tauri/Cargo.lock --deny unsound --deny yanked
   build:
-    needs: resolve-lockfile
+    needs: [resolve-lockfile, dependency-audit]
     if: needs.resolve-lockfile.outputs.ready == 'true'
     runs-on: macos-15
-    timeout-minutes: 45
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    timeout-minutes: 75
     outputs:
       version: ${{ steps.version.outputs.version }}
       release_ready: ${{ steps.version.outputs.release_ready }}

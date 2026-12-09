@@ -14,7 +14,8 @@ def verify(metadata):
         by_name.setdefault(package['name'], set()).add(package['version'])
     errors = []
     for name, wanted in {
-        'rusqlite': '0.41.1',
+        'rusqlite': '0.43.0',
+        'libsqlite3-sys': '0.40.0',
         'imap': '3.0.0-alpha.15',
         'imap-proto': '0.16.7',
         'serde': '1.0.228',
@@ -24,14 +25,18 @@ def verify(metadata):
         actual = by_name.get(name, set())
         if actual != {wanted}:
             errors.append(f'{name}: expected {wanted}; found {sorted(actual)}')
-    sqlite = by_name.get('libsqlite3-sys', set())
-    if not sqlite or any(tuple(map(int, v.split('.'))) < (0, 39, 0) for v in sqlite):
-        errors.append(f'libsqlite3-sys: patched version >=0.39.0 required; found {sorted(sqlite)}')
-    # SQLCipher uses a different bundled engine; normal SQLite's patched
-    # sys-crate version alone does not establish safety for the cipher feature.
-    if any(tuple(map(int, v.split('+', 1)[0].split('.'))) < (420, 0, 0)
-           for v in by_name.get('sqlcipher-src', set())):
-        errors.append('SQLCipher source vulnerable or below required patched 420.0.0 (RUSTSEC-2026-0502)')
+    # Match the isolated, successfully tested SQLCipher source, not merely
+    # the sys crate's normal SQLite feature. Missing cipher source fails closed.
+    cipher = {v.split('+', 1)[0] for v in by_name.get('sqlcipher-src', set())}
+    if cipher != {'420.0.0'}:
+        errors.append('SQLCipher source 420.0.0 required (RUSTSEC-2026-0502); found ' + str(sorted(cipher)))
+    if 'resolve' in metadata and metadata['resolve']:
+        nodes = {node['id']: node for node in metadata['resolve']['nodes']}
+        for package in packages:
+            if package['name'] == 'rusqlite':
+                features = nodes.get(package['id'], {}).get('features', [])
+                if 'bundled-sqlcipher-vendored-openssl' not in features:
+                    errors.append('rusqlite must enable bundled-sqlcipher-vendored-openssl')
     if any(v.startswith('0.') for v in by_name.get('lexical-core', set())):
         errors.append('Unsound lexical-core <1.0 remains in the resolved graph')
     if any(v.startswith('5.') for v in by_name.get('nom', set())):

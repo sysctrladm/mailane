@@ -10,7 +10,7 @@ spec.loader.exec_module(policy)
 
 class SecurityLockTests(unittest.TestCase):
     def fixture(self):
-        versions = {'rusqlite': '0.41.1', 'libsqlite3-sys': '0.39.1', 'imap': '3.0.0-alpha.15', 'imap-proto': '0.16.7', 'serde': '1.0.228', 'serde_core': '1.0.228', 'serde_derive': '1.0.228', 'nom': '7.1.3'}
+        versions = {'rusqlite': '0.43.0', 'libsqlite3-sys': '0.40.0', 'sqlcipher-src': '420.0.0+sqlcipher-4.20.0-sqlite-3.54.1', 'imap': '3.0.0-alpha.15', 'imap-proto': '0.16.7', 'serde': '1.0.228', 'serde_core': '1.0.228', 'serde_derive': '1.0.228', 'nom': '7.1.3'}
         return {'packages': [{'name': k, 'version': v} for k, v in versions.items()]}
 
     def test_corrected_graph(self):
@@ -31,6 +31,21 @@ class SecurityLockTests(unittest.TestCase):
                 self.assertTrue(any('RUSTSEC-2026-0502' in e for e in policy.verify(metadata)))
         metadata = self.fixture()
         metadata['packages'].append({'name': 'sqlcipher-src', 'version': '420.0.0+sqlcipher-4.20.0-sqlite-3.54.1'})
+        self.assertEqual(policy.verify(metadata), [])
+
+    def test_missing_cipher_rejected(self):
+        metadata = self.fixture()
+        metadata['packages'] = [p for p in metadata['packages'] if p['name'] != 'sqlcipher-src']
+        self.assertTrue(policy.verify(metadata))
+
+    def test_resolved_features_must_enable_cipher(self):
+        metadata = self.fixture()
+        for package in metadata['packages']:
+            package['id'] = package['name']
+        node = {'id': 'rusqlite', 'features': ['bundled']}
+        metadata['resolve'] = {'nodes': [node]}
+        self.assertTrue(policy.verify(metadata))
+        node['features'] = ['bundled-sqlcipher-vendored-openssl']
         self.assertEqual(policy.verify(metadata), [])
 
     def test_missing_sqlite_rejected(self):

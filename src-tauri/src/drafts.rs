@@ -1,16 +1,15 @@
-use super::{err, text, Res};
+use super::{database, err, text, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 pub(crate) fn schema(db: &Connection) -> Res<()> {
     db.execute_batch("PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, account TEXT NOT NULL, updated TEXT NOT NULL, data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS drafts_account ON drafts(account,updated);").map_err(err)
 }
 pub(crate) struct DraftStore(Connection);
 impl DraftStore {
-    pub(crate) fn open(path: &Path) -> Res<Self> {
-        let db = Connection::open(path).map_err(err)?;
-        db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
+    pub(crate) fn open(path: &Path, key: &database::DatabaseKey, create: bool) -> Res<Self> {
+        let db = database::open(path, key, create)?;
         schema(&db)?;
         Ok(Self(db))
     }
@@ -80,14 +79,15 @@ mod tests {
     fn drafts_persist_move_and_delete() {
         let path =
             std::env::temp_dir().join(format!("mailane-draft-{}.sqlite", uuid::Uuid::new_v4()));
+        let key = database::random_key().unwrap();
         let id = uuid::Uuid::new_v4().to_string();
         let mut draft = json!({"draftId":id,"accountId":"a","mode":"replyAll","to":"a@example.invalid","bcc":"private@example.invalid","subject":"سلام","html":"<b>سلام</b>","files":[{"name":"a.txt","data":"YQ=="}]});
         {
-            let mut db = DraftStore::open(&path).unwrap();
+            let mut db = DraftStore::open(&path, &key, true).unwrap();
             db.request("draftSave", draft.clone()).unwrap();
         }
         {
-            let mut db = DraftStore::open(&path).unwrap();
+            let mut db = DraftStore::open(&path, &key, false).unwrap();
             assert_eq!(
                 db.request("draftGet", json!({"draftId":id,"accountId":"a"}))
                     .unwrap(),

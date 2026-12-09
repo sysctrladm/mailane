@@ -2,26 +2,7 @@
 use crate::{err, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 pub fn schema(db: &Connection) -> Res<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS deliveries(id TEXT PRIMARY KEY,account TEXT NOT NULL,endpoint TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,raw BLOB); CREATE INDEX IF NOT EXISTS delivery_pending ON deliveries(account,state,created);").map_err(err)?;
-    // Idempotent additive migration; preserve all existing delivery records.
-    let mut stmt = db.prepare("PRAGMA table_info(deliveries)").map_err(err)?;
-    let columns = stmt
-        .query_map([], |r| r.get::<_, String>(1))
-        .map_err(err)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(err)?;
-    drop(stmt);
-    if !columns.iter().any(|name| name == "attempts") {
-        db.execute_batch("ALTER TABLE deliveries ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;")
-            .map_err(err)?;
-    }
-    if !columns.iter().any(|name| name == "retry_after") {
-        db.execute_batch(
-            "ALTER TABLE deliveries ADD COLUMN retry_after INTEGER NOT NULL DEFAULT 0;",
-        )
-        .map_err(err)?;
-    }
-    Ok(())
+    db.execute_batch("CREATE TABLE IF NOT EXISTS deliveries(id TEXT PRIMARY KEY,account TEXT NOT NULL,endpoint TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,raw BLOB,attempts INTEGER NOT NULL DEFAULT 0,retry_after INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS delivery_pending ON deliveries(account,state,created);").map_err(err)
 }
 const MAX_PENDING_BYTES: i64 = 256 * 1024 * 1024;
 const MAX_PENDING_RECORDS: i64 = 500;

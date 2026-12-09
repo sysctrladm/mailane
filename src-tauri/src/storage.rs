@@ -1,4 +1,4 @@
-//! Versioned row storage. Legacy state is migrated in one transaction; drafts and vault are untouched.
+//! Versioned row storage for a fresh encrypted database.
 use crate::{err, key, Data, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -52,76 +52,16 @@ fn split(v: &Value) -> (Value, HashMap<String, &Value>) {
     );
     (m, rows)
 }
-pub fn backup_legacy(c: &Connection, dir: &std::path::Path) -> Res<()> {
-    let migrated: bool = c
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_meta')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
-    if migrated && meta(c, "schema")?.is_some() {
-        return Ok(());
-    }
-    let legacy: bool = c
-        .query_row("SELECT EXISTS(SELECT 1 FROM state WHERE id=1)", [], |r| {
-            r.get(0)
-        })
-        .map_err(err)?;
-    if legacy {
-        let path = dir.join(format!("pre-v050-{}.sqlite3", uuid::Uuid::new_v4()));
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(err)?;
-        let result = c.execute("VACUUM INTO ?1", [path.to_string_lossy().as_ref()]);
-        if let Err(e) = result {
-            let _ = std::fs::remove_file(&path);
-            return Err(err(e));
-        }
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(err)?;
-    }
-    Ok(())
-}
-// v0.5.2 made conversations the default. Older preferences cannot distinguish
-// that implicit default from an explicit choice; reset once on upgrade.
-fn normalize_message_view(c: &Connection, data: &mut Data) -> Res<()> {
-    if meta(c, "message_view_v054")?.is_none() {
-        data.prefs.group_conversations = false;
-        put(c, "prefs", &encode(&data.prefs)?)?;
-        put(c, "message_view_v054", "1")?;
-    }
-    Ok(())
-}
 pub fn open(c: &mut Connection) -> Res<Data> {
     c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;")
         .map_err(err)?;
     let tx = c.transaction().map_err(err)?;
-    // Keep the migration entry point safe for an entirely fresh database as
-    // well as the production startup path, which already creates this table.
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);")
-        .map_err(err)?;
     tx.execute_batch(SCHEMA).map_err(err)?;
     match meta(&tx, "schema")?.as_deref() {
         None => {
-            let raw: Option<String> = tx
-                .query_row("SELECT data FROM state WHERE id=1", [], |r| r.get(0))
-                .optional()
-                .map_err(err)?;
-            let mut data = raw
-                .as_deref()
-                .map(parse::<Data>)
-                .transpose()?
-                .unwrap_or_default();
-            persist(&tx, &Data::default(), &data)?;
+            let data = Data::default();
             put(&tx, "prefs", &encode(&data.prefs)?)?;
             put(&tx, "schema", "1")?;
-            normalize_message_view(&tx, &mut data)?;
-            tx.execute("DELETE FROM state WHERE id=1", [])
-                .map_err(err)?;
             tx.commit().map_err(err)?;
             Ok(data)
         }
@@ -130,7 +70,6 @@ pub fn open(c: &mut Connection) -> Res<Data> {
             if let Some(p) = meta(&tx, "prefs")? {
                 data.prefs = parse(&p)?;
             }
-            normalize_message_view(&tx, &mut data)?;
             for (_, raw) in pairs(&tx, "SELECT id,data FROM accounts ORDER BY position")? {
                 data.accounts.push(parse(&raw)?);
             }
@@ -316,7 +255,7 @@ mod tests {
         let version: String = c
             .query_row("SELECT sqlite_version()", [], |row| row.get(0))
             .unwrap();
-        assert!(rusqlite::version_number() >= 3_054_000, "SQLite {version}");
+        assert!(rusqlite::version_number() >= 3_054_001, "SQLite {version}");
     }
     #[test]
     fn fresh_database_defaults_to_normal_view() {
@@ -325,11 +264,10 @@ mod tests {
         assert!(!data.prefs.group_conversations);
         assert!(data.accounts.is_empty());
         assert_eq!(meta(&c, "schema").unwrap().as_deref(), Some("1"));
-        assert_eq!(meta(&c, "message_view_v054").unwrap().as_deref(), Some("1"));
         assert!(!open(&mut c).unwrap().prefs.group_conversations);
     }
     #[test]
-    fn message_view_upgrade_resets_once_and_preserves_later_choice() {
+    fn settings_and_messages_persist_across_reopening() {
         let mut c = Connection::open_in_memory().unwrap();
         let old = open(&mut c).unwrap();
         let mut next = old.clone();
@@ -337,45 +275,9 @@ mod tests {
         next.cache.insert("bucket".into(), json!({"total":1,"rows":[{"accountId":"a","folder":"INBOX","uidValidity":"1","uid":1,"subject":"Keep me"}]}));
         let tx = c.transaction().unwrap();
         persist(&tx, &old, &next).unwrap();
-        tx.execute("DELETE FROM app_meta WHERE key='message_view_v054'", [])
-            .unwrap();
-        tx.commit().unwrap();
-        let migrated = open(&mut c).unwrap();
-        assert!(!migrated.prefs.group_conversations);
-        assert_eq!(migrated.cache, next.cache);
-        assert_eq!(meta(&c, "message_view_v054").unwrap().as_deref(), Some("1"));
-        let mut chosen = migrated.clone();
-        chosen.prefs.group_conversations = true;
-        let tx = c.transaction().unwrap();
-        persist(&tx, &migrated, &chosen).unwrap();
         tx.commit().unwrap();
         let reopened = open(&mut c).unwrap();
         assert!(reopened.prefs.group_conversations);
-        assert_eq!(reopened.cache, chosen.cache);
-    }
-    #[test]
-    fn migrate_and_update() {
-        let mut c = Connection::open_in_memory().unwrap();
-        c.execute_batch("CREATE TABLE state(id INTEGER PRIMARY KEY,data TEXT NOT NULL);")
-            .unwrap();
-        let mut d = Data::default();
-        d.prefs.group_conversations = true;
-        d.cache.insert("bucket".into(),json!({"total":2,"rows":[{"accountId":"a","folder":"INBOX","uidValidity":"1","uid":2},{"accountId":"a","folder":"INBOX","uidValidity":"1","uid":1}]}));
-        c.execute("INSERT INTO state VALUES(1,?1)", [encode(&d).unwrap()])
-            .unwrap();
-        let old = open(&mut c).unwrap();
-        assert_eq!(old.cache, d.cache);
-        assert!(!old.prefs.group_conversations);
-        d.prefs.group_conversations = false;
-        d.cache.get_mut("bucket").unwrap()["rows"][0]["unread"] = json!(true);
-        let tx = c.transaction().unwrap();
-        persist(&tx, &old, &d).unwrap();
-        tx.commit().unwrap();
-        assert_eq!(open(&mut c).unwrap().cache, d.cache);
-        assert_eq!(
-            c.query_row("SELECT count(*) FROM state", [], |r| r.get::<_, i64>(0))
-                .unwrap(),
-            0
-        );
+        assert_eq!(reopened.cache, next.cache);
     }
 }

@@ -22,16 +22,13 @@ class DeliveryRecoverySQL(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.executescript(statement("CREATE TABLE IF NOT EXISTS deliveries"))
         self.db.execute(statement("INSERT INTO deliveries"), ("mid", "a", "host", 100, b"message"))
-        for _ in range(2):
-            columns = {r[1] for r in self.db.execute("PRAGMA table_info(deliveries)")}
-            for col in ("attempts", "retry_after"):
-                if col not in columns:
-                    self.db.executescript(statement(f"ALTER TABLE deliveries ADD COLUMN {col}"))
+        # Reopening the fresh schema is idempotent and preserves the record.
+        self.db.executescript(statement("CREATE TABLE IF NOT EXISTS deliveries"))
 
     def finish(self, state):
         return self.db.execute(statement("UPDATE deliveries SET state=?2"), ("mid", state)).rowcount
 
-    def test_existing_record_and_raw_content_survive_additive_migration(self):
+    def test_existing_record_and_raw_content_survive_schema_reopen(self):
         self.assertEqual(self.db.execute("SELECT id,state,raw,attempts,retry_after FROM deliveries").fetchone(),
                          ("mid", "sending", b"message", 0, 0))
 

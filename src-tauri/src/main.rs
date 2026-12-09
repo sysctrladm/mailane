@@ -1,3 +1,4 @@
+mod database;
 mod delivery;
 mod diagnostics;
 mod drafts;
@@ -399,7 +400,10 @@ fn same_endpoint(a: &Account, b: &Account) -> bool {
         && a.smtp_secure == b.smtp_secure
 }
 impl Store {
-    fn open(dir: PathBuf) -> Res<Self> {
+    fn open(
+        dir: PathBuf,
+        ephemeral_key: Option<&database::DatabaseKey>,
+    ) -> Res<(Self, drafts::DraftStore)> {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -419,39 +423,35 @@ impl Store {
             "Another Mailane instance is already using this data directory".to_string()
         })?;
         let path = dir.join("mailane.sqlite3");
-        // Create with restrictive permissions before SQLite writes any pages.
-        let db_file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(&path)
-            .map_err(err)?;
-        db_file
-            .set_permissions(std::fs::Permissions::from_mode(0o600))
-            .map_err(err)?;
-        drop(db_file);
-        let mut db = rusqlite::Connection::open(&path).map_err(err)?;
-        db.execute_batch("PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);").map_err(err)?;
+        let owned_key;
+        let key = if let Some(key) = ephemeral_key {
+            key
+        } else {
+            owned_key = database::keychain_key(&path)?;
+            &owned_key
+        };
+        let mut db = database::open(&path, key, true)?;
         drafts::schema(&db)?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS credential_labels (account TEXT PRIMARY KEY);",
         )
         .map_err(err)?;
-        db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
-        storage::backup_legacy(&db, &dir)?;
         let data = storage::open(&mut db)?;
         delivery::schema(&db)?;
         delivery::recover(&db)?;
-        Ok(Self {
-            _instance_lock: instance_lock,
-            vault: vault::Vault::new(dir.join("credentials.vault")),
-            diagnostics: None,
-            db,
-            data,
-            session_passwords: HashMap::new(),
-            network: network::Registry::default(),
-        })
+        let drafts = drafts::DraftStore::open(&path, key, false)?;
+        Ok((
+            Self {
+                _instance_lock: instance_lock,
+                vault: vault::Vault::new(dir.join("credentials.vault")),
+                diagnostics: None,
+                db,
+                data,
+                session_passwords: HashMap::new(),
+                network: network::Registry::default(),
+            },
+            drafts,
+        ))
     }
     #[cfg(test)]
     fn mark_label(&self, id: &str) {
@@ -1660,8 +1660,12 @@ fn main() {
             } else {
                 app.path().app_data_dir()?.join("v2")
             };
-            let mut store = Store::open(dir.clone()).map_err(std::io::Error::other)?;
-            let drafts = drafts::DraftStore::open(&dir.join("mailane.sqlite3"))
+            let ephemeral_key = if smoke {
+                Some(database::random_key().map_err(std::io::Error::other)?)
+            } else {
+                None
+            };
+            let (mut store, drafts) = Store::open(dir.clone(), ephemeral_key.as_ref())
                 .map_err(std::io::Error::other)?;
             let diagnostics = Arc::new(diagnostics::Diagnostics::new(
                 dir.join("logs"),
@@ -1828,8 +1832,9 @@ mod tests {
     #[test]
     fn account_removal_preserves_other_accounts_without_touching_keychain() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let key = database::random_key().unwrap();
         {
-            let mut s = Store::open(dir.clone()).unwrap();
+            let (mut s, _drafts) = Store::open(dir.clone(), Some(&key)).unwrap();
             let mut data = Data::default();
             for id in ["a", "b"] {
                 data.accounts
@@ -1868,8 +1873,9 @@ mod tests {
     #[test]
     fn vault_account_never_falls_back_to_keychain_or_session_cache() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let key = database::random_key().unwrap();
         {
-            let mut s = Store::open(dir.clone()).unwrap();
+            let (mut s, _drafts) = Store::open(dir.clone(), Some(&key)).unwrap();
             let mut a = validate_account(&input(), "vault-account".into()).unwrap();
             a.credential_storage = "vault".into();
             s.session_passwords
@@ -1894,17 +1900,53 @@ mod tests {
         assert_eq!(restored.list_height, None);
     }
     #[test]
+    fn encrypted_production_stores_preserve_messages_drafts_and_delivery() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let key = database::random_key().unwrap();
+        let marker = "PRIVATE_SYNTHETIC_PRODUCTION_MAILANE";
+        let draft_id = uuid::Uuid::new_v4().to_string();
+        let cache_id = bucket("a", "INBOX");
+        {
+            let (mut store, mut drafts) = Store::open(dir.clone(), Some(&key)).unwrap();
+            let mut next = store.data.clone();
+            next.accounts
+                .push(validate_account(&input(), "a".into()).unwrap());
+            next.cache.insert(cache_id.clone(), json!({"rows":[{"accountId":"a","folder":"INBOX","uidValidity":"1","uid":1,"subject":marker}]}));
+            store.save(next).unwrap();
+            drafts.request("draftSave", json!({"draftId":draft_id,"accountId":"a","mode":"new","subject":marker,"html":marker,"files":[]})).unwrap();
+            delivery::start(&store.db, "sent", "a", "endpoint", marker.as_bytes()).unwrap();
+            delivery::finish(&store.db, "sent", "accepted").unwrap();
+        }
+        {
+            let (store, mut drafts) = Store::open(dir.clone(), Some(&key)).unwrap();
+            assert_eq!(store.data.cache[&cache_id]["rows"][0]["subject"], marker);
+            let draft = drafts
+                .request("draftGet", json!({"draftId":draft_id,"accountId":"a"}))
+                .unwrap();
+            assert_eq!(draft["subject"], marker);
+            assert_eq!(
+                delivery::accepted_copy(&store.db, "a", "endpoint", "sent").unwrap(),
+                marker.as_bytes()
+            );
+        }
+        let bytes = std::fs::read(dir.join("mailane.sqlite3")).unwrap();
+        assert!(!bytes.windows(marker.len()).any(|w| w == marker.as_bytes()));
+        assert!(Store::open(dir.clone(), Some(&database::random_key().unwrap())).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn sqlite_prefs_roundtrip() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let key = database::random_key().unwrap();
         {
-            let mut s = Store::open(dir.clone()).unwrap();
+            let (mut s, _drafts) = Store::open(dir.clone(), Some(&key)).unwrap();
             let mut data = s.data.clone();
             data.prefs.sidebar_width = Some(280);
             s.save(data).unwrap();
             s.request("prefs",json!({"pane":false,"sidebar":false,"sidebar_width":300,"list_width":320,"reader_position":"bottom","list_height":260,"shortcuts":{"compose":"Meta+Shift+KeyN"},"custom_shortcuts":false}),true).unwrap();
         }
         {
-            let s = Store::open(dir.clone()).unwrap();
+            let (s, _drafts) = Store::open(dir.clone(), Some(&key)).unwrap();
             assert!(!s.data.prefs.pane);
             assert!(!s.data.prefs.sidebar);
             assert_eq!(s.data.prefs.sidebar_width, None);
