@@ -115,6 +115,17 @@
   await setPref({theme:originalTheme});selected=null;render();
   stage='connected mailbox and settings';
   assert(!document.querySelector('.account-trigger .account-unread'),'Toolbar count still present');assert(document.querySelector('.sync-status svg'),'Sync status icon missing');assert(Math.abs(document.querySelector('.rail-settings').getBoundingClientRect().bottom-document.querySelector('.sync-status').getBoundingClientRect().bottom)<1,'Navigation footer alignment differs');assert(document.querySelector('#count').textContent.includes('Unread'),'Folder unread count missing');
+  stage='compact synchronization popup';
+  const syncKey=JSON.stringify([accountId,folder]),priorSync=syncStates[syncKey],priorSynced=folderStats.syncedAt;
+  try{
+   syncStates[syncKey]='Up to Date';folderStats.syncedAt=Math.floor(Date.now()/1000);updateSyncStatus();click('.sync-status');
+   const popup=document.querySelector('.sync-details-popover'),refresh=popup.querySelector('.sync-refresh');
+   assert(refresh.title==='Refresh Now'&&refresh.getAttribute('aria-label')==='Refresh Now'&&refresh.textContent===''&&Math.abs(refresh.getBoundingClientRect().width-28)<=1&&Math.abs(refresh.getBoundingClientRect().height-28)<=1,'Sync refresh icon is oversized or unlabeled');
+   assert(popup.querySelector('.sync-last').textContent.startsWith('Last synced: Today,')&&popup.querySelector('.sync-recovery').hidden,'Normal status popup is not compact');
+   syncStates[syncKey]='Syncing…';updateSyncStatus();assert(refresh.disabled&&!popup.querySelector('.sync-detail-progress').hidden,'Busy popup did not disable refresh');
+   rail();assert(popup.isConnected&&document.querySelector('.sync-status').getAttribute('aria-expanded')==='true','Popup closed during navigation repaint');
+   syncStates[syncKey]='Up to Date';updateSyncStatus();assert(!refresh.disabled&&popup.querySelector('.sync-detail-progress').hidden,'Refresh did not recover after sync');
+  }finally{if(priorSync===undefined)delete syncStates[syncKey];else syncStates[syncKey]=priorSync;if(priorSynced===undefined)delete folderStats.syncedAt;else folderStats.syncedAt=priorSynced;closeSyncDetails();updateSyncStatus();}
   assert(!document.querySelector('.resize-handle[data-target=sidebar]'),'Folder sidebar must not have a resize handle');
   const sideBefore=document.querySelector('#sidebar').getBoundingClientRect().width;
   assert(Math.abs(sideBefore-190)<1,'Folder sidebar width must be fixed at 190 CSS pixels');
@@ -211,6 +222,8 @@
   click('.format-bar button[aria-label="Outdent"]');assert(!editor.querySelector('p').style.marginInlineStart,'Outdent failed');
   click('.format-bar button[aria-label="Center"]');assert(editor.querySelector('p').style.textAlign==='center','Alignment failed');
   click('.format-bar button[aria-label="Automatic Alignment"]');assert(!editor.querySelector('p').style.textAlign,'Automatic alignment reset failed');
+  stage='continuous composer border';
+  const frame=editor.closest('.rich-wrap'),host=editor.closest('.editor-host');assert(getComputedStyle(frame).overflow==='hidden'&&getComputedStyle(host).borderBottomLeftRadius!=='0px'&&getComputedStyle(host).borderBottomRightRadius!=='0px','Composer editor is not clipped to the rounded frame');
   stage='anchored formatting menus and palettes';
   for(const label of ['Paragraph Style','Font Family','Font Size','Text Color','Highlight']){const trigger=document.querySelector('.format-bar button[aria-label="'+label+'"]');assert(trigger,'Missing '+label);trigger.click();const p=document.querySelector('.editor-popover');const a=trigger.getBoundingClientRect(),b=p.getBoundingClientRect();assert(!p.hidden&&Math.abs(b.top-a.bottom)<=1,'Popover has a gap: '+label);assert(p.scrollWidth<=p.clientWidth+1,'Popover horizontal overflow: '+label);if(label==='Text Color'||label==='Highlight')assert([...p.querySelectorAll('.palette-choice')].every(c=>!c.textContent),'Hex text visible in palette');trigger.click();}
   stage='current formatting values';

@@ -1342,7 +1342,7 @@ pub fn submit(a: &Account, p: &str, email: &Message) -> Res<()> {
     Ok(())
 }
 // Only called after SMTP acceptance. A failed APPEND never causes another SMTP submission.
-pub fn save_sent(a: &Account, p: &str, id: &str, raw: &[u8]) -> Res<()> {
+pub fn save_sent(a: &Account, p: &str, id: &str, raw: &[u8]) -> Res<String> {
     if !id.starts_with('<')
         || !id.ends_with("@mailane.local>")
         || id.chars().any(|c| c.is_control() || c == '"' || c == '\\')
@@ -1387,7 +1387,7 @@ pub fn save_sent(a: &Account, p: &str, id: &str, raw: &[u8]) -> Res<()> {
                     && h.get_first_value("Message-ID")
                         .is_some_and(|v| v.trim() == id)
                 {
-                    return Ok(());
+                    return Ok(dest.to_owned());
                 }
             }
             if checked.len() != matches.len() {
@@ -1397,7 +1397,7 @@ pub fn save_sent(a: &Account, p: &str, id: &str, raw: &[u8]) -> Res<()> {
         s.append(dest, raw)
             .flag(Flag::Seen)
             .finish()
-            .map(|_| ())
+            .map(|_| dest.to_owned())
             .map_err(err)
     })
 }

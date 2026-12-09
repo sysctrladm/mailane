@@ -226,6 +226,68 @@ fn merge_cached_reads(old: &Value, current: &Value, fresh: &mut Value) -> bool {
     true
 }
 
+// Copying Sent mail and refreshing its cache are separate outcomes. Only a
+// confirmed server copy may clear a delivery record; cache failures never resend it.
+pub fn complete_sent_copy(
+    app: &tauri::AppHandle,
+    a: &Account,
+    password: &str,
+    mid: &str,
+    raw: &[u8],
+) -> Res<bool> {
+    let backend = app.state::<Backend>();
+    let result = mail::save_sent(a, password, mid, raw);
+    backend.diagnostics.record(
+        "sent_copy",
+        result.as_ref().map(|_| ()).map_err(|e| e.as_str()),
+        0,
+    );
+    let dest = result?;
+    {
+        let mut store = backend.store.lock().map_err(err)?;
+        crate::delivery::finish(&store.db, mid, "copied")?;
+        // Do not publish cached mail after a vault lock or credential change.
+        if store.check_mail_snapshot(a, password).is_err() {
+            return Ok(false);
+        }
+        let mut next = store.data.clone();
+        if let Some(cache) = next.cache.get_mut(&bucket(&a.id, &dest)) {
+            cache["syncedAt"] = Value::Null;
+            if store.save(next).is_err() {
+                return Ok(false);
+            }
+        }
+    }
+    // Fetch real server UIDs. Retry only a concurrent cache refresh, never APPEND
+    // or SMTP here. The stale timestamp allows subsequent navigation to retry.
+    for attempt in 0..3 {
+        if crate::network::check().is_err() {
+            return Ok(false);
+        }
+        match run(app, &a.id, &dest) {
+            Ok(_) => return Ok(true),
+            Err(e) if e == "Sync Already Running" || e == "Mailbox Changed During Sync; Retry" => {
+                if attempt < 2 {
+                    std::thread::sleep(Duration::from_millis(150));
+                } else if e != "Sync Already Running" {
+                    let _ = app.emit(
+                        "mail-sync-error",
+                        json!({"accountId":a.id,"folder":dest,"error":e}),
+                    );
+                }
+            }
+            Err(e) => {
+                let _ = app.emit(
+                    "mail-sync-error",
+                    json!({"accountId":a.id,"folder":dest,"error":e}),
+                );
+                return Ok(false);
+            }
+        }
+    }
+    Ok(false)
+}
+
 pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
     let backend = app.state::<Backend>();
     if backend.smoke {
@@ -244,6 +306,8 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
     };
     let (a, password, old, _network) = {
         let mut store = backend.store.lock().map_err(err)?;
+        // A nested refresh must not acquire a new session from a cancelled parent.
+        crate::network::check()?;
         let a = store.account(id)?;
         let password = store.password(&a)?;
         let old = store.data.cache.get(&k).cloned().unwrap_or(Value::Null);
@@ -282,16 +346,8 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
                 crate::delivery::schedule_retry(&store.db, id, &mid)?;
                 (raw, scope)
             };
-            let result = mail::save_sent(&a, &password, &mid, &raw);
-            backend.diagnostics.record(
-                "sent_copy",
-                result.as_ref().map(|_| ()).map_err(|e| e.as_str()),
-                0,
-            );
-            if result.is_ok() {
-                let store = backend.store.lock().map_err(err)?;
-                crate::delivery::finish(&store.db, &mid, "copied")?;
-            }
+            // Failure keeps the durable accepted record eligible for backoff recovery.
+            let _ = complete_sent_copy(app, &a, &password, &mid, &raw);
         }
     }
     {

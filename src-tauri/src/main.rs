@@ -1140,6 +1140,55 @@ impl Store {
         }
     }
 }
+// SMTP acceptance must be durable before the first Sent-copy attempt. A later
+// IMAP or cache error is not an SMTP failure and must never ask the user to resend.
+fn submit_with_sent_copy(
+    app: &tauri::AppHandle,
+    a: &Account,
+    p: &str,
+    message: &Value,
+) -> Res<Value> {
+    let backend = app.state::<Backend>();
+    let (email, accepted, id, raw) = mail::prepare_send(a, message)?;
+    let endpoint = delivery::endpoint(a);
+    {
+        let mut store = backend.store.lock().map_err(err)?;
+        store
+            .check_mail_snapshot(a, p)
+            .map_err(|e| format!("Not Sent: {e}"))?;
+        if !same_endpoint(a, &store.account(&a.id)?) {
+            return Err("Not Sent: Account Changed".into());
+        }
+        delivery::start(&store.db, &id, &a.id, &endpoint, &raw)
+            .map_err(|e| format!("Not Sent: {e}"))?;
+    }
+    if let Err(e) = mail::submit(a, p, &email) {
+        if let Ok(store) = backend.store.lock() {
+            let state = if e.starts_with("Not Sent: ") {
+                "failed"
+            } else {
+                "uncertain"
+            };
+            let _ = delivery::finish(&store.db, &id, state);
+        }
+        return Err(e);
+    }
+    let mut recorded = false;
+    let mut attempt_copy = false;
+    if let Ok(mut store) = backend.store.lock() {
+        recorded = delivery::finish(&store.db, &id, "accepted").is_ok();
+        if recorded && store.check_mail_snapshot(a, p).is_ok() {
+            attempt_copy = delivery::schedule_retry(&store.db, &a.id, &id).is_ok();
+        }
+    }
+    let copy = if attempt_copy {
+        sync::complete_sent_copy(app, a, p, &id, &raw).ok()
+    } else {
+        None
+    };
+    Ok(json!({"accepted":accepted,"rejected":[],"sentCopyPending":recorded && copy.is_none(),"deliveryRecorded":recorded,"sentCacheRefreshed":copy.unwrap_or(false)}))
+}
+
 #[tauri::command]
 async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Value> {
     let handle = app.clone();
@@ -1185,9 +1234,7 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
                 (a,p,raw,scope)
             };
             // APPEND only; this path cannot submit another SMTP message.
-            mail::save_sent(&a,&p,mid,&raw)?;
-            let store=backend.store.lock().map_err(err)?;
-            delivery::finish(&store.db,mid,"copied")?;
+            sync::complete_sent_copy(&app,&a,&p,mid,&raw)?;
             return Ok(json!(true));
         }
         if op == "conversationSearch" {
@@ -1239,8 +1286,7 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
         if matches!(op.as_str(),"read"|"action"|"attachment"|"forwardAttachments"|"send") {
             if backend.smoke{return Err("Network disabled during smoke test".into());}
             let (a,p,m,_network)={let mut store=backend.store.lock().map_err(err)?;let m=if op=="send"{None}else{Some(reference(if op=="read"{data.clone()}else{data["message"].clone()})?)};let a=store.account(if let Some(ref m)=m{&m.account_id}else{text(&data,"id")})?;let p=store.password(&a).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;let scope=store.network.begin(&a.id,a.credential_storage=="vault",matches!(op.as_str(),"send"|"action")).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;(a,p,m,scope)};
-            if op=="send"{let (email,accepted,id,raw)=mail::prepare_send(&a,&data["message"])?;let endpoint=delivery::endpoint(&a);{let mut s=backend.store.lock().map_err(err)?;s.check_mail_snapshot(&a,&p).map_err(|e|format!("Not Sent: {e}"))?;if !same_endpoint(&a,&s.account(&a.id)?){return Err("Not Sent: Account Changed".into());}delivery::start(&s.db,&id,&a.id,&endpoint,&raw).map_err(|e|format!("Not Sent: {e}"))?;}
-              let result=mail::submit(&a,&p,&email);let s=backend.store.lock().map_err(err)?;match result{Ok(())=>{let persisted=delivery::finish(&s.db,&id,"accepted").is_ok();return Ok(json!({"accepted":accepted,"rejected":[],"sentCopyPending":persisted,"deliveryRecorded":persisted}));},Err(e)=>{let _=delivery::finish(&s.db,&id,if e.starts_with("Not Sent: "){"failed"}else{"uncertain"});return Err(e);}}}
+            if op=="send"{return submit_with_sent_copy(&app,&a,&p,&data["message"]);}
             let m=m.unwrap();
             if op == "forwardAttachments" {
                 let result = mail::forward_attachments(&a, &p, &m)?;

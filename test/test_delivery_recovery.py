@@ -59,6 +59,20 @@ class DeliveryRecoverySQL(unittest.TestCase):
             self.db.execute(retry, ("mid", "a", 1000))
         self.assertEqual(self.db.execute("SELECT retry_after,attempts FROM deliveries").fetchone(), (4600, 10))
 
+    def test_immediate_copy_can_be_scheduled_before_background_age_gate(self):
+        query = statement("SELECT raw FROM deliveries")
+        pending = statement("SELECT id FROM deliveries")
+        retry = statement("UPDATE deliveries SET retry_after")
+        self.assertEqual(self.finish("accepted"), 1)
+        self.assertEqual(self.db.execute(pending, ("a", "host", 40, 100)).fetchall(), [])
+        self.assertEqual(self.db.execute(query, ("mid", "a", "host")).fetchone(), (b"message",))
+        self.db.execute(retry, ("mid", "a", 100))
+        self.assertEqual(self.db.execute("SELECT retry_after,attempts FROM deliveries").fetchone(), (160, 1))
+        # Failure retains the raw accepted record; confirmation clears it, never resends SMTP.
+        self.assertEqual(self.db.execute(query, ("mid", "a", "host")).fetchone(), (b"message",))
+        self.assertEqual(self.finish("copied"), 1)
+        self.assertIsNone(self.db.execute(query, ("mid", "a", "host")).fetchone())
+
     def test_interrupted_smtp_stays_uncertain_and_requires_scoped_discard(self):
         self.db.execute(statement("UPDATE deliveries SET state='uncertain'"))
         self.assertEqual(self.finish("accepted"), 0)
