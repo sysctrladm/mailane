@@ -4,6 +4,10 @@ set -euo pipefail
 : "${VERSION:?Missing version}" "${GITHUB_SHA:?Missing tested commit}" "${GITHUB_REPOSITORY:?Missing repository}" "${GITHUB_REF:?Missing ref}"
 [[ "$GITHUB_REF" == refs/heads/main && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+if [[ -e build/RELEASE-HOLD || -L build/RELEASE-HOLD ]]; then
+  echo "::error::Public release blocked by build/RELEASE-HOLD."
+  exit 1
+fi
 TAG="v$VERSION"
 DMG="Mailane-$VERSION-universal.dmg"
 # Verify the exact expected filename and checksum, not a glob or another version.

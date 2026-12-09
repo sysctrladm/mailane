@@ -16,7 +16,7 @@ function fixture(t){
  fs.writeFileSync(path.join(bin,'sha256sum'),'#!/bin/bash\nexec shasum -a 256 "$@"\n',{mode:0o700});
  const publish=(overrides={})=>run('bash',[script],work,{...process.env,PATH:bin+path.delimiter+process.env.PATH,VERSION:'0.4.1',GITHUB_SHA:sha,GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'example/mailane',CALL_LOG:callLog,...overrides});
  const called=()=>fs.existsSync(callLog)?fs.readFileSync(callLog,'utf8'):'';
- return {git,sha,publish,called,release,dmg,tag:()=>git('ls-remote','origin','refs/tags/v0.4.1')};
+ return {git,sha,publish,called,release,dmg,work,tag:()=>git('ls-remote','origin','refs/tags/v0.4.1')};
 }
 test('successful release tags the tested commit and uploads only the DMG after checksum verification',t=>{const f=fixture(t),r=f.publish();assert.equal(r.status,0,r.stderr);assert.equal(f.tag(),f.sha+'\trefs/tags/v0.4.1');assert.match(f.called(),/release create v0\.4\.1 release\/Mailane-0\.4\.1-universal\.dmg --repo.*--verify-tag.*--generate-notes/);assert.doesNotMatch(f.called(),/SHA256SUMS/);});
 test('published versions are never overwritten',t=>{const f=fixture(t),r=f.publish({RELEASES:'v0.4.1\tfalse'});assert.equal(r.status,0,r.stderr);assert.match(r.stdout,/already published/);assert.equal(f.called(),'');assert.equal(f.tag(),'');});
@@ -25,3 +25,5 @@ test('an existing matching annotated tag can be published',t=>{const f=fixture(t
 test('stale main builds never publish',t=>{const f=fixture(t);f.git('commit','--allow-empty','-qm','New main');f.git('push','origin','main');f.git('checkout','--detach',f.sha);const r=f.publish();assert.equal(r.status,0,r.stderr);assert.match(r.stdout,/outdated release/);assert.equal(f.called(),'');assert.equal(f.tag(),'');});
 test('checksum failure prevents publishing',t=>{const f=fixture(t);fs.appendFileSync(path.join(f.release,f.dmg),'modified');assert.notEqual(f.publish().status,0);assert.equal(f.called(),'');assert.equal(f.tag(),'');});
 test('draft release and API error fail closed',t=>{const f=fixture(t);assert.notEqual(f.publish({RELEASES:'v0.4.1\ttrue'}).status,0);assert.notEqual(f.publish({API_FAIL:'1'}).status,0);assert.equal(f.called(),'');assert.equal(f.tag(),'');});
+
+test('release hold independently prevents publishing and tagging',t=>{const f=fixture(t);fs.mkdirSync(path.join(f.work,'build'));fs.writeFileSync(path.join(f.work,'build','RELEASE-HOLD'),'Pending migration');const r=f.publish();assert.notEqual(r.status,0);assert.match(r.stdout,/blocked by build\/RELEASE-HOLD/);assert.equal(f.called(),'');assert.equal(f.tag(),'');});

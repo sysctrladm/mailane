@@ -1,0 +1,70 @@
+name: Encryption feasibility (not a release build)
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'build/encryption-probe/**'
+      - '.github/workflows/encryption-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resolve-and-audit:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - name: Resolve isolated probe dependencies
+        run: |
+          set -euo pipefail
+          test -f build/RELEASE-HOLD
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 generate-lockfile --manifest-path build/encryption-probe/Cargo.toml
+          python3 - <<'PY'
+          import tomllib
+          with open('build/encryption-probe/Cargo.lock', 'rb') as f:
+              packages = tomllib.load(f)['package']
+          for name, wanted in [('rusqlite', '0.43.0'), ('libsqlite3-sys', '0.40.0'), ('sqlcipher-src', '420.0.0')]:
+              versions = {p['version'].split('+', 1)[0] for p in packages if p['name'] == name}
+              assert versions == {wanted}, (name, versions)
+          PY
+      - name: Audit the isolated dependency graph
+        run: |
+          cargo +1.95.0 install cargo-audit --version 0.22.1 --locked
+          cargo +1.95.0 audit --file build/encryption-probe/Cargo.lock --deny unsound --deny yanked
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: encryption-probe-lockfile
+          path: build/encryption-probe/Cargo.lock
+          if-no-files-found: error
+  native-probe:
+    needs: resolve-and-audit
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: encryption-probe-lockfile
+          path: build/encryption-probe
+      - name: Test patched SQLCipher on synthetic mailbox only
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '12.0'
+        run: |
+          set -euo pipefail
+          test -f build/RELEASE-HOLD
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 run --release --locked --manifest-path build/encryption-probe/Cargo.toml
+          BIN=build/encryption-probe/target/release/mailane-encryption-probe
+          file "$BIN"
+          otool -L "$BIN"
+          stat -f 'Standalone probe executable: %z bytes (not a DMG measurement)' "$BIN" | tee "$GITHUB_STEP_SUMMARY"

@@ -142,15 +142,22 @@ pub fn open(c: &mut Connection) -> Res<Data> {
                 v["rows"] = json!([]);
                 data.cache.insert(id, v);
             }
-            for (id, raw) in pairs(
-                &tx,
-                "SELECT bucket,data FROM messages ORDER BY bucket,uid DESC",
-            )? {
-                if let Some(v) = data.cache.get_mut(&id) {
-                    v["rows"]
-                        .as_array_mut()
-                        .ok_or("Invalid mailbox rows")?
-                        .push(parse(&raw)?);
+            // Stream the largest table instead of retaining a second copy of
+            // every serialized message alongside the decoded mailbox cache.
+            {
+                let mut stmt = tx
+                    .prepare("SELECT bucket,data FROM messages ORDER BY bucket,uid DESC")
+                    .map_err(err)?;
+                let mut rows = stmt.query([]).map_err(err)?;
+                while let Some(row) = rows.next().map_err(err)? {
+                    let id: String = row.get(0).map_err(err)?;
+                    if let Some(v) = data.cache.get_mut(&id) {
+                        let raw: String = row.get(1).map_err(err)?;
+                        v["rows"]
+                            .as_array_mut()
+                            .ok_or("Invalid mailbox rows")?
+                            .push(parse(&raw)?);
+                    }
                 }
             }
             tx.commit().map_err(err)?;
@@ -222,26 +229,38 @@ pub fn persist(c: &Connection, old: &Data, next: &Data) -> Res<()> {
     }
     Ok(())
 }
+fn body_bytes(row: &Value) -> usize {
+    ["body", "html"]
+        .iter()
+        .filter_map(|f| row[*f].as_str())
+        .map(str::len)
+        .sum()
+}
 // Bound cached bodies independently of header history. Drafts are never evicted.
 pub fn trim_bodies(data: &mut Data) {
+    let limit = data.prefs.cache_body_mib.clamp(16, 256) as usize * 1024 * 1024;
+    let mut bytes = data
+        .cache
+        .values()
+        .flat_map(|v| v["rows"].as_array().into_iter().flatten())
+        .map(body_bytes)
+        .fold(0usize, usize::saturating_add);
+    // Most writes do not evict bodies. Avoid allocations and sorting in that case.
+    if bytes <= limit {
+        return;
+    }
     let mut entries = Vec::new();
-    let mut bytes = 0usize;
     for (k, v) in &data.cache {
         for (i, r) in v["rows"].as_array().into_iter().flatten().enumerate() {
-            let n = ["body", "html"]
-                .iter()
-                .filter_map(|f| r[*f].as_str())
-                .map(str::len)
-                .sum::<usize>();
+            let n = body_bytes(r);
             if n > 0 {
-                bytes = bytes.saturating_add(n);
                 entries.push((r["bodyCachedAt"].as_u64().unwrap_or(0), k.clone(), i, n));
             }
         }
     }
     entries.sort_by_key(|x| x.0);
     for (_, k, i, n) in entries {
-        if bytes <= data.prefs.cache_body_mib.clamp(16, 256) as usize * 1024 * 1024 {
+        if bytes <= limit {
             break;
         }
         if let Some(r) = data
@@ -270,6 +289,27 @@ pub fn trim_bodies(data: &mut Data) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn body_budget_preserves_headers_and_evicts_oldest_only_when_needed() {
+        let mut d = Data::default();
+        d.prefs.cache_body_mib = 16;
+        d.cache.insert(
+            "inbox".into(),
+            json!({"rows": [
+                {"uid": 1, "subject": "Old", "body": "x".repeat(8 * 1024 * 1024), "bodyCachedAt": 1},
+                {"uid": 2, "subject": "New", "html": "y".repeat(8 * 1024 * 1024), "bodyCachedAt": 2}
+            ]}),
+        );
+        trim_bodies(&mut d);
+        assert_eq!(body_bytes(&d.cache["inbox"]["rows"][0]), 8 * 1024 * 1024);
+        d.cache.get_mut("inbox").unwrap()["rows"][1]["body"] = json!("z".repeat(1024 * 1024));
+        trim_bodies(&mut d);
+        let rows = &d.cache["inbox"]["rows"];
+        assert_eq!(rows[0]["subject"], "Old");
+        assert_eq!(rows[1]["subject"], "New");
+        assert_eq!(body_bytes(&rows[0]), 0);
+        assert_eq!(body_bytes(&rows[1]), 9 * 1024 * 1024);
+    }
     #[test]
     fn bundled_sqlite_contains_security_fix() {
         let c = Connection::open_in_memory().unwrap();

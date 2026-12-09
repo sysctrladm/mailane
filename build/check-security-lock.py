@@ -27,6 +27,11 @@ def verify(metadata):
     sqlite = by_name.get('libsqlite3-sys', set())
     if not sqlite or any(tuple(map(int, v.split('.'))) < (0, 39, 0) for v in sqlite):
         errors.append(f'libsqlite3-sys: patched version >=0.39.0 required; found {sorted(sqlite)}')
+    # SQLCipher uses a different bundled engine; normal SQLite's patched
+    # sys-crate version alone does not establish safety for the cipher feature.
+    if any(tuple(map(int, v.split('+', 1)[0].split('.'))) < (420, 0, 0)
+           for v in by_name.get('sqlcipher-src', set())):
+        errors.append('SQLCipher source vulnerable or below required patched 420.0.0 (RUSTSEC-2026-0502)')
     if any(v.startswith('0.') for v in by_name.get('lexical-core', set())):
         errors.append('Unsound lexical-core <1.0 remains in the resolved graph')
     if any(v.startswith('5.') for v in by_name.get('nom', set())):

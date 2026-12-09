@@ -7,3 +7,6 @@ dist/
 /src-tauri/target/
 
 /app/vendor/
+
+/build/encryption-probe/target/
+/build/encryption-probe/Cargo.lock

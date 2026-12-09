@@ -1,0 +1,16 @@
+[package]
+name = "mailane-encryption-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Isolated feasibility test, NOT linked into Mailane. The 0.39.x sys crate's
+# SQLCipher feature uses a vulnerable SQLite core (RUSTSEC-2026-0502).
+[dependencies]
+rusqlite = { version = "=0.43.0", features = ["bundled-sqlcipher-vendored-openssl"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

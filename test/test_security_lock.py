@@ -23,6 +23,16 @@ class SecurityLockTests(unittest.TestCase):
                 metadata['packages'].append({'name': name, 'version': version})
                 self.assertTrue(policy.verify(metadata))
 
+    def test_sqlcipher_has_independent_security_floor(self):
+        for version in ('419.0.6', '419.0.6+sqlcipher-4.19.0-sqlite-3.53.4'):
+            with self.subTest(version=version):
+                metadata = self.fixture()
+                metadata['packages'].append({'name': 'sqlcipher-src', 'version': version})
+                self.assertTrue(any('RUSTSEC-2026-0502' in e for e in policy.verify(metadata)))
+        metadata = self.fixture()
+        metadata['packages'].append({'name': 'sqlcipher-src', 'version': '420.0.0+sqlcipher-4.20.0-sqlite-3.54.1'})
+        self.assertEqual(policy.verify(metadata), [])
+
     def test_missing_sqlite_rejected(self):
         metadata = self.fixture()
         metadata['packages'] = [p for p in metadata['packages'] if p['name'] != 'libsqlite3-sys']
