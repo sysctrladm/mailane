@@ -1665,8 +1665,8 @@ fn main() {
             } else {
                 None
             };
-            let (mut store, drafts) = Store::open(dir.clone(), ephemeral_key.as_ref())
-                .map_err(std::io::Error::other)?;
+            let (mut store, drafts) =
+                Store::open(dir.clone(), ephemeral_key.as_ref()).map_err(std::io::Error::other)?;
             let diagnostics = Arc::new(diagnostics::Diagnostics::new(
                 dir.join("logs"),
                 &store.data.prefs,

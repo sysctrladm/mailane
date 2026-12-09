@@ -125,7 +125,10 @@ pub(crate) fn open(path: &Path, key: &DatabaseKey, create: bool) -> Res<Connecti
     db.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
         row.get::<_, i64>(0)
     })
-    .map_err(|_| "Cannot unlock mailbox database; check the original Keychain item. No reset was performed.".to_string())?;
+    .map_err(|_| {
+        "Cannot unlock mailbox database; check the original Keychain item. No reset was performed."
+            .to_string()
+    })?;
     for query in ["PRAGMA cipher_status", "PRAGMA cipher_use_hmac"] {
         let enabled = db
             .query_row(query, [], |row| {
@@ -199,7 +202,8 @@ mod tests {
         assert!(open(&path, &random_key().unwrap(), false).is_err());
         let unkeyed = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         assert!(unkeyed
-            .query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
+            .query_row("SELECT count(*) FROM sqlite_master", [], |r| r
+                .get::<_, i64>(0))
             .is_err());
         drop(unkeyed);
         let reopened = open(&path, &key, false).unwrap();
