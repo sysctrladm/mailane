@@ -317,9 +317,13 @@ input[type="password"]{font-family:-apple-system,BlinkMacSystemFont,system-ui,sa
 .diagnostic-paging{display:flex;align-items:center;gap:5px;flex-wrap:wrap}.diagnostic-log-tools{flex-wrap:wrap}
 
 /* v0.5.1: dedicated log dialog, fixed Settings geometry. */
-.diagnostic-folder-actions{display:flex;justify-content:flex-end;padding:12px 0}
-.diagnostic-storage{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;padding:8px 0 16px;border-bottom:1px solid var(--line)}
-.diagnostic-settings-actions{display:flex;justify-content:space-between;gap:8px;margin:16px 0}
+/* Keep log viewing and folder access in one compact section. */
+.diagnostic-log-overview{padding:12px 0;border-bottom:1px solid var(--line)}
+.diagnostic-log-overview h3{margin:0;font-size:13px;font-weight:600}
+.diagnostic-setting-status{margin:5px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
+.diagnostic-folder-actions{display:flex;align-items:center;justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-top:8px}
+.diagnostic-storage{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.diagnostic-settings-actions{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:12px 0}
 .application-logs{box-sizing:border-box;width:min(940px,calc(100vw - 32px));height:min(690px,calc(100vh - 32px));min-width:min(440px,calc(100vw - 32px));min-height:min(350px,calc(100vh - 32px));max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);margin:auto;padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);box-shadow:0 12px 44px #0003;resize:both;overflow:auto}
 .application-logs[open]{display:flex;flex-direction:column;gap:12px}.application-logs::backdrop{background:#0005}
 .application-logs .diagnostic-view-header h2{margin:0;font-size:19px;flex:1}.application-logs .diagnostic-live{font-size:11px;color:var(--muted);display:flex;align-items:center;gap:6px}.diagnostic-live::before{content:'';width:8px;height:8px;border-radius:50%;background:#27965d}.diagnostic-live.is-paused::before{background:#929292}
@@ -404,3 +408,18 @@ html[data-input-mode=keyboard] .message:focus .sender{text-decoration:underline;
 html[data-input-mode=pointer] .message:focus .sender,html[data-input-mode=arrow] .message:focus .sender{text-decoration:none}
 .shortcut-row button.shortcut-reset{width:30px;min-width:30px;height:30px;padding:5px}
 .shortcut-reset svg{width:16px;height:16px}
+
+/* About uses the existing theme tokens and bundled logo. */
+.about-header{text-align:center;display:grid;justify-items:center;gap:4px;padding:12px 0 18px}
+.about-header .about-logo{display:block;width:64px;height:64px}
+.about-header h3{font-size:21px;margin:0;font-weight:650}
+.about-header p{margin:0}
+.about-version,.about-copyright{font-size:12px;color:var(--muted)}
+.about-details{margin:0;border-top:1px solid var(--line)}
+.about-detail{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.about-detail dt{color:var(--muted)}
+.about-detail dd{margin:0;text-align:end;color:var(--ink)}
+.about-website,.about-website:visited,.about-website:hover,.about-website:active{color:var(--ink);text-decoration:none;cursor:pointer}
+.about-website:focus-visible{outline:1px solid var(--keyboard-ring);outline-offset:3px;border-radius:2px;text-decoration:none}
+.about-privacy{margin:14px 0 0;text-align:center}
+.about-copyright{text-align:center;margin:14px 0 0}
