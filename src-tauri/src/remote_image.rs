@@ -196,7 +196,7 @@ fn jpeg_ok(bytes: &[u8]) -> bool {
                 && bytes.get(pos + 2..pos + 7) == Some(b"JFIF\0".as_slice())
                 && bytes.get(pos + 14..pos + 16) == Some(b"\0\0".as_slice()) =>
             {
-                ()
+                // Valid JFIF metadata requires no further processing.
             }
             0xda if frame => {
                 // Entropy data may contain only byte stuffing or restart
