@@ -57,7 +57,7 @@ test('composer Send shows progress and restores controls on every outcome',()=>{
  assert.match(composer,/finally\{sendProgress\(false\);lock\(false\);\}/);
  assert.match(composer,/active\?'Sending…':'Send'/);
  assert.match(composer,/await writer\.discard\(\);finish\(\)/);
- assert.match(css,/\.compose-send\.is-sending svg\{animation:mailane-sync-spin/);
+ assert.match(css,/\.compose-send\.is-sending svg\.loading-spinner\{animation:mailane-sync-spin/);
  assert.match(ui,/listen\('mail-delivery-changed',e=>\{if\(syncDetails\?\.account===e\.payload\.accountId\)refreshSyncDetailsRecovery\(\)/);
 });
 

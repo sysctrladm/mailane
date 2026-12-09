@@ -27,6 +27,7 @@ if (window.__TAURI__?.core?.invoke) {
     forwardAttachments: m => call('forwardAttachments',{message:{accountId:m.accountId,folder:m.folder,uid:m.uid,uidValidity:m.uidValidity}}),
     attachment: (message, index) => call('attachment', {message, index}),
     openLink: url => window.__TAURI__.core.invoke('open_mail_link', {url}),
+    fetchRemoteImage: url => window.__TAURI__.core.invoke('fetch_remote_image', {url}),
     pickImage: () => window.__TAURI__.core.invoke('pick_inline_image'),
     saveFile: (name,data) => window.__TAURI__.core.invoke('save_attachment', {name,data}),
     send: (id, message) => call('send', {id, message})

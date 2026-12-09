@@ -304,7 +304,7 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
         set: &backend.sync_active,
         key: k.clone(),
     };
-    let (a, password, old, _network) = {
+    let (a, password, mut old, _network) = {
         let mut store = backend.store.lock().map_err(err)?;
         // A nested refresh must not acquire a new session from a cancelled parent.
         crate::network::check()?;
@@ -354,23 +354,30 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
         let mut store = backend.store.lock().map_err(err)?;
         store.check_mail_snapshot(&a, &password)?;
     }
-    let (mut fresh, unseen) = mail::incremental(&a, &password, folder, &old)?;
-    let arrived = track_new(&old, &mut fresh, &unseen);
-    fresh["syncedAt"] = json!(now());
-    let prefs = {
+    // A concurrent flag or folder mutation may invalidate the snapshot. Fetch
+    // once more with the same registered operation, not a fresh credential
+    // session. Never merge stale membership/flags or repeat delivery recovery.
+    let mut retried = false;
+    let (fresh, arrived, prefs) = loop {
+        crate::network::check()?;
+        let (mut fresh, unseen) = mail::incremental(&a, &password, folder, &old)?;
+        let arrived = track_new(&old, &mut fresh, &unseen);
+        fresh["syncedAt"] = json!(now());
         let mut store = backend.store.lock().map_err(err)?;
         store.check_mail_snapshot(&a, &password)?;
-        if !merge_cached_reads(
-            &old,
-            store.data.cache.get(&k).unwrap_or(&Value::Null),
-            &mut fresh,
-        ) {
-            return Err("Mailbox Changed During Sync; Retry".into());
+        let current = store.data.cache.get(&k).unwrap_or(&Value::Null);
+        if !merge_cached_reads(&old, current, &mut fresh) {
+            if retried {
+                return Err("Mailbox Changed During Sync; Retry".into());
+            }
+            old = current.clone();
+            retried = true;
+            continue;
         }
         let mut next = store.data.clone();
-        next.cache.insert(k, fresh.clone());
+        next.cache.insert(k.clone(), fresh.clone());
         store.save(next)?;
-        store.data.prefs.clone()
+        break (fresh, arrived, store.data.prefs.clone());
     };
     if folder == "INBOX" {
         badge(app);

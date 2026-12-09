@@ -1,5 +1,6 @@
 # dmgbuild reads these variables and writes the Finder layout without opening Finder.
 format = "UDZO"
+compression_level = 9
 files = [defines["app"]]
 symlinks = {"Applications": "/Applications"}
 background = defines["background"]

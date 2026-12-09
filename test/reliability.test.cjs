@@ -6,11 +6,14 @@ test('mail links reject unsafe schemes, user-info, hidden controls and empty mai
  assert.equal(mailLinkURL('mailto:person@example.com'),'mailto:person@example.com');
  for(const value of ['javascript:alert(1)','file:///tmp/x','//example.com','https://user:pass@example.com','https://example.com/\n','https://example.com/\u202eexe','mailto:',' https://example.com'])assert.equal(mailLinkURL(value),null,value);
 });
-test('external images are blocked even after embedded-image permission, with a matching CSP',()=>{
+test('external images require independent explicit consent and WebKit cannot fetch remote URLs',()=>{
  const ui=fs.readFileSync('app/ui.js','utf8');const config=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8'));
  assert.match(config.app.security.csp,/(?:^|; )img-src 'self' data:;/);
  const gate=ui.indexOf("if(!rasterData.test(url)&&!url.startsWith('cid:'))"),permission=ui.indexOf("if(!permission)return node('span','blocked-image'");assert.ok(gate>=0&&permission>gate);
- assert.doesNotMatch(ui,/remoteImageURL|imageNode\(remote,/);
+ assert.doesNotMatch(ui,/imageNode\(remote,/);
+ assert.match(ui,/confirm\('Load this image from '/);
+ assert.match(ui,/await api\.fetchRemoteImage\(remote\)/);
+ assert.match(ui,/imageNode\(src,alt\)/);
 });
 test('conversation retains freshly loaded body and current list flags',()=>{
  const row={uid:1,body:'old',unread:false,star:true};

@@ -4,7 +4,7 @@ use imap_proto::types::NameAttribute;
 use lettre::{
     message::{header::ContentType, Mailbox},
     transport::smtp::authentication::Credentials,
-    Message, SmtpTransport, Transport,
+    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
 };
 use mailparse::{MailAddr, MailHeaderMap, ParsedMail};
 use native_tls::{TlsConnector, TlsStream};
@@ -56,19 +56,25 @@ fn connect(a: &Account, password: &str) -> Res<Session> {
         .map_err(|_| "IMAP login failed; check your app password and server settings".into())
 }
 fn with_session<T>(a: &Account, password: &str, f: impl FnOnce(&mut Session) -> Res<T>) -> Res<T> {
-    let mut s = connect(a, password)?;
+    let mut s = match connect(a, password) {
+        Ok(session) => session,
+        Err(error) => {
+            crate::network::detach();
+            return Err(error);
+        }
+    };
     let result = f(&mut s);
-    if crate::network::check().is_ok() {
+    if result.is_ok() && crate::network::check().is_ok() {
         let _ = s.logout();
     }
     crate::network::detach();
     result
 }
-fn smtp(a: &Account, p: &str) -> Res<SmtpTransport> {
+fn smtp(a: &Account, p: &str) -> Res<AsyncSmtpTransport<Tokio1Executor>> {
     let b = if a.smtp_secure {
-        SmtpTransport::relay(&a.smtp_host)
+        AsyncSmtpTransport::<Tokio1Executor>::relay(&a.smtp_host)
     } else {
-        SmtpTransport::starttls_relay(&a.smtp_host)
+        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&a.smtp_host)
     }
     .map_err(err)?;
     Ok(b.port(a.smtp_port)
@@ -137,7 +143,15 @@ pub fn verify(a: &Account, p: &str) -> Res<()> {
             crate::network::check()?;
             worker_stage.store(true,Ordering::Release);
             let transport=smtp(&a,&p).map_err(|e|format!("SMTP settings: {e}"))?;
-            if !transport.test_connection().map_err(|e| if e.is_timeout() { "SMTP connection timed out; check server, port and TLS mode".to_string() } else { "SMTP connection or authentication failed; check server, port, TLS mode and password".to_string() })? {
+            let operation = crate::network::current();
+            let connected = tauri::async_runtime::block_on(async {
+                tokio::select! {
+                    biased;
+                    _ = crate::network::cancelled(operation) => Err("SMTP connection test cancelled".to_string()),
+                    result = transport.test_connection() => result.map_err(|_| "SMTP connection or authentication failed; check server, port, TLS mode and password".to_string()),
+                }
+            })?;
+            if !connected {
                 return Err("SMTP connection test failed; check the server settings".into());
             }
             Ok(())
@@ -1335,11 +1349,19 @@ pub fn prepare_send(a: &Account, input: &Value) -> Res<(Message, Vec<String>, St
         .ok_or("Not Sent: Missing Message-ID")?;
     Ok((email, accepted, id, raw))
 }
-pub fn submit(a: &Account, p: &str, email: &Message) -> Res<()> {
+pub fn submit(a: &Account, p: &str, email: &Message, raw: &[u8]) -> Res<()> {
     let transport = smtp(a, p).map_err(|e| format!("Not Sent: {e}"))?;
     crate::network::check().map_err(|e| format!("Not Sent: {e}"))?;
-    transport.send(email).map_err(|_|"SMTP submission failed or delivery is uncertain. Check with your provider before retrying.".to_string())?;
-    Ok(())
+    let operation = crate::network::current().ok_or("Not Sent: Missing network operation")?;
+    // Once the SMTP future starts, even cancellation is an uncertain outcome:
+    // the provider may already have accepted DATA. Never replay it automatically.
+    tauri::async_runtime::block_on(async {
+        tokio::select! {
+            biased;
+            _ = crate::network::cancelled(Some(operation)) => Err("SMTP submission cancelled; delivery may be uncertain. Check with your provider before retrying.".into()),
+            result = transport.send_raw(email.envelope(), raw) => result.map(|_| ()).map_err(|_| "SMTP submission failed or delivery is uncertain. Check with your provider before retrying.".into()),
+        }
+    })
 }
 // Only called after SMTP acceptance. A failed APPEND never causes another SMTP submission.
 pub fn save_sent(a: &Account, p: &str, id: &str, raw: &[u8]) -> Res<String> {

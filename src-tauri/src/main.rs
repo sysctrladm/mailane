@@ -5,6 +5,7 @@ mod drafts;
 mod headers;
 mod mail;
 mod network;
+mod remote_image;
 mod storage;
 mod sync;
 mod vault;
@@ -1162,7 +1163,7 @@ fn submit_with_sent_copy(
         delivery::start(&store.db, &id, &a.id, &endpoint, &raw)
             .map_err(|e| format!("Not Sent: {e}"))?;
     }
-    if let Err(e) = mail::submit(a, p, &email) {
+    if let Err(e) = mail::submit(a, p, &email, &raw) {
         if let Ok(store) = backend.store.lock() {
             let state = if e.starts_with("Not Sent: ") {
                 "failed"
@@ -1610,6 +1611,17 @@ fn raster_kind(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 #[tauri::command]
+async fn fetch_remote_image(app: tauri::AppHandle, url: String) -> Res<Value> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if app.state::<Backend>().smoke {
+            return Err("External images disabled during smoke test".into());
+        }
+        remote_image::fetch(&url)
+    })
+    .await
+    .map_err(err)?
+}
+#[tauri::command]
 async fn pick_inline_image(app: tauri::AppHandle) -> Res<Option<Value>> {
     use base64::Engine;
     use std::io::Read;
@@ -1728,6 +1740,7 @@ fn main() {
             save_attachment,
             open_mail_link,
             pick_inline_image,
+            fetch_remote_image,
             smoke_mode,
             smoke_finish
         ])

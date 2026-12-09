@@ -20,9 +20,13 @@ function relatedMessages(anchor,messages){
 }
 function threadKey(group){
  // The root reference is stable when a new reply becomes the representative.
- const oldest=[...group].sort((a,b)=>(Date.parse(a.date)||0)-(Date.parse(b.date)||0)||conversationKey(a).localeCompare(conversationKey(b)));
- const roots=oldest.map(m=>headerIds(m.references)[0]||headerIds(m.inReplyTo)[0]||headerIds(m.messageId)[0]).filter(Boolean);
- return roots.length?JSON.stringify([oldest[0].accountId,roots[0]]):conversationKey(oldest[0]);
+ let oldest=null,oldestRoot=null,oldestDate=0,rootDate=0,oldestKey='',rootKey='',rootId='';
+ for(const m of group){const date=Date.parse(m.date)||0,key=conversationKey(m);
+  if(!oldest||date<oldestDate||(date===oldestDate&&key.localeCompare(oldestKey)<0)){oldest=m;oldestDate=date;oldestKey=key;}
+  const mid=headerIds(m.references)[0]||headerIds(m.inReplyTo)[0]||headerIds(m.messageId)[0];
+  if(mid&&(!oldestRoot||date<rootDate||(date===rootDate&&key.localeCompare(rootKey)<0))){oldestRoot=m;rootDate=date;rootKey=key;rootId=mid;}
+ }
+ return oldestRoot?JSON.stringify([oldest.accountId,rootId]):oldestKey;
 }
 function conversationRows(messages,enabled,expanded,forceExpanded=false,visible=messages){
  if(!enabled)return visible.map(m=>({m,count:1,first:true,key:conversationKey(m)}));

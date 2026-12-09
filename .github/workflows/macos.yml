@@ -133,6 +133,17 @@ jobs:
           npm run build:editor
           set -o pipefail
           cargo metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml | python3 build/check-security-lock.py
+      - name: Report maintenance-warning dependency origins
+        run: |
+          for CRATE in chrono zbus_names zvariant zvariant_derive; do
+            echo "### $CRATE" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            for TARGET in aarch64-apple-darwin x86_64-apple-darwin all; do
+              echo "Target: $TARGET" >> "$GITHUB_STEP_SUMMARY"
+              cargo tree --locked --manifest-path src-tauri/Cargo.toml --target "$TARGET" -i "$CRATE" >> "$GITHUB_STEP_SUMMARY" 2>&1 || true
+            done
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          done
       - name: Audit locked JavaScript dependencies
         run: npm audit --audit-level=high
       - name: Check Rust formatting (required)
@@ -186,6 +197,13 @@ jobs:
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Contents/Info.plist")
           BIN="$APP/Contents/MacOS/$EXEC"
           lipo "$BIN" -verify_arch arm64 x86_64
+          # Report actual slices instead of guessing where encryption increased size.
+          for ARCH in arm64 x86_64; do
+            SLICE="$RUNNER_TEMP/mailane-$ARCH"
+            lipo "$BIN" -thin "$ARCH" -output "$SLICE"
+            echo "$ARCH executable: $(stat -f%z "$SLICE") bytes" >> "$GITHUB_STEP_SUMMARY"
+            rm -f "$SLICE"
+          done
           codesign --verify --deep --strict "$APP"
           # Ensure there is no Electron or Chromium framework in the bundle.
           test -z "$(find "$APP" \( -iname '*electron*' -o -iname '*chromium*' \) -print -quit)"
@@ -195,6 +213,16 @@ jobs:
           mkdir -p release
           DMG="release/Mailane-$VERSION-universal.dmg"
           "$RUNNER_TEMP/mailane-dmg/bin/dmgbuild" -s build/dmg-settings.py -D app="$PWD/$APP" -D background="$PWD/build/dmg-background.png" Mailane "$DMG"
+          # LZMA-compressed ULMO is supported by macOS 10.15+, below our
+          # macOS 12 minimum. Keep UDZO if conversion fails or is not smaller.
+          SMALL="${DMG%.dmg}-compact.dmg"
+          if hdiutil convert "$DMG" -format ULMO -o "$SMALL" && hdiutil verify "$SMALL"; then
+            if [[ $(stat -f%z "$SMALL") -lt $(stat -f%z "$DMG") ]]; then
+              mv "$SMALL" "$DMG"
+              echo 'DMG compression: ULMO (LZMA)' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          rm -f "$SMALL"
           hdiutil verify "$DMG"
           MOUNT=$(mktemp -d)
           trap 'hdiutil detach "$MOUNT" >/dev/null 2>&1 || true; rmdir "$MOUNT" || true' EXIT

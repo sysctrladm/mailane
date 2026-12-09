@@ -23,8 +23,10 @@ serde_json = "1"
 imap = { version = "=3.0.0-alpha.15", default-features = false }
 imap-proto = "=0.16.7"
 native-tls = "0.2"
-lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "native-tls"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-native-tls"] }
 mailparse = "0.16"
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["blocking", "native-tls"] }
 security-framework = "=3.7.0"
 rusqlite = { version = "=0.43.0", features = ["bundled-sqlcipher-vendored-openssl"] }
 uuid = { version = "1", features = ["v4"] }

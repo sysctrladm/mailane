@@ -166,7 +166,7 @@ html[data-theme=dark]{--popover-shadow:0 10px 32px #00000070,0 2px 6px #00000025
 .sync-details-popover button.sync-refresh{width:28px;height:28px;min-width:28px;min-height:28px;padding:5px;flex:none;display:grid;place-items:center;border-radius:7px}.sync-refresh svg{width:15px;height:15px}.sync-refresh:disabled{opacity:.55;cursor:default}
 .sync-details-popover .sync-last{font-size:12px;line-height:1.45;color:var(--soft)}.sync-detail-errors{display:grid;gap:5px}.sync-recovery{border-top:1px solid var(--line);padding-top:8px;display:grid;gap:6px}.sync-recovery-line{display:flex;gap:6px;align-items:center;font-size:12px;line-height:1.4}.sync-recovery-line svg{width:15px;height:15px;flex:none;color:var(--sync-fail)}.sync-details-popover button.sync-recovery-button{font-size:11px;min-height:26px;height:26px;padding:0 8px;line-height:1.2;border-radius:7px}
 .sync-detail-progress{height:3px;border-radius:3px;background:var(--line);overflow:hidden}.sync-detail-progress span{display:block;width:35%;height:100%;border-radius:3px;background:var(--focus-ring);animation:mailane-sync-progress 1.5s ease-in-out infinite alternate}@keyframes mailane-sync-progress{from{transform:translateX(0)}to{transform:translateX(185%)}}@media(prefers-reduced-motion:reduce){.sync-detail-progress span{animation:none}}
-.sync-status{gap:6px;min-width:0;padding:6px 5px;font-size:11px}.sync-status svg,.sync-toolbar-status svg{width:15px;height:15px;flex:none}.sync-status-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sync-status[data-sync-state=current] svg,.sync-toolbar-status[data-sync-state=current] svg,.popover-heading[data-sync-state=current] svg{color:var(--sync-good)}[data-sync-state=failed] svg{color:var(--sync-fail)}[data-sync-state=syncing] svg{animation:mailane-sync-spin 1.2s linear infinite}@keyframes mailane-sync-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){[data-sync-state=syncing] svg{animation:none}}
+.sync-status{gap:6px;min-width:0;padding:6px 5px;font-size:11px}.sync-status svg,.sync-toolbar-status svg{width:15px;height:15px;flex:none}.sync-status-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sync-status[data-sync-state=current] svg,.sync-toolbar-status[data-sync-state=current] svg,.popover-heading[data-sync-state=current] svg{color:var(--sync-good)}[data-sync-state=failed] svg{color:var(--sync-fail)}.loading-spinner{animation:mailane-sync-spin .85s linear infinite;transform-origin:center}@keyframes mailane-sync-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.loading-spinner{animation:none}}
 .heading>div:first-child{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}.heading #count{display:block;font-size:11px;line-height:1.3;color:var(--muted);white-space:normal;font-weight:400;margin:0}.heading h1{margin:0}.listhead .mail-filter button{padding:0 12px;gap:0}
 #modal .editor-popover.app-popover{width:min(296px,calc(100% - 10px));overflow-y:auto;align-content:start;gap:8px;max-height:280px;z-index:12;box-sizing:border-box}
 #modal .editor-popover.emoji-popup{width:min(300px,calc(100% - 10px));max-height:300px;grid-template-rows:auto auto auto auto minmax(0,1fr);overflow:hidden;align-content:stretch}
@@ -239,9 +239,9 @@ html[data-theme=dark] #modal .popover-choice[aria-pressed=true]{color:var(--ink)
 .diagnostic-log-tools svg{width:16px;height:16px}
 .diagnostic-viewer{margin-top:18px}
 /* Credential Vault */
-.vault-form{display:grid;gap:12px}.vault-status-text{font-weight:600;white-space:nowrap}
+.vault-form{display:grid;gap:12px}.vault-status-text{display:inline-block;margin-inline-start:8px;font-size:12px;font-weight:400;color:var(--muted);white-space:nowrap}
 
-.vault-status-control{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}.vault-settings>.error:empty{display:none}.vault-settings .account-buttons{flex-wrap:wrap}
+.vault-settings>.error:empty{display:none}.vault-settings .account-buttons{flex-wrap:wrap}
 
 /* 0.4.1: account storage follows server configuration; independent vault prompt. */
 .account-form .account-storage-setting{margin-top:12px;border-top:1px solid var(--line);border-bottom:0;padding:12px 0 0;gap:14px;align-items:center}
@@ -434,4 +434,7 @@ html[data-input-mode=pointer] .message:focus .sender,html[data-input-mode=arrow]
 .delivery-recovery-actions{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex-shrink:0}
 
 /* Keep the Send button stable while SMTP is in progress, without a second focus ring. */
-.compose-send{min-width:112px;justify-content:center;gap:6px}.compose-send svg{width:15px;height:15px;flex:none}.compose-send.is-sending svg{animation:mailane-sync-spin 1.2s linear infinite}.compose-send.is-sending:disabled{opacity:.75;cursor:progress}@media(prefers-reduced-motion:reduce){.compose-send.is-sending svg{animation:none}}
+.compose-send{min-width:112px;justify-content:center;gap:6px}.compose-send svg{width:15px;height:15px;flex:none}.compose-send.is-sending svg.loading-spinner{animation:mailane-sync-spin .85s linear infinite}.compose-send.is-sending:disabled{opacity:.75;cursor:progress}@media(prefers-reduced-motion:reduce){.compose-send.is-sending svg.loading-spinner{animation:none}}
+
+/* External downloads are deliberately per-image, not a global permission. */
+.blocked-image .external-image-load{margin-inline-start:6px;min-height:26px;padding:3px 6px;font-size:11px}

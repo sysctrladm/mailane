@@ -1,5 +1,5 @@
-//! Bounded, cancellable authenticated IMAP operations. SMTP has a separate
-//! transport; an in-flight SMTP submission is not retried on cancellation.
+//! Bounded authenticated operations. IMAP cancellation shuts down its socket;
+//! SMTP cancellation drops the asynchronous transport future.
 use crate::Res;
 use std::{
     cell::RefCell,
@@ -34,7 +34,7 @@ impl Operation {
                 .map(|stream| stream.shutdown(Shutdown::Both));
         }
     }
-    fn check(&self) -> Res<()> {
+    pub(crate) fn check(&self) -> Res<()> {
         if self.cancelled.load(Ordering::Acquire) {
             return Err("Mail operation cancelled; refresh before retrying".into());
         }
@@ -133,6 +133,19 @@ pub(crate) fn enter(op: Option<Arc<Operation>>) -> Scope {
 }
 pub(crate) fn check() -> Res<()> {
     current().map_or(Ok(()), |op| op.check())
+}
+// Do not use the thread-local scope from an async task: it may run on another
+// thread. Retain the registered operation until its transport future is dropped.
+pub(crate) async fn cancelled(op: Option<Arc<Operation>>) {
+    if let Some(op) = op {
+        loop {
+            if op.check().is_err() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    std::future::pending::<()>().await;
 }
 pub(crate) fn cancel_current() {
     if let Some(op) = current() {
@@ -257,6 +270,25 @@ mod tests {
         registry.cancel_vault();
         assert!(check().is_err());
         assert_eq!(peer.read(&mut [0; 1]).unwrap(), 0);
+    }
+    #[test]
+    fn async_cancellation_observes_registered_vault_scope() {
+        let mut registry = Registry::default();
+        let _scope = registry.begin("vault", true, false).unwrap();
+        let operation = current().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            assert!(tokio::time::timeout(Duration::from_millis(20), cancelled(Some(operation.clone())))
+                .await
+                .is_err());
+            registry.cancel_vault();
+            tokio::time::timeout(Duration::from_secs(1), cancelled(Some(operation)))
+                .await
+                .unwrap();
+        });
     }
     #[test]
     fn receive_budget_never_reads_beyond_limit() {

@@ -15,6 +15,7 @@ def verify(metadata):
     errors = []
     for name, wanted in {
         'rusqlite': '0.43.0',
+        'reqwest': '0.13.5',
         'libsqlite3-sys': '0.40.0',
         'imap': '3.0.0-alpha.15',
         'imap-proto': '0.16.7',
@@ -33,6 +34,11 @@ def verify(metadata):
     if 'resolve' in metadata and metadata['resolve']:
         nodes = {node['id']: node for node in metadata['resolve']['nodes']}
         for package in packages:
+            if package['name'] in {'reqwest', 'lettre'}:
+                features = set(nodes.get(package['id'], {}).get('features', []))
+                wanted = {'blocking', 'native-tls'} if package['name'] == 'reqwest' else {'tokio1-native-tls'}
+                if not wanted <= features:
+                    errors.append(package['name'] + ': required native networking features missing')
             if package['name'] == 'rusqlite':
                 features = nodes.get(package['id'], {}).get('features', [])
                 if 'bundled-sqlcipher-vendored-openssl' not in features:
@@ -52,7 +58,15 @@ def lock_status(path):
         raise ValueError('Missing Cargo.lock packages')
     if not all(isinstance(p['name'], str) and isinstance(p['version'], str) for p in packages):
         raise ValueError('Invalid Cargo.lock package entries')
-    return verify({'packages': packages})
+    errors = verify({'packages': packages})
+    # Reqwest and Tokio were previously transitive. Their presence alone does not
+    # establish that Cargo.lock was resolved for the new manifest/features.
+    for package in packages:
+        if package['name'] == 'mailane':
+            deps = {d.split()[0] for d in package.get('dependencies', [])}
+            if not {'reqwest', 'tokio'} <= deps:
+                errors.append('Resolve the new direct networking dependencies')
+    return errors
 
 
 if __name__ == '__main__':

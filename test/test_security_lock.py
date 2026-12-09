@@ -10,7 +10,7 @@ spec.loader.exec_module(policy)
 
 class SecurityLockTests(unittest.TestCase):
     def fixture(self):
-        versions = {'rusqlite': '0.43.0', 'libsqlite3-sys': '0.40.0', 'sqlcipher-src': '420.0.0+sqlcipher-4.20.0-sqlite-3.54.1', 'imap': '3.0.0-alpha.15', 'imap-proto': '0.16.7', 'serde': '1.0.228', 'serde_core': '1.0.228', 'serde_derive': '1.0.228', 'nom': '7.1.3'}
+        versions = {'reqwest': '0.13.5', 'rusqlite': '0.43.0', 'libsqlite3-sys': '0.40.0', 'sqlcipher-src': '420.0.0+sqlcipher-4.20.0-sqlite-3.54.1', 'imap': '3.0.0-alpha.15', 'imap-proto': '0.16.7', 'serde': '1.0.228', 'serde_core': '1.0.228', 'serde_derive': '1.0.228', 'nom': '7.1.3'}
         return {'packages': [{'name': k, 'version': v} for k, v in versions.items()]}
 
     def test_corrected_graph(self):
@@ -43,10 +43,37 @@ class SecurityLockTests(unittest.TestCase):
         for package in metadata['packages']:
             package['id'] = package['name']
         node = {'id': 'rusqlite', 'features': ['bundled']}
-        metadata['resolve'] = {'nodes': [node]}
+        metadata['resolve'] = {'nodes': [node, {'id': 'reqwest', 'features': ['blocking', 'native-tls']} ]}
         self.assertTrue(policy.verify(metadata))
         node['features'] = ['bundled-sqlcipher-vendored-openssl']
         self.assertEqual(policy.verify(metadata), [])
+
+    def test_resolved_network_features(self):
+        metadata = self.fixture()
+        metadata['packages'].append({'name': 'lettre', 'version': '0.11.0'})
+        for package in metadata['packages']:
+            package['id'] = package['name']
+        metadata['resolve'] = {'nodes': [
+            {'id': 'rusqlite', 'features': ['bundled-sqlcipher-vendored-openssl']},
+            {'id': 'reqwest', 'features': ['blocking', 'native-tls']},
+            {'id': 'lettre', 'features': ['tokio1-native-tls']},
+        ]}
+        self.assertEqual(policy.verify(metadata), [])
+        for node in metadata['resolve']['nodes'][1:]:
+            old = node['features']
+            node['features'] = []
+            self.assertTrue(policy.verify(metadata))
+            node['features'] = old
+
+    def test_new_direct_network_dependencies_must_be_locked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = pathlib.Path(tmp) / 'Cargo.lock'
+            base = 'version = 4\n' + ''.join('\n[[package]]\nname = "{}"\nversion = "{}"\n'.format(p['name'], p['version']) for p in self.fixture()['packages'])
+            root = '\n[[package]]\nname = "mailane"\nversion = "0.6.0"\n'
+            lock.write_text(base + root + 'dependencies = ["reqwest"]\n')
+            self.assertTrue(policy.lock_status(lock))
+            lock.write_text(base + root + 'dependencies = ["reqwest", "tokio"]\n')
+            self.assertEqual(policy.lock_status(lock), [])
 
     def test_missing_sqlite_rejected(self):
         metadata = self.fixture()
