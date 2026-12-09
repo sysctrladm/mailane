@@ -3,4 +3,21 @@ function mergeMessagePage(existing,incoming){const key=m=>JSON.stringify([m.acco
 function reconcileMessageRows(container,nodes){const keep=new Set(nodes);for(const n of [...container.children])if(!keep.has(n))n.remove();for(let i=0;i<nodes.length;i++)if(container.children[i]!==nodes[i])container.insertBefore(nodes[i],container.children[i]||null);}
 function sortStarredRows(rows){return [...rows].sort((a,b)=>(Date.parse(b.date)||0)-(Date.parse(a.date)||0)||String(a.folder).localeCompare(String(b.folder))||b.uid-a.uid);}
 function shouldLoadHistory({scrollTop,scrollHeight,clientHeight},state){return !!(state.next&&!state.busy&&!state.blocked&&scrollHeight>clientHeight&&scrollHeight-clientHeight-scrollTop<=160);}
-if(typeof module!=='undefined')module.exports={mergeMessagePage,reconcileMessageRows,sortStarredRows,shouldLoadHistory};
+// Use the visible order, not the underlying cache order. When auto-marking
+// removes the selected row from Unread, find its surviving neighbour in the
+// order captured before it was opened. Never wrap at either boundary.
+function adjacentMessageKey(visible,current,previous,direction){
+ if(!visible.length||![-1,1].includes(direction))return null;
+ const index=visible.indexOf(current);
+ if(index!==-1)return visible[index+direction]??null;
+ if(current==null)return direction===1?visible[0]:visible.at(-1);
+ const old=previous.indexOf(current),now=new Set(visible);
+ if(old<0)return null;
+ for(let i=old+direction;i>=0&&i<previous.length;i+=direction)if(now.has(previous[i]))return previous[i];
+ return null;
+}
+function stackedListHeight(height,preferred){
+ const available=Math.max(0,height),minList=Math.min(160,available*.45),maxList=Math.max(minList,available-Math.min(210,available*.55));
+ return {list:Math.round(Math.max(minList,Math.min(maxList,preferred??available*.42))),minList,maxList};
+}
+if(typeof module!=='undefined')module.exports={mergeMessagePage,reconcileMessageRows,sortStarredRows,shouldLoadHistory,adjacentMessageKey,stackedListHeight};

@@ -162,6 +162,10 @@ struct Prefs {
     #[serde(default = "default_log_days")]
     log_days: u64,
     pane: bool,
+    #[serde(default = "default_reader_position")]
+    reader_position: String,
+    #[serde(default)]
+    list_height: Option<u32>,
     #[serde(default = "sidebar_default")]
     sidebar: bool,
     theme: String,
@@ -217,6 +221,9 @@ fn sidebar_default() -> bool {
 fn default_sync_minutes() -> u64 {
     1
 }
+fn default_reader_position() -> String {
+    "right".into()
+}
 impl Default for Prefs {
     fn default() -> Self {
         Self {
@@ -229,6 +236,8 @@ impl Default for Prefs {
             log_level: default_log_level(),
             log_days: default_log_days(),
             pane: true,
+            reader_position: default_reader_position(),
+            list_height: None,
             sidebar: true,
             theme: "system".into(),
             compact: false,
@@ -996,6 +1005,14 @@ impl Store {
                 if let Some(val) = v.get("list_width") {
                     next.prefs.list_width = val.as_u64().map(|x| x.clamp(120, 1200) as u32);
                 }
+                if let Some(position) = v["reader_position"].as_str() {
+                    if matches!(position, "right" | "bottom") {
+                        next.prefs.reader_position = position.into();
+                    }
+                }
+                if let Some(val) = v.get("list_height") {
+                    next.prefs.list_height = val.as_u64().map(|x| x.clamp(120, 1600) as u32);
+                }
                 // Ignore legacy sidebar width updates; the folder sidebar is fixed.
                 next.prefs.sidebar_width = None;
                 let theme = text(&v, "theme");
@@ -1724,6 +1741,16 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn legacy_reader_position_defaults_to_right() {
+        let mut prefs = serde_json::to_value(Prefs::default()).unwrap();
+        let obj = prefs.as_object_mut().unwrap();
+        obj.remove("reader_position");
+        obj.remove("list_height");
+        let restored: Prefs = serde_json::from_value(prefs).unwrap();
+        assert_eq!(restored.reader_position, "right");
+        assert_eq!(restored.list_height, None);
+    }
+    #[test]
     fn sqlite_prefs_roundtrip() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         {
@@ -1731,7 +1758,7 @@ mod tests {
             let mut data = s.data.clone();
             data.prefs.sidebar_width = Some(280);
             s.save(data).unwrap();
-            s.request("prefs",json!({"pane":false,"sidebar":false,"sidebar_width":300,"list_width":320,"shortcuts":{"compose":"Meta+Shift+KeyN"},"custom_shortcuts":false}),true).unwrap();
+            s.request("prefs",json!({"pane":false,"sidebar":false,"sidebar_width":300,"list_width":320,"reader_position":"bottom","list_height":260,"shortcuts":{"compose":"Meta+Shift+KeyN"},"custom_shortcuts":false}),true).unwrap();
         }
         {
             let s = Store::open(dir.clone()).unwrap();
@@ -1739,6 +1766,8 @@ mod tests {
             assert!(!s.data.prefs.sidebar);
             assert_eq!(s.data.prefs.sidebar_width, None);
             assert_eq!(s.data.prefs.list_width, Some(320));
+            assert_eq!(s.data.prefs.reader_position, "bottom");
+            assert_eq!(s.data.prefs.list_height, Some(260));
             assert!(!s.data.prefs.custom_shortcuts);
             assert_eq!(
                 s.data.prefs.shortcuts.get("compose").map(String::as_str),

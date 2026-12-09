@@ -356,3 +356,19 @@ html[data-theme=dark]{--selected:#30364b;--focus-ring:#aab8ff}
 /* Keep overflow controls legible at small sizes, in both themes. */
 svg.icon-more{stroke-width:3.2}
 #sidebar .more-folders svg.icon-more{color:var(--ink)}
+
+/* Bottom reading pane: independent scrolling, fixed sidebar and rail. */
+body.reader-bottom:not(.onboarding):not(.reader-collapsed) main{grid-template-columns:56px 190px minmax(0,1fr);grid-template-rows:minmax(0,var(--mail-list-height,42%)) minmax(0,1fr)}
+body.reader-bottom.sidebar-collapsed:not(.onboarding):not(.reader-collapsed) main{grid-template-columns:56px minmax(0,1fr)}
+body.reader-bottom:not(.onboarding):not(.reader-collapsed) #rail{grid-column:1;grid-row:1 / 3}
+body.reader-bottom:not(.onboarding):not(.reader-collapsed) #sidebar{grid-column:2;grid-row:1 / 3}
+body.reader-bottom:not(.onboarding):not(.reader-collapsed) #workspace{grid-column:3;grid-row:1;display:flex!important}
+body.reader-bottom:not(.onboarding):not(.reader-collapsed) #reader:not([hidden]){grid-column:3;grid-row:2;display:flex!important;position:relative;inset:auto;width:auto;max-width:none;min-width:0;z-index:auto}
+body.reader-bottom.sidebar-collapsed:not(.onboarding):not(.reader-collapsed) :is(#workspace,#reader){grid-column:2}
+body.reader-bottom .narrow-back{display:none}
+.resize-handle.horizontal{cursor:row-resize}
+.resize-handle.horizontal:hover::after,.resize-handle.horizontal:focus-visible::after{left:calc(50% - 22px);top:3px;width:44px;height:3px}
+@media(max-width:760px){
+ body.reader-bottom:not(.onboarding):not(.reader-collapsed) main{grid-template-columns:48px 190px minmax(0,1fr)}
+ body.reader-bottom.sidebar-collapsed:not(.onboarding):not(.reader-collapsed) main{grid-template-columns:48px minmax(0,1fr)}
+}

@@ -6,3 +6,30 @@ test('history pages deduplicate by complete IMAP identity and preserve existing 
 test('row reconciliation retains existing nodes and removes only obsolete rows',()=>{let removals=0,moves=0;const c={children:[],insertBefore(n,b){const i=this.children.indexOf(n);if(i>=0)this.children.splice(i,1);const j=this.children.indexOf(b);this.children.splice(j<0?this.children.length:j,0,n);moves++;}};const make=()=>({remove(){c.children.splice(c.children.indexOf(this),1);removals++;}});const a=make(),b=make(),d=make();c.children=[a,b,d];reconcileMessageRows(c,[a,b]);assert.deepEqual(c.children,[a,b]);assert.equal(removals,1);assert.equal(moves,0);reconcileMessageRows(c,[b,a,d]);assert.deepEqual(c.children,[b,a,d]);assert.equal(moves,2);});
 test('cross-folder starred rows sort by date without merging folder identities',()=>{const {sortStarredRows}=require('../app/mail-list.js');const older={...m(1,'Inbox'),date:'2024-01-01'},newer={...m(1,'Sent'),date:'2025-01-01'};const rows=[older,newer];assert.deepEqual(sortStarredRows(rows),[newer,older]);assert.deepEqual(rows,[older,newer]);});
 test('automatic history loading requires active pagination, scroll proximity and no pending request',()=>{const {shouldLoadHistory}=require('../app/mail-list.js');const atEnd={scrollTop:800,scrollHeight:1000,clientHeight:200},state={next:10,busy:false,blocked:false};assert.equal(shouldLoadHistory(atEnd,state),true);for(const extra of [{next:0},{busy:true},{blocked:true}])assert.equal(shouldLoadHistory(atEnd,{...state,...extra}),false);assert.equal(shouldLoadHistory({...atEnd,scrollTop:100},state),false);assert.equal(shouldLoadHistory({scrollTop:0,scrollHeight:200,clientHeight:200},state),false);});
+
+const {adjacentMessageKey,stackedListHeight}=require('../app/mail-list.js');
+test('keyboard navigation follows displayed row order and stops at both ends',()=>{
+ const visible=['a','c','b'];
+ assert.equal(adjacentMessageKey(visible,'a',[],1),'c');
+ assert.equal(adjacentMessageKey(visible,'b',[],-1),'c');
+ assert.equal(adjacentMessageKey(visible,'a',[],-1),null);
+ assert.equal(adjacentMessageKey(visible,'b',[],1),null);
+ assert.equal(adjacentMessageKey(visible,null,[],1),'a');
+ assert.equal(adjacentMessageKey([],null,[],1),null);
+});
+test('navigation survives auto-read removal without jumping to hidden rows',()=>{
+ const previous=['a','b','c','d','e'],visible=['a','d','e'];
+ assert.equal(adjacentMessageKey(visible,'b',previous,1),'d');
+ assert.equal(adjacentMessageKey(visible,'c',previous,-1),'a');
+ assert.equal(adjacentMessageKey(visible,'missing',previous,1),null);
+ assert.equal(adjacentMessageKey(['a'],'b',previous,1),null);
+});
+test('bottom layout clamps preferred height while preserving room for both panels',()=>{
+ for(const height of [0,100,480,740,1200]){
+  const base=stackedListHeight(height,null);
+  assert.ok(base.list>=Math.round(base.minList)&&base.list<=Math.round(base.maxList));
+  assert.equal(stackedListHeight(height,99999).list,Math.round(base.maxList));
+  assert.equal(stackedListHeight(height,-99999).list,Math.round(base.minList));
+ }
+ assert.equal(stackedListHeight(740,null).list,311);
+});
