@@ -21,14 +21,16 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           persist-credentials: false
-      - name: Check committed dependency versions
+      - name: Prepare pinned Rust toolchain for lockfile preflight
+        run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Check committed dependency graph
         id: check
         shell: bash
         run: |
           set -euo pipefail
-          # Only version-policy mismatches enter the explicit resolution path.
-          # A malformed or missing lockfile fails closed.
-          python3 build/check-security-lock.py --lock-status src-tauri/Cargo.lock >> "$GITHUB_OUTPUT"
+          # Cargo detects manifest changes, including removed dependencies and
+          # feature changes that require lockfile updates. Never rewrite here.
+          python3 build/check-lock-readiness.py >> "$GITHUB_OUTPUT"
       - name: Permit one-time resolution only on held develop pushes
         if: steps.check.outputs.ready != 'true'
         env:
@@ -131,8 +133,9 @@ jobs:
           test -f src-tauri/Cargo.lock
           npm ci --no-audit --no-fund
           npm run build:editor
-          set -o pipefail
-          cargo metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml | python3 build/check-security-lock.py
+          set -euo pipefail
+          cargo metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml > "$RUNNER_TEMP/locked-metadata.json"
+          python3 build/check-security-lock.py < "$RUNNER_TEMP/locked-metadata.json"
       - name: Report maintenance-warning dependency origins
         run: |
           for CRATE in chrono zbus_names zvariant zvariant_derive; do
