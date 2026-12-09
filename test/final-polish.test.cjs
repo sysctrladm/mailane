@@ -5,7 +5,7 @@ test('one neutral selection token per theme; selected rows have no stripe',()=>{
  assert.equal([...css.matchAll(/--selected:(#[a-f0-9]+)/g)].map(m=>m[1]).join(','),'#e2e2e6,#3c3c40');
  assert.match(css,/\.message\.selected,\.message\.selected:hover,\.message-row:has\(\.message\.selected\)\{background:var\(--selected\);box-shadow:none\}/);
  assert.match(css,/\.folder-button\.active,\.rail-button\.active,\.settings-tab\.active,[^{}]+\{background:var\(--selected\);color:var\(--ink\)\}/);
- assert.match(css,/\.message:focus-visible,[^{}]+\{outline:1px solid var\(--keyboard-ring\)/);
+ assert.match(css,/\.message:focus,\.message:focus-visible\{outline:none;box-shadow:none\}/);
 });
 test('single settings reset persists both dimensions in one preference update',()=>{
  assert.equal((settings.match(/setting\('Message List Size'/g)||[]).length,1);
@@ -15,7 +15,7 @@ test('single settings reset persists both dimensions in one preference update',(
 test('pane dividers retain an always-visible grip in both orientations and keyboard focus',()=>{
  assert.match(css,/\.resize-handle::after\{[^}]*background:var\(--divider-grip\)/);
  assert.match(css,/\.resize-handle\.horizontal::after\{[^}]*width:44px;height:3px/);
- assert.match(css,/\.resize-handle:focus-visible::after\{outline:1px solid var\(--focus-ring\)/);
+ assert.match(css,/\.resize-handle:focus-visible::after\{background:var\(--keyboard-ring\)/);
 });
 test('held candidates also enforce strict lint and audit without enabling publication',()=>{
  const workflow=fs.readFileSync('.github/workflows/macos.yml','utf8');

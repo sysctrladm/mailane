@@ -17,6 +17,7 @@
   for(const name of ['imapHost','smtpHost','username','email','password']){const input=document.querySelector(`input[name="${name}"]`);assert(input.getAttribute('autocorrect')==='off'&&input.getAttribute('autocapitalize')==='none'&&!input.spellcheck,'Technical input correction enabled: '+name);}
   assert(document.querySelector('button[form="mail-account-form"]').textContent==='Test and Save','Wrong save label');
   assert(document.querySelector('input[name="password"]').parentElement.textContent==='Password','Wrong password label');
+  const passwordInput=document.querySelector('input[name="password"]');passwordInput.focus();assert(getComputedStyle(passwordInput).outlineStyle==='none'&&getComputedStyle(passwordInput).borderTopWidth==='1px'&&getComputedStyle(passwordInput).boxShadow==='none','Password field has multiple focus borders');
   assert(getComputedStyle(document.querySelector('#modal')).overflowY==='hidden','Modal shell scrolls');
   assert(getComputedStyle(document.querySelector('input[name="smtpSecure"]')).appearance==='none','TLS switch is not styled');
   stage='account vault cancellation';
@@ -97,14 +98,17 @@
    assert([selectedRow,folderButton,filter].every(el=>el&&getComputedStyle(el).backgroundColor===expected),'Selection colors differ in '+mode);
    assert(getComputedStyle(selectedRow).boxShadow==='none','Email selection stripe remains');
    const pointer=new Event('pointerdown',{bubbles:true});message.dispatchEvent(pointer);message.focus();assert(getComputedStyle(message).outlineStyle==='none','Pointer focus shows a row outline');
-   message.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}));assert(getComputedStyle(message).outlineWidth==='1px'&&getComputedStyle(message).outlineStyle==='solid','Keyboard row focus indicator missing');
+   message.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}));assert(getComputedStyle(message).outlineStyle==='none'&&getComputedStyle(message.querySelector('.sender')).textDecorationLine==='underline','Tab row focus indicator missing');
+   arrow('ArrowDown');const active=document.activeElement;assert(active.classList.contains('message')&&getComputedStyle(active).outlineStyle==='none'&&getComputedStyle(active.querySelector('.sender')).textDecorationLine==='none','Arrow navigation adds a focus border or underline');
    const handle=document.querySelector('.resize-handle[data-target=workspace]');assert(getComputedStyle(handle,'::after').content!== 'none','Divider grip missing');
    settings('Appearance');assert(getComputedStyle(document.querySelector('.settings-tab.active')).backgroundColor===expected,'Settings selection color differs');
+   const select=document.querySelector('select[aria-label="Reading Pane Position"]');select.focus();assert(getComputedStyle(select).outlineStyle==='none'&&getComputedStyle(select).borderTopWidth==='1px'&&getComputedStyle(select).boxShadow==='none','Dropdown has multiple focus borders');
    const reset=[...document.querySelectorAll('.setting')].filter(el=>el.querySelector('h3')?.textContent==='Message List Size');assert(reset.length===1&&reset[0].querySelector('button'),'Single size reset missing');
    reset[0].querySelector('button').click();
    let p;for(let i=0;i<30;i++){p=(await api.state()).prefs;if(p.list_width==null&&p.list_height==null)break;await wait(100);}
    assert(p.list_width==null&&p.list_height==null&&p.reader_position==='right','Reset did not persist both dimensions or changed layout');$('modal').close();
-   settings('Diagnostics');assert(!document.querySelector('.diagnostic-folder svg')&&document.querySelector('.diagnostic-folder .diagnostic-chevron'),'Open Logs Folder styling incorrect');$('modal').close();
+   settings('Diagnostics');const logs=document.querySelector('button.diagnostic-folder.outline');assert(logs&&logs.textContent==='Open Logs Folder'&&!logs.querySelector('svg,.diagnostic-chevron')&&getComputedStyle(logs).borderTopWidth==='1px','Open Logs Folder button styling incorrect');$('modal').close();
+   settings('Keyboard Shortcuts');assert([...document.querySelectorAll('.shortcut-reset')].length>0&&[...document.querySelectorAll('.shortcut-reset')].every(b=>b.querySelector('svg')&&!b.textContent.trim()&&b.title==='Reset Shortcut'&&b.getAttribute('aria-label').startsWith('Reset Shortcut: ')),'Shortcut reset icons missing');$('modal').close();
   }
   await setPref({theme:originalTheme});selected=null;render();
   stage='connected mailbox and settings';

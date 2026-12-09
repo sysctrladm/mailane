@@ -26,10 +26,12 @@ test('structure uses one accent; selection is stronger and focus remains visible
  assert.doesNotMatch(read('app/ui.js'),/searchInput\.title=/);
  assert.match(read('app/ui.js'),/Search Cached Messages; Enter to Search Server/);
 });
-test('mouse selection has no focus box; keyboard focus stays distinct',()=>{
+test('mouse and arrow selection have no focus box; Tab focus stays distinct',()=>{
  const css=read('app/style.css'),ui=read('app/ui.js');
- assert.match(css,/html\[data-input-mode=pointer\] \.message:focus\{outline:none\}/);
- assert.match(css,/html\[data-input-mode=keyboard\] \.message:focus\{outline:1px solid var\(--keyboard-ring\)/);
+ assert.match(css,/\.message:focus,\.message:focus-visible\{outline:none;box-shadow:none\}/);
+ assert.match(css,/html\[data-input-mode=keyboard\] \.message:focus \.sender\{text-decoration:underline/);
+ assert.match(css,/html\[data-input-mode=arrow\] \.message:focus \.sender\{text-decoration:none\}/);
+ assert.match(ui,/dataset.inputMode='arrow';\s*if\(m\)openFromList\(m,true\)/);
  assert.match(ui,/addEventListener\('pointerdown',\(\)=>\{document.documentElement.dataset.inputMode='pointer'/);
  assert.match(ui,/addEventListener\('keydown',\(\)=>\{document.documentElement.dataset.inputMode='keyboard'/);
 });

@@ -182,6 +182,7 @@ function navigateMessages(e){
  const previous=navigationHistory?.key===currentKey?navigationHistory.order:[];
  const next=adjacentMessageKey(keys,currentKey,previous,e.key==='ArrowDown'?1:-1);
  const m=rows.find(x=>id(x)===next);
+ document.documentElement.dataset.inputMode='arrow';
  if(m)openFromList(m,true);
  return true;
 }
