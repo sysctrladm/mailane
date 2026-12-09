@@ -1,10 +1,9 @@
 //! All on-disk mailbox connections must be keyed before any schema access.
-//! The database key is independent of the mail credential vault.
-use crate::{err, write_credential, Res};
+//! The database key is held in the unlocked password-only vault.
+use crate::{err, Res};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rand_core::{OsRng, RngCore};
 use rusqlite::{Connection, OpenFlags};
-use security_framework::passwords::{generic_password, PasswordOptions};
 use std::{
     fs::{self, File, OpenOptions},
     io::Read,
@@ -14,8 +13,6 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-const SERVICE: &str = "Mailane - Database Encryption";
-const ACCOUNT: &str = "mailbox-key-v1";
 const HEADER: &[u8] = b"SQLite format 3\0";
 pub(crate) type DatabaseKey = Zeroizing<[u8; 32]>;
 
@@ -28,7 +25,7 @@ pub(crate) fn random_key() -> Res<DatabaseKey> {
 }
 
 // Refuse legacy data without writing, truncating, or generating a replacement key.
-fn existing_database(path: &Path) -> Res<bool> {
+pub(crate) fn existing_database(path: &Path) -> Res<bool> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(value) => value,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -58,41 +55,6 @@ fn existing_database(path: &Path) -> Res<bool> {
         }
     }
     Ok(true)
-}
-
-fn decode_key(bytes: Zeroizing<Vec<u8>>) -> Res<DatabaseKey> {
-    if bytes.len() != 32 {
-        return Err("Invalid database encryption key in macOS Keychain".into());
-    }
-    let mut key = Zeroizing::new([0; 32]);
-    key.copy_from_slice(&bytes);
-    Ok(key)
-}
-
-// Caller holds the directory's single-instance lock. No key is created when
-// an existing database cannot be unlocked, even if its Keychain item is missing.
-pub(crate) fn keychain_key(path: &Path) -> Res<DatabaseKey> {
-    let exists = existing_database(path)?;
-    let read = || generic_password(PasswordOptions::new_generic_password(SERVICE, ACCOUNT));
-    match read() {
-        Ok(bytes) => decode_key(Zeroizing::new(bytes)),
-        Err(e) if e.code() == -25300 && !exists => {
-            let key = random_key()?;
-            write_credential(SERVICE, ACCOUNT, &key[..], false)
-                .map_err(|_| "Could not save database encryption key in macOS Keychain".to_string())?;
-            let verified = decode_key(Zeroizing::new(read().map_err(|_| {
-                "Could not read back database encryption key from macOS Keychain".to_string()
-            })?))?;
-            if key[..] != verified[..] {
-                return Err("Database encryption key verification failed".into());
-            }
-            Ok(verified)
-        }
-        Err(e) if e.code() == -25300 => {
-            Err("Mailbox encryption key is missing. Restore the original Keychain item; the database was not changed.".into())
-        }
-        Err(_) => Err("Cannot access mailbox encryption key in macOS Keychain. Unlock the Keychain and retry.".into()),
-    }
 }
 
 pub(crate) fn open(path: &Path, key: &DatabaseKey, create: bool) -> Res<Connection> {
@@ -126,7 +88,7 @@ pub(crate) fn open(path: &Path, key: &DatabaseKey, create: bool) -> Res<Connecti
         row.get::<_, i64>(0)
     })
     .map_err(|_| {
-        "Cannot unlock mailbox database; check the original Keychain item. No reset was performed."
+        "Cannot unlock mailbox database; check the original local vault. No reset was performed."
             .to_string()
     })?;
     for query in ["PRAGMA cipher_status", "PRAGMA cipher_use_hmac"] {

@@ -6,7 +6,7 @@ test('labeled settings and folder management action buttons are text only',()=>{
   const js=read(`app/${file}.js`);
   for(const label of labels){assert.match(js,new RegExp(`button\\('${label}',null`));assert.doesNotMatch(js,new RegExp(`button\\('${label}','`));}
  }
- assert.match(read('app/accounts.js'),/button\('Unlock With Touch ID','fingerprint'/);
+ assert.doesNotMatch(read('app/accounts.js'),/Unlock With Touch ID/);
 });
 test('structure uses one accent; selection is stronger and focus remains visible',()=>{
  const css=read('app/style.css');

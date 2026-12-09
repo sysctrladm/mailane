@@ -2,12 +2,20 @@
 (async()=>{
  const invoke=window.__TAURI__?.core?.invoke;
  if(!invoke || !(await invoke('smoke_mode')))return;
+ window.__mailaneSmokeActive=true;
  const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
  const click=sel=>{const el=document.querySelector(sel);assert(el,'Missing '+sel);el.click();};
  let stage='first launch';
  try{
+  const smokePassword='local smoke test password';
+  for(let i=0;i<100&&!document.querySelector('#vault-gate form');i++)await wait(100);
+  assert((await api.vault('status')).exists===false,'Unexpected existing vault');
+  let blocked=false;try{await api.state();}catch{blocked=true;}assert(blocked,'Mailbox state available before unlock');
+  const gateForm=document.querySelector('#vault-gate form');assert(gateForm,'Master password setup missing');
+  gateForm.elements.masterPassword.value=smokePassword;gateForm.elements.confirmPassword.value=smokePassword;gateForm.requestSubmit();
   for(let i=0;i<100&&document.body.classList.contains('starting');i++)await wait(100);
+  assert(!document.body.classList.contains('starting'),'Vault setup did not unlock mailbox');
   assert(document.title==='Mailane','Wrong title');
   assert((await window.mailAPI.state()).prefs.group_conversations===false,'Fresh install must use Normal View');
   assert(!document.querySelector('#welcome').hidden,'First launch did not open onboarding');
@@ -20,18 +28,7 @@
   const passwordInput=document.querySelector('input[name="password"]');passwordInput.focus();assert(getComputedStyle(passwordInput).outlineStyle==='none'&&getComputedStyle(passwordInput).borderTopWidth==='1px'&&getComputedStyle(passwordInput).boxShadow==='none','Password field has multiple focus borders');
   assert(getComputedStyle(document.querySelector('#modal')).overflowY==='hidden','Modal shell scrolls');
   assert(getComputedStyle(document.querySelector('input[name="smtpSecure"]')).appearance==='none','TLS switch is not styled');
-  stage='account vault cancellation';
-  const accountFormNode=document.querySelector('#mail-account-form');
-  assert(accountFormNode.lastElementChild.classList.contains('account-storage-setting'),'Credential Storage must follow the server settings');
-  assert(!document.querySelector('[aria-label="Open Credential Vault"]'),'Redundant vault button remains');
-  for(const [name,value] of Object.entries({email:'smoke@example.invalid',label:'Smoke Account',password:'test account password',imapHost:'imap.example.invalid',smtpHost:'smtp.example.invalid'}))accountFormNode.elements[name].value=value;
-  accountFormNode.requestSubmit();
-  for(let i=0;i<50&&!document.querySelector('.account-vault-dialog[open]');i++)await wait(100);
-  assert(document.querySelector('.account-vault-dialog[open]'),'Vault creation prompt missing');
-  click('.account-vault-dialog [aria-label="Cancel"]');await wait(100);
-  assert(document.querySelector('#modal').open&&document.querySelector('#mail-account-form')===accountFormNode,'Account form was replaced');
-  assert(accountFormNode.elements.password.value==='test account password'&&accountFormNode.elements.label.value==='Smoke Account','Account form values lost');
-  assert(!accountFormNode.elements.email.disabled,'Account form did not resume');
+  assert(!document.querySelector('.account-storage-setting'),'Legacy storage selector remains');
   click('#modal .modal-foot [aria-label="Cancel"]');
   stage='stable settings shell';
   settings('About');const initialSettingsRect=document.querySelector('#modal').getBoundingClientRect();
@@ -39,12 +36,16 @@
   assert(getComputedStyle(document.querySelector('.settings-section')).overflowY==='auto','Settings content must scroll independently');assert(!document.querySelector('.settings-resize'),'Settings resize grip remains');
   document.querySelector('#modal').close();
   stage='credential vault';
-  const initialVault=await api.vault('status');assert(!initialVault.exists&&!initialVault.unlocked,'Unexpected vault at first launch');
-  settings('Credential Vault');assert(document.querySelectorAll('.settings-tab svg').length===8,'Settings navigation icons missing');assert(document.querySelector('[aria-label="Create Vault"]'),'Create Vault missing');assert([...document.querySelectorAll('select option')].some(o=>o.textContent==='Never'),'Never lock option missing');
+  assert((await api.vault('status')).unlocked,'Vault not unlocked');
+  settings('Credential Vault');assert(document.querySelectorAll('.settings-tab svg').length===9,'Settings navigation icons missing');assert(document.querySelector('[aria-label="Lock Vault"]'),'Lock Vault missing');
   const settingsBody=document.querySelector('#modal .modal-body');const settingsSection=document.querySelector('.vault-settings');
-  click('#modal [aria-label="Create Vault"]');const overlay=document.querySelector('.settings-vault-dialog[open]');assert(overlay&&document.querySelector('#modal').open,'Vault overlay missing');assert(overlay.getBoundingClientRect().width<=422,'Vault dialog too wide');assert(overlay.getBoundingClientRect().height<380,'Vault dialog too tall');assert(getComputedStyle(overlay.querySelector('.error')).display==='none','Empty error row takes space');assert(!getComputedStyle(overlay.querySelector('input[type=password]')).fontFamily.includes('Vazirmatn'),'Password field inherits Persian font');click('.settings-vault-dialog [aria-label="Cancel"]');assert(!document.querySelector('.settings-vault-dialog')&&document.querySelector('#modal').open&&document.querySelector('#modal .modal-body')===settingsBody&&document.querySelector('.vault-settings')===settingsSection,'Settings was replaced or closed');document.querySelector('#modal').close();
-  const smokePassword='local smoke test password';const createdVault=await api.vault('create',{password:smokePassword});assert(createdVault.exists&&createdVault.unlocked,'Vault creation failed');assert(!(await api.vault('lock')).unlocked,'Vault did not lock');assert((await api.vault('unlock',{password:smokePassword})).unlocked,'Password unlock failed');assert(!(await api.vault('reset',{confirm:'RESET'})).exists,'Vault reset failed');vaultState=await api.vault('status');
-  // In-memory fixtures are enabled only in the native --smoke-test run; no real mail or Keychain access.
+  click('#modal [aria-label="Change Master Password"]');const overlay=document.querySelector('.settings-vault-dialog[open]');assert(overlay&&document.querySelector('#modal').open,'Vault overlay missing');assert(!getComputedStyle(overlay.querySelector('input[type=password]')).fontFamily.includes('Vazirmatn'),'Password field inherits Persian font');click('.settings-vault-dialog [aria-label="Cancel"]');assert(!document.querySelector('.settings-vault-dialog')&&document.querySelector('#modal .modal-body')===settingsBody&&document.querySelector('.vault-settings')===settingsSection,'Settings replaced');document.querySelector('#modal').close();
+  assert(!(await api.vault('lock')).unlocked,'Vault did not lock');blocked=false;try{await api.state();}catch{blocked=true;}assert(blocked,'Locked mailbox leaked state');
+  blocked=false;try{await api.vault('unlock',{password:'incorrect password'});}catch{blocked=true;}assert(blocked,'Wrong password unlocked vault');
+  vaultState=await api.vault('unlock',{password:smokePassword});assert(vaultState.unlocked,'Password unlock failed');
+  settings('General');assert(document.querySelector('[aria-label="Confirm Before Quitting"]'),'Quit preference missing');document.querySelector('#modal').close();
+  await requestQuit();assert(document.querySelector('.quit-dialog[open]'),'Quit confirmation missing');click('.quit-dialog [aria-label="Cancel"]');assert(!document.querySelector('.quit-dialog'),'Quit dialog did not cancel');
+  // In-memory fixtures are enabled only in the native --smoke-test run; no real mail access.
   stage='connected mailbox and settings';
   window.__mailaneSmoke=true;
   await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='demo.js';script.onload=resolve;script.onerror=reject;document.head.append(script);});
@@ -52,7 +53,7 @@
   await switchAccount('demo');
   assert(document.querySelectorAll('.message').length===8,'Connected list failed');
   const moreFoldersIcon=document.querySelector('#sidebar .more-folders svg.icon-more');
-  assert(moreFoldersIcon&&parseFloat(getComputedStyle(moreFoldersIcon).strokeWidth)>=3,'More Folders dots are too faint');
+  assert(moreFoldersIcon&&parseFloat(getComputedStyle(moreFoldersIcon).strokeWidth)>=3,'Manage Folders dots are too faint');
   assert(!document.querySelector('#sidebar').hidden,'Sidebar missing');assert(!document.querySelector('#sidebar [aria-label="Credential Vault"],#sidebar [aria-label="Unlock Vault"]'),'Vault shortcut should not be in mailbox sidebar');
   const left=document.querySelector('#workspace').getBoundingClientRect(),right=document.querySelector('#reader').getBoundingClientRect();
   assert(Math.abs(left.top-right.top)<1&&Math.abs(left.bottom-right.bottom)<1,'Panel alignment failed');
@@ -132,7 +133,7 @@
   const listHandle=document.querySelector('.resize-handle[data-target=workspace]');assert(listHandle,'Message list resize handle missing');
   listHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
   assert(Math.abs(document.querySelector('#sidebar').getBoundingClientRect().width-sideBefore)<1,'Resizing the list changed the sidebar');await setPref({list_width:null});
-  settings();click('.account-buttons button[aria-label="Remove"]');assert(document.querySelector('.credential-cleanup input').checked,'Keychain cleanup not selected by default');click('.modal-foot button[aria-label="Cancel"]');
+  settings();click('.account-buttons button[aria-label="Remove"]');assert(document.querySelector('.credential-cleanup input').checked,'Credential cleanup not selected by default');click('.modal-foot button[aria-label="Cancel"]');
   stage='custom shortcut recording';click('.settings-tab[aria-label="Keyboard Shortcuts"]');assert(!document.querySelector('.shortcut-search'),'Shortcut search still present');const first=document.querySelector('.shortcut-key');first.click();const record=document.querySelector('.shortcut-record');record.dispatchEvent(new KeyboardEvent('keydown',{key:'n',code:'KeyN',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));for(let i=0;i<30&&document.querySelector('.shortcut-record');i++)await wait(100);assert((await window.mailAPI.state()).prefs.shortcuts.compose==='Meta+Shift+KeyN','Shortcut did not persist');await setPref({shortcuts:{}});document.querySelector('#modal').close();
   click('.account-trigger');assert(!document.querySelector('.account-menu').hidden,'Account menu failed');assert(document.querySelectorAll('.account-option').length===2,'Account switch options missing');assert(document.querySelectorAll('.account-option.current-account[aria-current="true"]').length===1&&document.querySelector('.account-active-label')?.textContent==='Active','Active account styling missing');assert(!document.querySelector('.account-option>svg'),'Unexpected account tick icon');click('.account-menu .account-add');assert(document.querySelector('input[name="email"]'),'Add Account missing');document.querySelector('#modal').close();
   click('.sidebar-toggle');assert(document.querySelector('#sidebar').hidden,'Sidebar failed to hide');click('.sidebar-toggle');assert(!document.querySelector('#sidebar').hidden,'Sidebar failed to show');

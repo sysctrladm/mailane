@@ -1,7 +1,7 @@
 'use strict';
 const shortcutDefs=[
  ['general','compose','Compose','Meta+KeyN'],['general','search','Search Mail','Meta+KeyK'],['general','refresh','Refresh Mail','Meta+KeyR'],['general','settings','Settings','Meta+Comma'],
- ['message','reply','Reply','Meta+Shift+KeyR'],['message','replyAll','Reply All','Meta+Alt+KeyR'],['message','forward','Forward','Meta+Shift+KeyF'],['message','archive','Archive','Meta+KeyE'],['message','trash','Move to Trash','Backspace'],['message','selectAll','Select All Displayed Emails','Meta+KeyA'],['message','read','Mark as Read / Unread','Meta+Shift+KeyU'],['message','star','Star / Unstar','Meta+Shift+KeyL'],
+ ['message','reply','Reply','Meta+Shift+KeyR'],['message','replyAll','Reply All','Meta+Alt+KeyR'],['message','forward','Forward','Meta+Shift+KeyF'],['message','archive','Archive','Meta+KeyE'],['message','trash','Move to Trash','Backspace'],['message','selectAll','Select All Displayed Emails','Meta+KeyA'],['message','read','Mark as Read / Unread','Meta+Shift+KeyU'],['message','star','Add to / Remove from Todo','Meta+Shift+KeyL'],
  ['appearance','sidebar','Toggle Folder Sidebar','Meta+Shift+KeyS'],['appearance','pane','Toggle Reading Pane','Meta+Alt+KeyP'],
  ['composer','send','Send Message','Meta+Enter'],['composer','save','Save and Close','Meta+KeyS'],['composer','attach','Attach Files','Meta+Shift+KeyA'],['composer','link','Insert Link','Meta+KeyK'],['composer','bold','Bold','Meta+KeyB'],['composer','italic','Italic','Meta+KeyI'],['composer','underline','Underline','Meta+KeyU']];
 const shortcutContext=d=>d[0]==='composer'?'composer':'mail';

@@ -3,51 +3,20 @@ function removeAccountForm(a){
  const c=modal('Remove Account',false),d=$('modal');
  c.append(node('p','notice',`Remove ${a.label} (${a.email}) from Mailane? Its local cache and drafts will be deleted. Mail on the server is not affected.`));
  const label=node('label','setting credential-cleanup'),desc=node('div'),check=node('input');check.type='checkbox';check.checked=true;check.setAttribute('aria-label','Clear Account Credentials');desc.append(node('h3','','Clear Stored Credentials'),node('p','','Delete Mailane’s stored credentials for this account only. Other accounts and apps are not affected.'));label.append(desc,check);c.append(label);
- const note=node('p','notice','');note.hidden=true;c.append(note);check.onchange=()=>{note.hidden=check.checked;note.textContent='Any saved password will remain in its current credential storage. It will not be reused automatically if the account is added again.';};
+ const note=node('p','notice','');note.hidden=true;c.append(note);check.onchange=()=>{note.hidden=check.checked;note.textContent='Any saved password will remain in its Local Vault. It will not be reused automatically if the account is added again.';};
  const error=node('p','error');error.setAttribute('role','alert');c.append(error);
  const foot=node('div','account-footer modal-foot'),cancel=button('Cancel',null,settings,'outline'),remove=button('Remove Account',null,async()=>{remove.disabled=cancel.disabled=check.disabled=true;d.setAttribute('aria-busy','true');error.textContent='';try{if(check.checked&&a.credentialStorage==='vault'&&!await authoriseMailAccount(a.id)){remove.disabled=cancel.disabled=check.disabled=false;return;}accounts=await api.removeAccount(a.id,check.checked);if(accountId===a.id)await switchAccount(accounts[0]?.id);else render();settings();toast('Account Removed');}catch(e){error.textContent=e.message;remove.disabled=cancel.disabled=check.disabled=false;}finally{d.removeAttribute('aria-busy');}},'outline danger');foot.append(cancel,remove);$('modal-content').append(foot);
 }
 function field(form,name,label,value='',type='text'){const l=node('label','field',label),n=node(type==='textarea'?'textarea':'input');if(type!=='textarea')n.type=type;n.name=name;n.value=value;l.append(n);form.append(l);return n;}
-// Place a separate, accessible biometric action inside the password field's visual boundary.
-function inlineTouchUnlock(password,attempt){
- const label=password.parentElement,group=node('div','field'),control=node('div','vault-password-control');
- password.id='vault-inline-password';label.htmlFor=password.id;label.classList.remove('field');
- label.replaceWith(group);group.append(label,control);control.append(password);
- const touch=button('Unlock With Touch ID','fingerprint',attempt,'vault-touch-inline',true);control.append(touch);return touch;
+// The whole mailbox, not only network credentials, requires an unlocked vault.
+async function unlockMailVault(){
+ if(!api?.vault||isDemo())return true;
+ try{vaultState=await api.vault('status');if(vaultState.unlocked)return true;lockMailboxView();return false;}catch(e){toast(e.message);return false;}
 }
-// Keep the account form mounted while a separate, modal vault prompt is active.
-function accountVaultPrompt(context='account'){
- return new Promise((resolve,reject)=>{
-  const create=!vaultState.exists,title=create?'Create Credential Vault':'Unlock Credential Vault',d=node('dialog','account-vault-dialog'),shell=node('div','account-vault-shell'),head=node('div','modal-head'),h=node('h2','',title),body=node('div','modal-body'),f=node('form','vault-form'),error=node('p','error');
-  h.id='account-vault-title';d.setAttribute('aria-labelledby',h.id);head.append(h);error.setAttribute('role','alert');
-  body.append(node('p','notice',create?'Choose a master password of at least 12 characters to protect your mail credentials. Keep it safe; it cannot be recovered.':context==='account'?'Unlock your vault to save this account.':'Unlock your saved mail credentials to continue.'),f,error);
-  const password=technicalInput(field(f,'vaultPassword','Master Password','','password'));password.required=true;password.maxLength=1024;if(create)password.minLength=12;
-  const confirm=create?technicalInput(field(f,'vaultConfirm','Confirm Master Password','','password')):null;if(confirm){confirm.required=true;confirm.maxLength=1024;}
-  const foot=node('div','modal-foot account-vault-footer'),cancel=button('Cancel',null,()=>finish(false),'outline'),submit=button(create?'Create Vault':'Unlock Vault',null,()=>f.requestSubmit(),'primary');let pending=false,finished=false,touch;
-  const clear=()=>{password.value='';if(confirm)confirm.value='';};
-  function finish(ok,err){if(finished)return;finished=true;clear();if(d.open)d.close();d.remove();if(err)reject(err);else resolve(ok);}
-  async function attempt(op,data={}){if(pending||finished)return;pending=true;error.textContent='';for(const n of [password,confirm,touch,cancel,submit])if(n)n.disabled=true;d.setAttribute('aria-busy','true');try{const ok=await runVault(op,data);if(ok&&vaultState.unlocked)finish(true);else if(ok)error.textContent='The vault is still locked. Try your master password.';else error.textContent='Unlock cancelled. Try again or use your master password.';}catch(e){error.textContent=e.message||'Vault operation failed.';}finally{if('password' in data)data.password='';pending=false;if(!finished){d.removeAttribute('aria-busy');for(const n of [password,confirm,touch,cancel,submit])if(n)n.disabled=false;password.focus();}}}
-  if(!create&&vaultState.touchEnabled&&vaultState.touchAvailable){touch=inlineTouchUnlock(password,()=>attempt('unlockTouch'));}
-  foot.append(cancel,submit);shell.append(head,body,foot);d.append(shell);document.body.append(d);
-  f.onsubmit=e=>{e.preventDefault();if(pending)return;if(create&&(password.value.length<12||password.value!==confirm.value)){error.textContent=password.value.length<12?'Use at least 12 characters.':'Passwords do not match.';return;}const data={password:password.value};clear();attempt(create?'create':'unlock',data);};
-  d.addEventListener('cancel',e=>{e.preventDefault();e.stopPropagation();if(!pending)finish(false);});d.addEventListener('close',()=>{if(!d.open)finish(false);});
-  try{d.showModal();password.focus();}catch(e){finish(false,e);}
- });
-}
-let mailVaultUnlockPending=false;
-async function unlockMailVault(){if(mailVaultUnlockPending||$('modal').open||document.querySelector('.account-vault-dialog[open]'))return false;mailVaultUnlockPending=true;try{await runVault('status');if(!vaultState.exists){settings('Credential Vault');return false;}if(!vaultState.unlocked&&!(await accountVaultPrompt('mail')))return false;if(current()?.credentialStorage==='vault'){const target=accountId;await load(true);if(accountId===target){try{const fresh=await api.folders(target);if(accountId===target){folders=fresh.some(f=>f.path.toUpperCase()==='INBOX')?fresh:[{path:'INBOX',name:'Inbox'},...fresh];rail();}}catch{}}}return true;}catch(e){toast(e.message||'Unable to unlock the vault.');return false;}finally{mailVaultUnlockPending=false;}}
-// Authorise foreground operations before initiating network requests. Never retry SMTP automatically.
-let foregroundVaultAuth=null;
-function sessionPasswordPrompt(a){return new Promise(resolve=>{
- const d=node('dialog','account-vault-dialog'),head=node('div','modal-head'),body=node('div','modal-body'),f=node('form','vault-form'),foot=node('div','modal-foot account-vault-footer'),error=node('p','error');head.append(node('h2','','Enter Mail Password'));d.setAttribute('aria-label','Enter Mail Password');body.append(node('p','notice',`Unlock ${a.label} for this session. The password will not be saved to disk.`),f,error);const pw=technicalInput(field(f,'sessionPassword','Mail Password','','password'));pw.required=true;pw.maxLength=4096;error.setAttribute('role','alert');let busy=false,done=false;
- function finish(ok){if(done)return;done=true;pw.value='';if(d.open)d.close();d.remove();resolve(ok);}
- const cancel=button('Cancel',null,()=>finish(false),'outline'),submit=button('Unlock',null,()=>f.requestSubmit(),'primary');foot.append(cancel,submit);d.append(head,body,foot);document.body.append(d);f.onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;pw.disabled=cancel.disabled=submit.disabled=true;const data={id:a.id,password:pw.value};pw.value='';try{const r=await api.vault('sessionUnlock',data);if(r.ready)finish(true);else error.textContent='Could not unlock account.';}catch(e){error.textContent=e.message;}finally{data.password='';busy=false;if(!done){pw.disabled=cancel.disabled=submit.disabled=false;pw.focus();}}};d.addEventListener('cancel',e=>{e.preventDefault();e.stopPropagation();if(!busy)finish(false);});d.addEventListener('close',()=>finish(false));try{d.showModal();pw.focus();}catch{finish(false);}
-});}
 async function authoriseMailAccount(id){
- const a=accounts.find(x=>x.id===id);if(!a||!['vault','session'].includes(a.credentialStorage)||!api?.vault)return true;
- if(foregroundVaultAuth||mailVaultUnlockPending||document.querySelector('.account-vault-dialog[open]'))return false; // do not let an unrelated pending prompt authorise a different account
- foregroundVaultAuth=(async()=>{try{if(a.credentialStorage==='session'){const r=await api.vault('sessionStatus',{id});const ready=r.ready||await sessionPasswordPrompt(a);if(ready)readySessionAccounts.add(id);else readySessionAccounts.delete(id);updateSyncStatus();return ready;}await runVault('status');return vaultState.unlocked||await accountVaultPrompt('mail');}catch(e){toast(e.message);return false;}})();
- try{return await foregroundVaultAuth;}finally{foregroundVaultAuth=null;}
+ if(isDemo()||!api)return true;
+ if(!accounts.some(a=>a.id===id))return false;
+ return unlockMailVault();
 }
 function accountForm(a){
  const c=modal(a?'Edit Account':'Add Mail Account',false),d=$('modal'),f=node('form','account-form');d.classList.add('account-dialog');f.id='mail-account-form';
@@ -61,8 +30,6 @@ function accountForm(a){
  const ih=technicalInput(field(grid,'imapHost','IMAP Server (TLS)',a?.imapHost)),ip=field(grid,'imapPort','IMAP Port',a?.imapPort||993,'number'),sh=technicalInput(field(grid,'smtpHost','SMTP Server',a?.smtpHost)),sp=field(grid,'smtpPort','SMTP Port',a?.smtpPort||587,'number');
  for(const n of [ih,ip,sh,sp])n.required=true;for(const n of [ip,sp]){n.min='1';n.max='65535';n.step='1';}for(const n of [ih,sh])n.setAttribute('inputmode','url');
  const sec=node('label','setting tls-setting'),details=node('span','tls-details');details.append(node('strong','','SMTP Implicit TLS'),node('small','','Usually port 465; otherwise use STARTTLS (typically 587).'));const sc=node('input');sc.type='checkbox';sc.name='smtpSecure';sc.className='toggle';sc.checked=a?.smtpSecure||false;sc.setAttribute('aria-label','SMTP Implicit TLS');sec.append(details,sc);f.append(sec);
- const storage=node('select');storage.name='credentialStorage';storage.setAttribute('aria-label','Credential Storage');for(const [value,title] of [['vault','Encrypted Vault'],['keychain','macOS Keychain'],['session','Session Only']])if(!a||value===(a.credentialStorage||'keychain')||value==='vault')storage.append(new Option(title,value));storage.value=a?.credentialStorage|| (a?'keychain':'vault');const storageRow=setting('Credential Storage','',storage);storageRow.classList.add('account-storage-setting');f.append(storageRow);
- const storageDescription=storageRow.querySelector('p'),updateStorage=()=>{storageDescription.textContent=storage.value==='vault'?(vaultState.unlocked?'Save passwords in your encrypted vault.':vaultState.exists?'Unlock your vault when saving this account.':'Set up your encrypted vault when saving this account.'):storage.value==='keychain'?'Save passwords in macOS Keychain.':'Keep passwords in memory until Mailane quits. Re-enter them next time.';};storage.onchange=updateStorage;updateStorage();
  const providers={'gmail.com':['imap.gmail.com','smtp.gmail.com',587],'googlemail.com':['imap.gmail.com','smtp.gmail.com',587],'icloud.com':['imap.mail.me.com','smtp.mail.me.com',587],'me.com':['imap.mail.me.com','smtp.mail.me.com',587],'mac.com':['imap.mail.me.com','smtp.mail.me.com',587],'yahoo.com':['imap.mail.yahoo.com','smtp.mail.yahoo.com',465],'fastmail.com':['imap.fastmail.com','smtp.fastmail.com',465]};
  email.addEventListener('change',()=>{const p=providers[email.value.toLowerCase().split('@')[1]];if(p){if(!ih.value)ih.value=p[0];if(!sh.value){sh.value=p[1];sp.value=p[2];sc.checked=p[2]===465;}}});
  const foot=node('div','account-footer'),feedback=node('div','connection-feedback'),err=node('div','error'),progress=node('div','connection-progress'),actions=node('div','modal-foot'),save=node('button','primary','Test and Save'),cancel=button('Cancel',null,()=>{pw.value='';d.close();});
@@ -70,15 +37,15 @@ function accountForm(a){
  d.oncancel=e=>{if(d.getAttribute('aria-busy')==='true')e.preventDefault();else pw.value='';};
  f.onsubmit=async e=>{
   e.preventDefault();if(save.disabled)return;if(!api){feedback.hidden=false;err.textContent='Account connections require the packaged macOS app.';return;}
-  const input=Object.fromEntries(new FormData(f));input.smtpSecure=sc.checked;if(a)input.id=a.id;
+  const input=Object.fromEntries(new FormData(f));input.credentialStorage='vault';input.smtpSecure=sc.checked;if(a)input.id=a.id;
   const controls=[...f.elements,save,cancel];for(const control of controls)control.disabled=true;
   feedback.hidden=false;d.setAttribute('aria-busy','true');err.textContent='';let timer,result;
-  try{if(input.credentialStorage==='vault'){save.textContent='Preparing Vault…';progress.textContent='Checking Credential Vault…';await runVault('status');if(!vaultState.unlocked&&!(await accountVaultPrompt()))return;}
+  try{if(!vaultState.unlocked)throw Error('Unlock Mailane first.');
   save.textContent='Testing…';const start=Date.now();progress.textContent='Checking IMAP and SMTP… (up to 30 seconds)';
-  timer=setInterval(()=>{const seconds=Math.floor((Date.now()-start)/1000);progress.textContent=seconds<30?`Checking IMAP and SMTP… ${seconds}s / 30s`:'Finishing account setup… Check for any system authentication prompt.';},1000);
+  timer=setInterval(()=>{const seconds=Math.floor((Date.now()-start)/1000);progress.textContent=seconds<30?`Checking IMAP and SMTP… ${seconds}s / 30s`:'Finishing account setup… Waiting for the mail servers.';},1000);
   accounts=await api.saveAccount(input);result=a?accounts.find(x=>x.id===a.id):accounts.at(-1);if(!result)throw Error('Account save returned no account.');}
   catch(e){err.textContent=e.message||'Could not verify account. Please try again.';}
-  finally{input.password='';clearInterval(timer);progress.textContent='';feedback.hidden=!err.textContent;d.removeAttribute('aria-busy');for(const control of controls)control.disabled=false;save.textContent='Test and Save';updateStorage();if(!result)save.focus({preventScroll:true});}
+  finally{input.password='';clearInterval(timer);progress.textContent='';feedback.hidden=!err.textContent;d.removeAttribute('aria-busy');for(const control of controls)control.disabled=false;save.textContent='Test and Save';if(!result)save.focus({preventScroll:true});}
   if(result){pw.value='';d.close();toast('Account Saved');await switchAccount(result.id);}
  };
 }

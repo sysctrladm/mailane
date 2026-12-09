@@ -194,12 +194,17 @@ fn role(path: &str, attrs: &[NameAttribute<'_>]) -> String {
     }
     .into()
 }
-fn list(s: &mut Session) -> Res<Vec<Value>> {
+fn folder_snapshot(s: &mut Session) -> Res<(Vec<Value>, Vec<String>)> {
     let names = s.list(Some(""), Some("*")).map_err(err)?;
-    Ok(names.iter().filter(|n| !n.attributes().contains(&NameAttribute::NoSelect)).map(|n| {
+    let paths = names.iter().map(|n| n.name().to_owned()).collect();
+    let visible = names.iter().filter(|n| !n.attributes().contains(&NameAttribute::NoSelect)).map(|n| {
         let path=n.name(); let name=n.delimiter().and_then(|d|path.rsplit(d).next()).unwrap_or(path);
         json!({"path":path,"name":decode_folder_name(name),"specialUse":role(path,n.attributes()),"delimiter":n.delimiter()})
-    }).collect())
+    }).collect();
+    Ok((visible, paths))
+}
+fn list(s: &mut Session) -> Res<Vec<Value>> {
+    folder_snapshot(s).map(|(visible, _)| visible)
 }
 pub fn folders(a: &Account, p: &str) -> Res<Vec<Value>> {
     with_session(a, p, list)
@@ -293,6 +298,25 @@ fn decode_folder_name(name: &str) -> String {
     out.push_str(rest);
     out
 }
+// Verify actual LIST state, including non-selectable names for absence checks.
+fn folder_change_matches(
+    op: &str,
+    old: &str,
+    target: Option<&str>,
+    visible: &[Value],
+    paths: &[String],
+) -> bool {
+    let old_absent = !paths.iter().any(|p| p == old);
+    let target_visible =
+        target.is_some_and(|target| visible.iter().any(|f| f["path"].as_str() == Some(target)));
+    match op {
+        "createFolder" => target_visible,
+        "renameFolder" => old_absent && target_visible,
+        "deleteFolder" => old_absent,
+        _ => false,
+    }
+}
+
 pub fn manage_folder(
     a: &Account,
     p: &str,
@@ -300,25 +324,20 @@ pub fn manage_folder(
     path: &str,
     name: &str,
 ) -> Res<(Vec<Value>, Option<String>)> {
-    with_session(a, p, |s| {
-        let existing = list(s)?;
+    // Validate and submit on an unselected connection. STATUS does not select
+    // the mailbox, unlike EXAMINE.
+    let mut new_path = None;
+    let mut attempted = false;
+    let outcome = with_session(a, p, |s| {
+        let (existing, paths) = folder_snapshot(s)?;
         let old = existing.iter().find(|f| f["path"].as_str() == Some(path));
-        let mut new_path = None;
-        match op {
+        let target = match op {
             "createFolder" => {
                 let delimiter = existing
                     .iter()
                     .find_map(|f| f["delimiter"].as_str())
                     .unwrap_or("/");
-                let target = folder_leaf(name, delimiter)?;
-                if existing
-                    .iter()
-                    .any(|f| f["path"].as_str() == Some(target.as_str()))
-                {
-                    return Err("That folder already exists.".into());
-                }
-                s.create(&target).map_err(err)?;
-                new_path = Some(target);
+                Some(folder_leaf(name, delimiter)?)
             }
             "renameFolder" | "deleteFolder" => {
                 let old = old
@@ -326,49 +345,71 @@ pub fn manage_folder(
                     .ok_or("This folder cannot be modified.")?;
                 let delim = old["delimiter"].as_str().unwrap_or("");
                 if !delim.is_empty()
-                    && existing.iter().any(|f| {
-                        f["path"]
-                            .as_str()
-                            .is_some_and(|p| p.starts_with(&format!("{path}{delim}")))
-                    })
+                    && paths.iter().any(|p| p.starts_with(&format!("{path}{delim}")))
                 {
                     return Err("Move or remove child folders first.".into());
                 }
                 if op == "renameFolder" {
                     let leaf = folder_leaf(name, delim)?;
-                    let target = if delim.is_empty() {
+                    Some(if delim.is_empty() {
                         leaf
                     } else if let Some((parent, _)) = path.rsplit_once(delim) {
                         format!("{parent}{delim}{leaf}")
                     } else {
                         leaf
-                    };
-                    if target == path {
-                        return Ok((existing, Some(target)));
-                    }
-                    if existing
-                        .iter()
-                        .any(|f| f["path"].as_str() == Some(target.as_str()))
-                    {
-                        return Err("That folder already exists.".into());
-                    }
-                    s.rename(path, &target).map_err(err)?;
-                    new_path = Some(target);
+                    })
                 } else {
-                    let b = s.examine(path).map_err(err)?;
+                    let b = s.status(path, "(MESSAGES)").map_err(err)?;
                     if b.exists != 0 {
                         return Err(
                             "Only empty folders can be deleted. Move the messages out first."
                                 .into(),
                         );
                     }
-                    s.delete(path).map_err(err)?;
+                    None
                 }
             }
             _ => return Err("Invalid folder operation".into()),
+        };
+        if let Some(ref target) = target {
+            if !(op == "renameFolder" && target == path) && paths.contains(target) {
+                return Err("That folder already exists.".into());
+            }
         }
-        Ok((list(s)?, new_path))
-    })
+        new_path = target;
+        if op == "renameFolder" && new_path.as_deref() == Some(path) {
+            return Ok((existing, paths));
+        }
+        // Submit once. A failed response may mean the server accepted the
+        // mutation but the connection broke afterwards.
+        crate::network::check()?;
+        attempted = true;
+        match (op, new_path.as_deref()) {
+            ("createFolder", Some(target)) => s.create(target).map_err(err)?,
+            ("renameFolder", Some(target)) => s.rename(path, target).map_err(err)?,
+            ("deleteFolder", None) => s.delete(path).map_err(err)?,
+            _ => return Err("Invalid folder operation".into()),
+        }
+        folder_snapshot(s)
+    });
+    if !attempted {
+        return outcome.map(|(visible, _)| (visible, new_path));
+    }
+    if let Ok((visible, paths)) = &outcome {
+        if folder_change_matches(op, path, new_path.as_deref(), visible, paths) {
+            return Ok((visible.clone(), new_path));
+        }
+    }
+    // Do not retry CREATE, RENAME or DELETE. Only reconnect for read-only LIST,
+    // and honor the original operation's vault cancellation and time budget.
+    let (visible, paths) = with_session(a, p, folder_snapshot).map_err(|_| {
+        "Folder change could not be verified; refresh folders before retrying".to_string()
+    })?;
+    if folder_change_matches(op, path, new_path.as_deref(), &visible, &paths) {
+        Ok((visible, new_path))
+    } else {
+        Err("Folder change not confirmed by the server; refresh folders before retrying".into())
+    }
 }
 #[cfg(test)]
 mod folder_tests {
@@ -751,7 +792,7 @@ pub fn starred_page(
         paths.sort_unstable();
         paths.dedup();
         if paths.len() > 4096 {
-            return Err("Too many folders for a Starred search".into());
+            return Err("Too many folders for a Todo search".into());
         }
         let mut queue = if cursors.is_null() {
             paths
@@ -759,15 +800,15 @@ pub fn starred_page(
                 .map(|path| json!({"folder":path,"before":0,"validity":""}))
                 .collect::<Vec<_>>()
         } else {
-            let cursors = cursors.as_array().ok_or("Invalid Starred cursor")?;
+            let cursors = cursors.as_array().ok_or("Invalid Todo cursor")?;
             if cursors.len() > 4096 {
-                return Err("Invalid Starred cursor".into());
+                return Err("Invalid Todo cursor".into());
             }
             let mut seen = std::collections::HashSet::new();
             for cursor in cursors {
-                let folder = cursor["folder"].as_str().ok_or("Invalid Starred folder")?;
+                let folder = cursor["folder"].as_str().ok_or("Invalid Todo folder")?;
                 if !paths.contains(&folder) || !seen.insert(folder) {
-                    return Err("Folders Changed; Refresh Starred".into());
+                    return Err("Folders Changed; Refresh Todo".into());
                 }
             }
             cursors.clone()
@@ -777,14 +818,14 @@ pub fn starred_page(
         let mut rows = Vec::new();
         let mut failed = 0;
         for cursor in batch {
-            let folder = cursor["folder"].as_str().ok_or("Invalid Starred folder")?;
+            let folder = cursor["folder"].as_str().ok_or("Invalid Todo folder")?;
             let before = cursor["before"]
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok())
-                .ok_or("Invalid Starred cursor")?;
+                .ok_or("Invalid Todo cursor")?;
             let expected = cursor["validity"]
                 .as_str()
-                .ok_or("Invalid Starred validity")?;
+                .ok_or("Invalid Todo validity")?;
             match page_session(
                 s,
                 a,
@@ -1552,4 +1593,17 @@ fn mime_preflight_rejects_excess_boundaries_and_headers() {
     );
     assert!(parse_bounded_mail(excessive.as_bytes()).is_err());
     assert!(parse_bounded_mail(b"Subject: Test\r\n\r\nHello").is_ok());
+}
+
+#[cfg(test)]
+#[test]
+fn folder_reconciliation_distinguishes_confirmed_and_ambiguous_changes() {
+    let visible = vec![json!({"path":"New"})];
+    let paths = vec!["New".to_owned(), "Hidden".to_owned()];
+    assert!(folder_change_matches("deleteFolder", "Old", None, &visible, &paths));
+    assert!(!folder_change_matches("deleteFolder", "Hidden", None, &visible, &paths));
+    assert!(folder_change_matches("createFolder", "", Some("New"), &visible, &paths));
+    assert!(folder_change_matches("renameFolder", "Old", Some("New"), &visible, &paths));
+    assert!(!folder_change_matches("renameFolder", "Hidden", Some("New"), &visible, &paths));
+    assert!(!folder_change_matches("createFolder", "", Some("Hidden"), &visible, &paths));
 }

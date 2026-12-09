@@ -32,7 +32,7 @@ test('SMTP acceptance is recorded before detached copy; copy failures never repl
  const main=fs.readFileSync('src-tauri/src/main.rs','utf8'),sync=fs.readFileSync('src-tauri/src/sync.rs','utf8'),mail=fs.readFileSync('src-tauri/src/mail.rs','utf8');
  const send=main.slice(main.indexOf('fn submit_with_sent_copy('),main.indexOf('#[tauri::command]\nasync fn mail_request'));
  assert.equal((send.match(/mail::submit\(/g)||[]).length,1);
- const ordered=['delivery::start(','mail::submit(','delivery::finish(&store.db, &id, "accepted")','queue_sent_copy(app, a, p, &id)'].map(x=>send.indexOf(x));
+ const ordered=['delivery::start(','mail::submit(','delivery::finish(db, &id, "accepted")','queue_sent_copy(app, a, p, &id)'].map(x=>send.indexOf(x));
  assert.ok(ordered.every((n,i)=>n>=0&&(!i||n>ordered[i-1])),ordered);
  const [submission,worker]=send.split('fn queue_sent_copy(');
  assert.match(submission,/sentCopyPending":recorded/);
@@ -43,7 +43,7 @@ test('SMTP acceptance is recorded before detached copy; copy failures never repl
  assert.ok(workerOrder.every((n,i)=>n>=0&&(!i||n>workerOrder[i-1])),workerOrder);
  assert.doesNotMatch(worker,/mail::submit\(|prepare_send\(/);
  const copy=sync.slice(sync.indexOf('pub fn complete_sent_copy('),sync.indexOf('pub fn run('));
- assert.ok(copy.indexOf('mail::save_sent(')<copy.indexOf('delivery::finish(&store.db, mid, "copied")'));
+ assert.ok(copy.indexOf('mail::save_sent(')<copy.indexOf('delivery::finish(store.db.as_ref().ok_or("Mailbox locked")?, mid, "copied")'));
  assert.ok(copy.indexOf('cache["syncedAt"] = Value::Null')<copy.indexOf('match run(app, &a.id, &dest)'));
  assert.doesNotMatch(copy,/mail::submit\(|prepare_send\(/);
  assert.match(mail,/pub fn save_sent\([^\n]+ -> Res<String>/);
@@ -58,7 +58,7 @@ test('composer Send shows progress and restores controls on every outcome',()=>{
  assert.match(composer,/active\?'Sending…':'Send'/);
  assert.match(composer,/await writer\.discard\(\);finish\(\)/);
  assert.match(css,/\.compose-send\.is-sending svg\.loading-spinner\{animation:mailane-sync-spin/);
- assert.match(ui,/listen\('mail-delivery-changed',e=>\{if\(syncDetails\?\.account===e\.payload\.accountId\)refreshSyncDetailsRecovery\(\)/);
+ assert.match(ui,/listen\('mail-delivery-changed',e=>\{if\(vaultState\.unlocked&&syncDetails\?\.account===e\.payload\.accountId\)refreshSyncDetailsRecovery\(\)/);
 });
 
 // Exercise the real composer submit handler with a controlled native bridge.

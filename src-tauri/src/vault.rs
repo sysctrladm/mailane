@@ -1,5 +1,6 @@
-//! Versioned, authenticated credential storage. No password or unlock key in SQLite.
-use crate::{err, Res};
+//! Password-only authenticated storage of mail credentials and the SQLCipher key.
+use crate::{database, err, Res};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::{
     aead::{Aead, Payload},
@@ -17,7 +18,12 @@ use std::{
 };
 use zeroize::{Zeroize, Zeroizing};
 const LIMIT: u64 = 8 * 1024 * 1024;
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
+const DB_KEY: &str = "__mailane:database-key";
+const DB_READY: &str = "__mailane:database-ready";
+fn reserved(id: &str) -> bool {
+    id.starts_with("__mailane:")
+}
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Sealed {
     nonce: [u8; 24],
@@ -30,10 +36,6 @@ struct FileData {
     salt: [u8; 16],
     wrapped: Sealed,
     contents: Sealed,
-    #[serde(default)]
-    touch: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    biometric: Option<Vec<u8>>,
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Secrets(BTreeMap<String, String>);
@@ -53,8 +55,6 @@ struct Open {
 pub struct Vault {
     path: PathBuf,
     open: Option<Open>,
-    epoch: u64,
-    pub warning: Option<String>,
 }
 fn random<const N: usize>() -> Res<[u8; N]> {
     let mut bytes = [0; N];
@@ -75,7 +75,7 @@ fn derive(password: &str, salt: &[u8; 16]) -> Res<Zeroizing<[u8; 32]>> {
     Ok(key)
 }
 fn aad(id: &str, kind: &str) -> Vec<u8> {
-    format!("Mailane/vault/v1/{id}/{kind}").into_bytes()
+    format!("Mailane/vault/v2/{id}/{kind}").into_bytes()
 }
 fn seal(key: &[u8; 32], data: &[u8], id: &str, kind: &str) -> Res<Sealed> {
     let nonce = random()?;
@@ -107,6 +107,9 @@ fn unseal(key: &[u8; 32], s: &Sealed, id: &str, kind: &str) -> Res<Zeroizing<Vec
     ))
 }
 fn read(path: &Path) -> Res<FileData> {
+    if !fs::symlink_metadata(path).map_err(err)?.is_file() {
+        return Err("Vault must be a regular file".into());
+    }
     let mut bytes = Vec::new();
     fs::File::open(path)
         .map_err(err)?
@@ -119,9 +122,6 @@ fn read(path: &Path) -> Res<FileData> {
     let f: FileData =
         serde_json::from_slice(&bytes).map_err(|_| "Invalid vault file".to_string())?;
     if f.version != FORMAT
-        || f.biometric
-            .as_ref()
-            .is_some_and(|b| b.is_empty() || b.len() > 16384)
         || uuid::Uuid::parse_str(&f.id).is_err()
         || f.wrapped.cipher.len() != 48
     {
@@ -187,8 +187,6 @@ fn fresh_file(password: &str, secrets: &Secrets) -> Res<FileData> {
         salt,
         wrapped: seal(&pw, &*key, &id, "key")?,
         contents: seal(&key, &plain, &id, "credentials")?,
-        touch: false,
-        biometric: None,
     };
     let verified = decode(&f, key)?;
     if verified.secrets.0 != secrets.0 {
@@ -209,8 +207,6 @@ impl Vault {
         Self {
             path,
             open: None,
-            epoch: 0,
-            warning: None,
         }
     }
     pub fn exists(&self) -> bool {
@@ -219,30 +215,47 @@ impl Vault {
     pub fn unlocked(&self) -> bool {
         self.open.is_some()
     }
-    pub fn touch_enabled(&self) -> bool {
-        read(&self.path)
-            .map(|f| f.biometric.is_some())
-            .unwrap_or(false)
-    }
     pub fn create(&mut self, password: &str) -> Res<()> {
-        if self.exists() {
+        if fs::symlink_metadata(&self.path).is_ok() {
             return Err("Vault already exists".into());
         }
         new_password(password)?;
-        let f = fresh_file(password, &Secrets::default())?;
+        let key = database::random_key()?;
+        let mut secrets = Secrets::default();
+        secrets.0.insert(DB_KEY.into(), STANDARD.encode(&key[..]));
+        let f = fresh_file(password, &secrets)?;
+        let opened = unlock_file(&f, password)?;
         write(&self.path, &f)?;
-        self.open = Some(unlock_file(&read(&self.path)?, password)?);
+        self.open = Some(opened);
         Ok(())
     }
     pub fn unlock(&mut self, password: &str) -> Res<()> {
         let f = read(&self.path)?;
         self.open = Some(unlock_file(&f, password)?);
-        self.epoch = self.epoch.wrapping_add(1);
         Ok(())
     }
     pub fn lock(&mut self) {
-        self.epoch = self.epoch.wrapping_add(1);
         self.open = None;
+    }
+    pub(crate) fn database_key(&self) -> Res<database::DatabaseKey> {
+        let o = self.open.as_ref().ok_or("Mailbox locked")?;
+        let encoded = o.secrets.0.get(DB_KEY).ok_or("Mailbox key missing; restore the original vault")?;
+        let bytes = Zeroizing::new(STANDARD.decode(encoded).map_err(|_| "Invalid mailbox key")?);
+        if bytes.len() != 32 {
+            return Err("Invalid mailbox key".into());
+        }
+        let mut key = Zeroizing::new([0; 32]);
+        key.copy_from_slice(&bytes);
+        Ok(key)
+    }
+    pub(crate) fn database_ready(&self) -> bool {
+        self.open.as_ref().is_some_and(|o| o.secrets.0.contains_key(DB_READY))
+    }
+    pub(crate) fn mark_database_ready(&mut self) -> Res<()> {
+        if !self.database_ready() {
+            self.put_internal(DB_READY, Some("1"))?;
+        }
+        Ok(())
     }
     pub fn elapsed(&self) -> f64 {
         self.open
@@ -251,6 +264,9 @@ impl Vault {
             .unwrap_or(0.0)
     }
     pub fn get(&self, id: &str) -> Res<Zeroizing<String>> {
+        if reserved(id) {
+            return Err("Invalid credential identity".into());
+        }
         let o = self
             .open
             .as_ref()
@@ -269,6 +285,12 @@ impl Vault {
             .is_some_and(|o| o.secrets.0.contains_key(id))
     }
     pub fn put(&mut self, id: &str, password: Option<&str>) -> Res<()> {
+        if reserved(id) {
+            return Err("Invalid credential identity".into());
+        }
+        self.put_internal(id, password)
+    }
+    fn put_internal(&mut self, id: &str, password: Option<&str>) -> Res<()> {
         let o = self
             .open
             .as_mut()
@@ -294,15 +316,6 @@ impl Vault {
         o.secrets = next;
         Ok(())
     }
-    // Re-key on restore/password change. A previously enrolled biometric key cannot open the new file.
-    fn retire_touch(&mut self, previous: Option<FileData>) {
-        self.warning = None;
-        if let Some(f) = previous {
-            if f.touch && native::remove(&f.id).is_err() {
-                self.warning=Some("The old biometric item could not be removed from macOS. It cannot unlock the new vault; remove it in Keychain Access if available.".into());
-            }
-        }
-    }
     pub fn change_password(&mut self, old: &str, new: &str) -> Res<()> {
         new_password(new)?;
         let previous = read(&self.path)?;
@@ -314,22 +327,7 @@ impl Vault {
         let opened = unlock_file(&f, new)?;
         write(&self.path, &f)?;
         self.open = Some(opened);
-        self.retire_touch(Some(previous));
         Ok(())
-    }
-    #[cfg(test)]
-    pub fn export(&self, path: &Path) -> Res<()> {
-        let mut f = read(&self.path)?;
-        f.touch = false;
-        f.biometric = None;
-        if path == self.path
-            || fs::canonicalize(path)
-                .ok()
-                .is_some_and(|p| fs::canonicalize(&self.path).ok() == Some(p))
-        {
-            return Err("Choose a separate backup location".into());
-        }
-        write(path, &f)
     }
     // Identity metadata is inside the authenticated ciphertext of the portable export, never in plaintext.
     pub fn export_portable(&self, path: &Path, identities: &[(String, String)]) -> Res<()> {
@@ -341,14 +339,15 @@ impl Vault {
         if f.id != o.id {
             return Err("Vault changed; unlock again".into());
         }
-        if path == self.path
+        if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("mailane.sqlite3") || matches!(n, "mailane.lock" | "credentials.vault" | "window-size.json"))
+            || path == self.path
             || fs::canonicalize(path)
                 .ok()
                 .is_some_and(|p| fs::canonicalize(&self.path).ok() == Some(p))
         {
             return Err("Choose a separate backup location".into());
         }
-        let mut secrets = Secrets(o.secrets.0.clone());
+        let mut secrets = Secrets(o.secrets.0.iter().filter(|(k, _)| !reserved(k)).map(|(k, v)| (k.clone(), v.clone())).collect());
         for (id, identity) in identities {
             if secrets.0.contains_key(id) {
                 secrets
@@ -358,8 +357,6 @@ impl Vault {
         }
         let plain = Zeroizing::new(serde_json::to_vec(&secrets).map_err(err)?);
         f.contents = seal(&o.key, &plain, &f.id, "credentials")?;
-        f.touch = false;
-        f.biometric = None;
         write(path, &f)
     }
     pub fn restore_portable(
@@ -420,18 +417,31 @@ impl Vault {
                     .clone(),
             );
         }
-        let previous = read(&self.path).ok();
-        let f = fresh_file(password, &mapped)?;
-        let next = unlock_file(&f, password)?;
+        // Credential-only imports must never replace the live database key or password.
+        let o = self.open.as_mut().ok_or("Unlock the mailbox before restoring credentials")?;
+        for (k, v) in &o.secrets.0 {
+            if reserved(k) {
+                mapped.0.insert(k.clone(), v.clone());
+            }
+        }
+        let mut f = read(&self.path)?;
+        if f.id != o.id {
+            return Err("Vault changed; unlock again".into());
+        }
+        let raw = Zeroizing::new(serde_json::to_vec(&mapped).map_err(err)?);
+        f.contents = seal(&o.key, &raw, &f.id, "credentials")?;
         write(&self.path, &f)?;
-        self.open = Some(next);
-        self.retire_touch(previous);
+        let checked = decode(&read(&self.path)?, o.key.clone())?;
+        if checked.secrets.0 != mapped.0 {
+            return Err("Vault verification failed".into());
+        }
+        o.secrets = mapped;
         Ok(())
     }
     pub fn orphan_count(&self, ids: &[String]) -> usize {
         self.open
             .as_ref()
-            .map(|o| o.secrets.0.keys().filter(|k| !ids.contains(k)).count())
+            .map(|o| o.secrets.0.keys().filter(|k| !reserved(k) && !ids.contains(k)).count())
             .unwrap_or(0)
     }
     pub fn purge_orphans(&mut self, ids: &[String]) -> Res<()> {
@@ -440,7 +450,7 @@ impl Vault {
         let remove: Vec<_> = next
             .0
             .keys()
-            .filter(|k| !ids.contains(k))
+            .filter(|k| !reserved(k) && !ids.contains(k))
             .cloned()
             .collect();
         for k in remove {
@@ -462,200 +472,15 @@ impl Vault {
         o.secrets = next;
         Ok(())
     }
-    #[cfg(test)]
-    pub fn restore(&mut self, path: &Path, password: &str, required: &[String]) -> Res<()> {
-        let backup = read(path)?;
-        let opened = unlock_file(&backup, password)?;
-        if required.iter().any(|id| !opened.secrets.0.contains_key(id)) {
-            return Err(
-                "Backup does not contain every current vault account; restore cancelled".into(),
-            );
-        }
-        let previous = read(&self.path).ok();
-        let had_unreadable = self.exists() && previous.is_none();
-        let f = fresh_file(password, &opened.secrets)?;
-        let opened = unlock_file(&f, password)?;
-        write(&self.path, &f)?;
-        self.open = Some(opened);
-        self.retire_touch(previous);
-        if had_unreadable {
-            self.warning=Some("The previous vault header was unreadable. Any old biometric item must be removed manually if present.".into());
-        }
-        Ok(())
-    }
-    pub fn reset(&mut self) -> Res<()> {
-        let previous = read(&self.path).ok();
-        let had_unreadable = self.exists() && previous.is_none();
-        if self.exists() {
-            fs::remove_file(&self.path).map_err(err)?;
-        }
-        self.lock();
-        self.retire_touch(previous);
-        if had_unreadable {
-            self.warning=Some("The previous vault header was unreadable. Any old biometric item must be removed manually if present.".into());
-        }
-        Ok(())
-    }
-    pub fn enable_touch(&mut self, password: &str) -> Res<()> {
-        let mut f = read(&self.path)?;
-        if !self.unlocked() {
-            return Err("Unlock the vault first".into());
-        }
-        let o = unlock_file(&f, password)?;
-        if f.biometric.is_some() {
-            return Ok(());
-        }
-        if f.touch {
-            let next = fresh_file(password, &o.secrets)?;
-            let opened = unlock_file(&next, password)?;
-            let record = native::enroll(&next.id, &opened.key)?;
-            let checked = native::retrieve(&next.id, &record)?;
-            if *checked != *opened.key {
-                return Err("Touch ID verification failed".into());
-            }
-            let mut next = next;
-            next.biometric = Some(record);
-            write(&self.path, &next)?;
-            self.open = Some(opened);
-            self.retire_touch(Some(f));
-            return Ok(());
-        }
-        let record = native::enroll(&f.id, &o.key)?;
-        let checked = native::retrieve(&f.id, &record)?;
-        if *checked != *o.key {
-            return Err("Touch ID verification failed; use your master password".into());
-        }
-        f.biometric = Some(record);
-        write(&self.path, &f)?;
-        Ok(())
-    }
-    pub fn begin_touch_unlock(&self) -> Res<PendingTouchUnlock> {
-        let file = read(&self.path)?;
-        if file.biometric.is_none() {
-            return Err(
-                "Touch ID is not enabled. Unlock with your master password and enroll again."
-                    .into(),
-            );
-        }
-        Ok(PendingTouchUnlock {
-            file,
-            epoch: self.epoch,
-        })
-    }
-    pub fn commit_touch_unlock(&mut self, verified: VerifiedTouchUnlock) -> Res<()> {
-        if self.epoch != verified.epoch || read(&self.path)? != verified.file {
-            return Err("Vault changed or locked during authentication. Try again.".into());
-        }
-        self.open = Some(verified.open);
-        self.epoch = self.epoch.wrapping_add(1);
-        Ok(())
-    }
-    // Rotate the vault key: a copied device-bound record cannot unlock the current vault after disabling biometrics.
-    pub fn disable_touch(&mut self, password: &str) -> Res<()> {
-        let f = read(&self.path)?;
-        if f.biometric.is_some() || f.touch {
-            self.change_password(password, password)?;
-        }
-        Ok(())
-    }
 }
-// Only an authenticated result with the same on-disk snapshot and lock generation
-// can unlock the live vault. Hardware interaction does not hold the store mutex.
-pub struct PendingTouchUnlock {
-    file: FileData,
-    epoch: u64,
-}
-pub struct VerifiedTouchUnlock {
-    file: FileData,
-    epoch: u64,
-    open: Open,
-}
-impl PendingTouchUnlock {
-    pub fn authenticate(self) -> Res<VerifiedTouchUnlock> {
-        let record = self.file.biometric.as_ref().ok_or("Touch ID not enabled")?;
-        let open = decode(&self.file, native::retrieve(&self.file.id, record)?)?;
-        Ok(VerifiedTouchUnlock {
-            file: self.file,
-            epoch: self.epoch,
-            open,
-        })
-    }
-}
+
+// Only system idle/lock/sleep observation remains; no credential API or biometrics.
 pub mod native {
-    use super::*;
-    use std::ffi::CString;
     extern "C" {
-        fn mailane_enclave_status() -> i32;
-        fn mailane_enclave_wrap(
-            id: *const std::ffi::c_char,
-            key: *const u8,
-            output: *mut u8,
-            capacity: usize,
-            written: *mut usize,
-        ) -> i32;
-        fn mailane_enclave_unwrap(
-            id: *const std::ffi::c_char,
-            record: *const u8,
-            len: usize,
-            key: *mut u8,
-        ) -> i32;
-        fn mailane_touch_delete(id: *const std::ffi::c_char) -> i32;
         fn mailane_lock_observe();
         fn mailane_lock_pending() -> i32;
         fn mailane_idle_seconds() -> f64;
-    }
-    pub fn reason(code: i32) -> String {
-        match code{
- -34018=>"macOS denied the biometric operation (missing signing entitlement, -34018). Use your master password.".into(),
- -25291=>"Touch ID is currently unavailable or not configured on this Mac. Use your master password.".into(),
- -128=>"Touch ID authentication was cancelled. Use your master password or try again.".into(),
- -25293=>"Touch ID authentication failed. Use your master password or try again.".into(),
- -25300=>"The biometric unlock item is missing. Use your master password and re-enroll Touch ID.".into(),
- _=>format!("Touch ID operation failed (macOS status {code}). Use your master password.")}
-    }
-    fn status(code: i32) -> Res<()> {
-        if code == 0 {
-            Ok(())
-        } else {
-            Err(reason(code))
-        }
-    }
-    pub fn availability() -> i32 {
-        unsafe { mailane_enclave_status() }
-    }
-    pub fn enroll(id: &str, key: &[u8; 32]) -> Res<Vec<u8>> {
-        let id = CString::new(id).map_err(err)?;
-        let mut record = vec![0; 16384];
-        let mut n = 0usize;
-        status(unsafe {
-            mailane_enclave_wrap(
-                id.as_ptr(),
-                key.as_ptr(),
-                record.as_mut_ptr(),
-                record.len(),
-                &mut n,
-            )
-        })?;
-        if n == 0 || n > record.len() {
-            return Err("Invalid biometric record".into());
-        }
-        record.truncate(n);
-        Ok(record)
-    }
-    pub fn retrieve(id: &str, record: &[u8]) -> Res<Zeroizing<[u8; 32]>> {
-        if record.is_empty() || record.len() > 16384 {
-            return Err("Invalid biometric record".into());
-        }
-        let id = CString::new(id).map_err(err)?;
-        let mut key = Zeroizing::new([0; 32]);
-        status(unsafe {
-            mailane_enclave_unwrap(id.as_ptr(), record.as_ptr(), record.len(), key.as_mut_ptr())
-        })?;
-        Ok(key)
-    }
-    pub fn remove(id: &str) -> Res<()> {
-        let id = CString::new(id).map_err(err)?;
-        status(unsafe { mailane_touch_delete(id.as_ptr()) })
+        fn mailane_shutdown_pending() -> i32;
     }
     pub fn observe() {
         unsafe { mailane_lock_observe() }
@@ -666,147 +491,55 @@ pub mod native {
     pub fn idle() -> f64 {
         unsafe { mailane_idle_seconds() }
     }
+    pub fn shutting_down() -> bool {
+        unsafe { mailane_shutdown_pending() != 0 }
+    }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn roundtrip_lock_wrong_password_tamper_and_backup() {
+    fn database_key_survives_lock_password_change_purge_and_credential_import() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         fs::create_dir(&dir).unwrap();
         let path = dir.join("vault");
         let mut v = Vault::new(path.clone());
-        let pw = "long test passphrase";
+        let pw = "long test master password";
         v.create(pw).unwrap();
-        v.put("a", Some("secret-example")).unwrap();
-        v.put("b", Some("other-secret")).unwrap();
-        assert!(!String::from_utf8_lossy(&fs::read(&path).unwrap()).contains("secret-example"));
-        v.lock();
-        assert!(v.get("a").is_err());
-        assert!(v.unlock("incorrect password").is_err());
-        v.unlock(pw).unwrap();
-        assert_eq!(&*v.get("a").unwrap(), "secret-example");
-        v.put("a", None).unwrap();
-        assert!(v.get("a").is_err());
+        let key = v.database_key().unwrap();
+        assert!(!v.database_ready());
+        v.mark_database_ready().unwrap();
+        v.put("old", Some("secret-example")).unwrap();
+        assert!(v.get(DB_KEY).is_err());
+        assert!(v.put(DB_KEY, None).is_err());
         let backup = dir.join("backup");
-        v.export(&backup).unwrap();
-        assert!(v.restore(&backup, pw, &["a".into()]).is_err());
-        v.change_password(pw, "new long password").unwrap();
+        v.export_portable(&backup, &[("old".into(), "identity".into())]).unwrap();
+        let exported = unlock_file(&read(&backup).unwrap(), pw).unwrap();
+        assert!(!exported.secrets.0.contains_key(DB_KEY));
+        v.lock();
+        assert!(v.database_key().is_err());
+        assert!(v.unlock("wrong password").is_err());
+        v.unlock(pw).unwrap();
+        v.change_password(pw, "new long master password").unwrap();
+        v.restore_portable(&backup, pw, &[("new".into(), "identity".into())]).unwrap();
+        assert_eq!(v.get("new").unwrap().as_str(), "secret-example");
+        v.purge_orphans(&[]).unwrap();
+        assert_eq!(v.orphan_count(&[]), 0);
         v.lock();
         assert!(v.unlock(pw).is_err());
-        v.unlock("new long password").unwrap();
+        v.unlock("new long master password").unwrap();
+        assert!(v.database_ready());
+        assert!(v.database_key().unwrap()[..] == key[..]);
+        let bytes = fs::read(&path).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("secret-example"));
+        assert!(!String::from_utf8_lossy(&bytes).contains(STANDARD.encode(&key[..]).as_str()));
         let mut f = read(&path).unwrap();
         f.contents.cipher[0] ^= 1;
         write(&path, &f).unwrap();
         v.lock();
-        assert!(v.unlock("new long password").is_err());
-        v.restore(&backup, pw, &["b".into()]).unwrap();
-        assert_eq!(&*v.get("b").unwrap(), "other-secret");
+        assert!(v.unlock("new long master password").is_err());
         fs::remove_dir_all(dir).unwrap();
     }
-}
-
-#[cfg(test)]
-#[test]
-fn touch_id_signing_error_is_distinct() {
-    assert!(native::reason(-34018).contains("signing entitlement"));
-    assert!(native::reason(-128).contains("cancelled"));
-    assert!(native::reason(-25291).contains("not configured"));
-}
-
-#[cfg(test)]
-#[test]
-fn device_record_export_and_disable_rotate_key_without_hardware() {
-    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-    fs::create_dir(&dir).unwrap();
-    let path = dir.join("vault");
-    let backup = dir.join("backup");
-    let mut v = Vault::new(path.clone());
-    let pw = "long test master password";
-    v.create(pw).unwrap();
-    v.put("account", Some("test-credential")).unwrap();
-    let mut f = read(&path).unwrap();
-    let original = unlock_file(&f, pw).unwrap();
-    // Simulated hardware-sealed record; this test exercises storage, not the biometric device.
-    f.biometric = Some(vec![1, 2, 3]);
-    write(&path, &f).unwrap();
-    assert!(v.touch_enabled());
-    v.export(&backup).unwrap();
-    let portable = read(&backup).unwrap();
-    assert!(portable.biometric.is_none() && !portable.touch);
-    assert!(v.disable_touch("incorrect password").is_err());
-    assert!(v.touch_enabled());
-    v.disable_touch(pw).unwrap();
-    let fresh = read(&path).unwrap();
-    assert!(fresh.biometric.is_none());
-    assert_ne!(fresh.id, f.id);
-    assert!(decode(&fresh, original.key.clone()).is_err());
-    v.lock();
-    v.unlock(pw).unwrap();
-    assert_eq!(v.get("account").unwrap().as_str(), "test-credential");
-    fs::remove_dir_all(dir).unwrap();
-}
-#[cfg(test)]
-#[test]
-fn legacy_header_without_biometric_field_still_unlocks() {
-    let f = fresh_file("long test password", &Secrets::default()).unwrap();
-    let mut value = serde_json::to_value(f).unwrap();
-    value.as_object_mut().unwrap().remove("biometric");
-    let parsed: FileData = serde_json::from_value(value).unwrap();
-    assert!(parsed.biometric.is_none());
-    assert!(unlock_file(&parsed, "long test password").is_ok());
-}
-
-#[cfg(test)]
-mod portable_tests {
-    use super::*;
-    #[test]
-    fn identity_remap() {
-        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        fs::create_dir(&dir).unwrap();
-        let mut v = Vault::new(dir.join("vault"));
-        let pw = "test master password";
-        v.create(pw).unwrap();
-        v.put("old", Some("secret")).unwrap();
-        let b = dir.join("backup");
-        v.export_portable(&b, &[("old".into(), "identity".into())])
-            .unwrap();
-        assert!(!String::from_utf8_lossy(&fs::read(&b).unwrap()).contains("identity"));
-        assert!(v
-            .restore_portable(&b, pw, &[("new".into(), "wrong".into())])
-            .is_err());
-        assert_eq!(v.get("old").unwrap().as_str(), "secret");
-        v.restore_portable(&b, pw, &[("new".into(), "identity".into())])
-            .unwrap();
-        assert_eq!(v.get("new").unwrap().as_str(), "secret");
-        assert!(v.get("old").is_err());
-        fs::remove_dir_all(dir).unwrap();
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn delayed_touch_result_cannot_reopen_explicitly_locked_vault() {
-    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-    fs::create_dir(&dir).unwrap();
-    let path = dir.join("vault");
-    let mut vault = Vault::new(path.clone());
-    let pw = "test delayed biometric password";
-    vault.create(pw).unwrap();
-    let mut f = read(&path).unwrap();
-    f.biometric = Some(vec![1, 2, 3]);
-    write(&path, &f).unwrap();
-    vault.lock();
-    let pending = vault.begin_touch_unlock().unwrap();
-    let open = unlock_file(&pending.file, pw).unwrap(); // simulate successful hardware verification
-    vault.lock();
-    assert!(vault
-        .commit_touch_unlock(VerifiedTouchUnlock {
-            file: pending.file,
-            epoch: pending.epoch,
-            open
-        })
-        .is_err());
-    assert!(!vault.unlocked());
-    fs::remove_dir_all(dir).unwrap();
 }

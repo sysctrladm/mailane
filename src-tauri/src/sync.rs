@@ -245,7 +245,8 @@ pub fn complete_sent_copy(
     let dest = result?;
     {
         let mut store = backend.store.lock().map_err(err)?;
-        crate::delivery::finish(&store.db, mid, "copied")?;
+        store.check_mail_snapshot(a, password)?;
+        crate::delivery::finish(store.db.as_ref().ok_or("Mailbox locked")?, mid, "copied")?;
         // Do not publish cached mail after a vault lock or credential change.
         if store.check_mail_snapshot(a, password).is_err() {
             return Ok(false);
@@ -320,7 +321,7 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
     if folder == "INBOX" {
         let pending = {
             let store = backend.store.lock().map_err(err)?;
-            crate::delivery::pending(&store.db, id, &crate::delivery::endpoint(&a))?
+            crate::delivery::pending(store.db.as_ref().ok_or("Mailbox locked")?, id, &crate::delivery::endpoint(&a))?
         };
         for mid in pending {
             let (raw, _copy_scope) = {
@@ -336,14 +337,14 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
                     break;
                 };
                 let Ok(raw) = crate::delivery::accepted_copy(
-                    &store.db,
+                    store.db.as_ref().ok_or("Mailbox locked")?,
                     id,
                     &crate::delivery::endpoint(&a),
                     &mid,
                 ) else {
                     continue;
                 };
-                crate::delivery::schedule_retry(&store.db, id, &mid)?;
+                crate::delivery::schedule_retry(store.db.as_ref().ok_or("Mailbox locked")?, id, &mid)?;
                 (raw, scope)
             };
             // Failure keeps the durable accepted record eligible for backoff recovery.
@@ -381,6 +382,8 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
     };
     if folder == "INBOX" {
         badge(app);
+        let mut store = backend.store.lock().map_err(err)?;
+        store.check_mail_snapshot(&a, &password)?;
         notify(app, &a, &prefs, &arrived, &fresh);
     }
     let _ = app.emit("mail-sync-updated", json!({"accountId":id,"folder":folder}));
@@ -410,11 +413,7 @@ pub fn start(app: tauri::AppHandle) {
             let snapshot = backend.store.try_lock().ok().map(|s| {
                 let mut jobs = Vec::new();
                 for a in &s.data.accounts {
-                    if !match a.credential_storage.as_str() {
-                        "vault" => s.vault.contains(&a.id),
-                        "session" => s.session_passwords.contains_key(&a.id),
-                        _ => true,
-                    } {
+                    if !s.vault.contains(&a.id) {
                         continue;
                     }
                     let mut folders = vec!["INBOX".to_owned()];

@@ -26,8 +26,8 @@ Mailane brings everyday email into a clean, compact desktop interface. Built wit
 
 1. Visit [GitHub Releases](https://github.com/sysctrladm/mailane/releases) and download the latest published universal DMG, for example `Mailane-0.6.0-universal.dmg`.
 2. Open the disk image and drag **Mailane** into **Applications**.
-3. Launch Mailane and add your email account. Enter your provider's server settings and an app-specific password if required.
-4. Configure the credential vault and optional Touch ID, then let Mailane synchronize your mailbox.
+3. Launch Mailane and create a strong master password. Keep it safe: there is no password recovery.
+4. Add your email account and let Mailane synchronize your mailbox. Enter your provider's server settings and an app-specific password if required.
 
 Public builds are ad-hoc signed and are not Apple-notarized. macOS may block the first launch or show a security warning. Only if you trust the download from the official repository, use the app-specific **Open Anyway** option in Privacy & Security (Security & Privacy on macOS 12), when offered after attempting to open Mailane. Do not disable Gatekeeper or bypass a malware warning.
 
@@ -38,7 +38,7 @@ No Rust, Node.js or other development tools are required to install and use the 
 ### Reading and organizing
 
 - Multiple IMAP accounts, account switching and custom folder management.
-- Normal and Conversation views, All and Unread filters, search, starring and bulk message actions.
+- Normal and Conversation views, All and Unread filters, search, Todo and bulk message actions. Todo is a virtual view of IMAP-flagged messages, not a separate server folder.
 - Right or Bottom reading pane, adjustable message-list width and a collapsible folder sidebar.
 - Light and Dark appearance, customizable keyboard shortcuts and window-state restoration.
 - Background inbox polling while Mailane is running, with optional macOS notifications and Dock badges.
@@ -55,8 +55,8 @@ No Rust, Node.js or other development tools are required to install and use the 
 ### Privacy and security
 
 - SQLCipher-encrypted local database for cached messages, account metadata, drafts and delivery recovery records.
-- A randomly generated database encryption secret stored in macOS Keychain.
-- A separate encrypted credential vault protected by a master password, with optional Touch ID on compatible Macs.
+- A randomly generated database encryption secret and account passwords protected by the encrypted Local Vault.
+- Password-only unlocking with Argon2id and authenticated XChaCha20-Poly1305 vault encryption. No Mailane credential storage in macOS Keychain or biometric unlocking.
 - Secure IMAP and SMTP connections using TLS; bounded network requests and message parsing.
 - Remote images blocked by default. Supported external images can be loaded individually with explicit consent and restricted HTTPS fetching.
 - Local diagnostic logs and optional manual report export. No telemetry or automatic log uploads.
@@ -69,9 +69,9 @@ Microsoft OAuth and other OAuth sign-in flows are not supported. Accounts that r
 
 ## Privacy and data storage
 
-Mailane's local mailbox database and its write-ahead log are encrypted at rest. The database key is independent of the credential vault password. The Keychain item is `Mailane - Database Encryption`; losing it can make the local database unrecoverable.
+Mailane's local mailbox database and its write-ahead log are encrypted at rest. The random database key is stored inside the password-encrypted Local Vault. Changing the master password preserves that key. Losing the password or vault file may make cached mail and drafts unrecoverable.
 
-Locking the credential vault restricts authentication with stored vault credentials; it does **not** hide already cached emails or lock the entire application. Encryption at rest does not protect against a compromised running Mac, readable process memory or files you explicitly export or download. Window preferences and privacy-filtered logs are stored separately. FileVault is recommended for additional device-level protection.
+Locking closes the encrypted mailbox connection, clears displayed mail and cancels authenticated network operations. Already exported files and notifications outside Mailane are not recalled. Encryption at rest does not protect against a compromised running Mac, readable process memory or files you explicitly export or download. Window preferences and privacy-filtered logs are stored separately. FileVault is recommended for additional device-level protection.
 
 Loading remote images can disclose your IP address and that you opened an email. Some images and complex newsletters may be restricted or displayed differently for security reasons.
 
@@ -86,11 +86,11 @@ Loading remote images can disclose your IP address and that you opened an email.
 
 ### Upgrading from a development build
 
-Version 0.6.0 uses encrypted storage and does not migrate older plaintext development databases. A clean profile is required for those builds. Quit Mailane and back up the existing `~/Library/Application Support/com.mailane.desktop/v2` directory before moving it aside. Reconfigure accounts in the new installation. Unsynchronized drafts and other local-only data will not automatically transfer. Old plaintext backups remain unencrypted; protect them and do not delete the database Keychain item if an encrypted backup still needs it.
+This build creates a fresh `~/Library/Application Support/com.mailane.desktop/v3` profile. The previous `v2` directory and any old Keychain entries are left untouched. Reconfigure accounts and sync from the server. Unsynchronized drafts and local-only data do not transfer. Keep the old profile and original encryption key if you need to recover it. For a full new-profile backup, quit Mailane and copy the entire v3 directory. The credential-only vault export is not a mailbox backup.
 
 ## Development and reporting issues
 
-Mailane uses Rust, Tauri 2, native WebKit, SQLCipher, macOS Keychain and the locally bundled Tiptap editor. GitHub Actions builds the universal application and runs dependency audits, strict Rust formatting and lint checks, regression tests, DMG verification and native smoke tests on Intel and Apple Silicon. See the [CI workflow](.github/workflows/macos.yml) for build details. Development takes place on `develop`; public releases are published from `main` only after release approval and successful validation.
+Mailane uses Rust, Tauri 2, native WebKit, SQLCipher, a password-encrypted Local Vault and the locally bundled Tiptap editor. GitHub Actions builds the universal application and runs dependency audits, strict Rust formatting and lint checks, regression tests, DMG verification and native smoke tests on Intel and Apple Silicon. See the [CI workflow](.github/workflows/macos.yml) for build details. Development takes place on `develop`; public releases are published from `main` only after release approval and successful validation.
 
 If you encounter a problem, open an [issue](https://github.com/sysctrladm/mailane/issues) with your Mailane version, macOS version, processor type, steps to reproduce and expected behavior. You can export a diagnostic report from Settings → Diagnostics. Review reports before sharing and never include passwords, app-specific passwords, encryption keys or private email content.
 
