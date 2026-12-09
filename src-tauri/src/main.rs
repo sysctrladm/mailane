@@ -1173,22 +1173,49 @@ fn submit_with_sent_copy(
         }
         return Err(e);
     }
-    let mut recorded = false;
-    let mut attempt_copy = false;
-    if let Ok(mut store) = backend.store.lock() {
-        recorded = delivery::finish(&store.db, &id, "accepted").is_ok();
-        if recorded && store.check_mail_snapshot(a, p).is_ok() {
-            attempt_copy = delivery::schedule_retry(&store.db, &a.id, &id).is_ok();
-        }
+    let recorded = backend
+        .store
+        .lock()
+        .is_ok_and(|store| delivery::finish(&store.db, &id, "accepted").is_ok());
+    if recorded {
+        queue_sent_copy(app, a, p, &id);
     }
-    let copy = if attempt_copy {
-        sync::complete_sent_copy(app, a, p, &id, &raw).ok()
-    } else {
-        None
-    };
+    // Return SMTP acceptance without waiting for IMAP. The durable record is
+    // the source of truth even if the worker is cancelled or the app quits.
     Ok(
-        json!({"accepted":accepted,"rejected":[],"sentCopyPending":recorded && copy.is_none(),"deliveryRecorded":recorded,"sentCacheRefreshed":copy.unwrap_or(false)}),
+        json!({"accepted":accepted,"rejected":[],"sentCopyPending":recorded,"deliveryRecorded":recorded}),
     )
+}
+
+fn queue_sent_copy(app: &tauri::AppHandle, a: &Account, p: &str, id: &str) {
+    // Keep the existing registered operation alive across the thread handoff.
+    // Starting a fresh session here could bypass an intervening vault lock.
+    let Some(operation) = network::current() else {
+        return;
+    };
+    let handle = app.clone();
+    let a = a.clone();
+    let password = Zeroizing::new(p.to_owned());
+    let id = id.to_owned();
+    let _ = app.emit("mail-delivery-changed", json!({"accountId":a.id}));
+    // Dropping the join handle detaches the blocking task, not the operation.
+    // The existing per-account/global operation limits remain in effect.
+    drop(tauri::async_runtime::spawn_blocking(move || {
+        let _scope = network::enter(Some(operation));
+        // A failed preflight or copy leaves recovery intact; no SMTP replay.
+        let _ = (|| -> Res<bool> {
+            let backend = handle.state::<Backend>();
+            let raw = {
+                let mut store = backend.store.lock().map_err(err)?;
+                store.check_mail_snapshot(&a, &password)?;
+                let raw = delivery::accepted_copy(&store.db, &a.id, &delivery::endpoint(&a), &id)?;
+                delivery::schedule_retry(&store.db, &a.id, &id)?;
+                raw
+            };
+            sync::complete_sent_copy(&handle, &a, &password, &id, &raw)
+        })();
+        let _ = handle.emit("mail-delivery-changed", json!({"accountId":a.id}));
+    }));
 }
 
 #[tauri::command]

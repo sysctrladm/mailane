@@ -432,3 +432,6 @@ html[data-input-mode=pointer] .message:focus .sender,html[data-input-mode=arrow]
 .delivery-recovery-row{gap:12px;align-items:flex-start}
 .delivery-recovery-info{min-width:0;flex:1;overflow-wrap:anywhere}
 .delivery-recovery-actions{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex-shrink:0}
+
+/* Keep the Send button stable while SMTP is in progress, without a second focus ring. */
+.compose-send{min-width:112px;justify-content:center;gap:6px}.compose-send svg{width:15px;height:15px;flex:none}.compose-send.is-sending svg{animation:mailane-sync-spin 1.2s linear infinite}.compose-send.is-sending:disabled{opacity:.75;cursor:progress}@media(prefers-reduced-motion:reduce){.compose-send.is-sending svg{animation:none}}

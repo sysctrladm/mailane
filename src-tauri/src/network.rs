@@ -225,6 +225,27 @@ mod tests {
         assert!(registry.begin("a", false, true).is_ok());
     }
     #[test]
+    fn sent_copy_handoff_preserves_mutation_and_vault_cancellation() {
+        let mut registry = Registry::default();
+        let submission = registry.begin("vault", true, true).unwrap();
+        let operation = current().unwrap();
+        drop(submission);
+        assert!(current().is_none());
+        assert!(registry.mutation_active("vault"));
+        assert!(registry.begin("vault", true, true).is_err());
+        // A lock while the worker is queued must invalidate the handed-off scope.
+        registry.cancel_vault();
+        std::thread::spawn(move || {
+            let _scope = enter(Some(operation));
+            assert!(check().is_err());
+        })
+        .join()
+        .unwrap();
+        assert!(!registry.mutation_active("vault"));
+        let _new = registry.begin("vault", true, true).unwrap();
+        assert!(check().is_ok());
+    }
+    #[test]
     fn cancellation_shuts_down_registered_socket() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();

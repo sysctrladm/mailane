@@ -28,13 +28,20 @@ test('composer has a clipped single rounded frame and formatting menus are repar
  assert.match(css,/\.rich-wrap \.editor-host\{border-radius:0 0 10px 10px;overflow:hidden\}/);
  assert.match(fs.readFileSync('app/rich.js','utf8'),/if\(popup\.parentElement!==dialog\)dialog\.append\(popup\)/);
 });
-test('SMTP acceptance is recorded before immediate copy; copy failures never replay SMTP or invent local UIDs',()=>{
+test('SMTP acceptance is recorded before detached copy; copy failures never replay SMTP or invent local UIDs',()=>{
  const main=fs.readFileSync('src-tauri/src/main.rs','utf8'),sync=fs.readFileSync('src-tauri/src/sync.rs','utf8'),mail=fs.readFileSync('src-tauri/src/mail.rs','utf8');
  const send=main.slice(main.indexOf('fn submit_with_sent_copy('),main.indexOf('#[tauri::command]\nasync fn mail_request'));
  assert.equal((send.match(/mail::submit\(/g)||[]).length,1);
- const ordered=['delivery::start(','mail::submit(','delivery::finish(&store.db, &id, "accepted")','delivery::schedule_retry(','sync::complete_sent_copy('].map(x=>send.indexOf(x));
+ const ordered=['delivery::start(','mail::submit(','delivery::finish(&store.db, &id, "accepted")','queue_sent_copy(app, a, p, &id)'].map(x=>send.indexOf(x));
  assert.ok(ordered.every((n,i)=>n>=0&&(!i||n>ordered[i-1])),ordered);
- assert.match(send,/sentCopyPending":recorded && copy\.is_none\(\)/);
+ const [submission,worker]=send.split('fn queue_sent_copy(');
+ assert.match(submission,/sentCopyPending":recorded/);
+ assert.doesNotMatch(submission,/sync::complete_sent_copy\(|delivery::schedule_retry\(/);
+ assert.match(worker,/drop\(tauri::async_runtime::spawn_blocking\(move \|\|/);
+ assert.match(worker,/network::current\(\)/);
+ const workerOrder=['network::enter(Some(operation))','store.check_mail_snapshot','delivery::accepted_copy','delivery::schedule_retry','sync::complete_sent_copy'].map(x=>worker.indexOf(x));
+ assert.ok(workerOrder.every((n,i)=>n>=0&&(!i||n>workerOrder[i-1])),workerOrder);
+ assert.doesNotMatch(worker,/mail::submit\(|prepare_send\(/);
  const copy=sync.slice(sync.indexOf('pub fn complete_sent_copy('),sync.indexOf('pub fn run('));
  assert.ok(copy.indexOf('mail::save_sent(')<copy.indexOf('delivery::finish(&store.db, mid, "copied")'));
  assert.ok(copy.indexOf('cache["syncedAt"] = Value::Null')<copy.indexOf('match run(app, &a.id, &dest)'));
@@ -42,4 +49,41 @@ test('SMTP acceptance is recorded before immediate copy; copy failures never rep
  assert.match(mail,/pub fn save_sent\([^\n]+ -> Res<String>/);
  assert.match(main,/sync::complete_sent_copy\(&app,&a,&p,mid,&raw\)\?/);
  assert.match(sync,/let _ = complete_sent_copy\(app, &a, &password, &mid, &raw\)/);
+});
+
+test('composer Send shows progress and restores controls on every outcome',()=>{
+ const composer=fs.readFileSync('app/composer.js','utf8');
+ assert.match(composer,/lock\(true\);sendProgress\(true\)/);
+ assert.match(composer,/finally\{sendProgress\(false\);lock\(false\);\}/);
+ assert.match(composer,/active\?'Sending…':'Send'/);
+ assert.match(composer,/await writer\.discard\(\);finish\(\)/);
+ assert.match(css,/\.compose-send\.is-sending svg\{animation:mailane-sync-spin/);
+ assert.match(ui,/listen\('mail-delivery-changed',e=>\{if\(syncDetails\?\.account===e\.payload\.accountId\)refreshSyncDetailsRecovery\(\)/);
+});
+
+// Exercise the real composer submit handler with a controlled native bridge.
+function sendFixture(){
+ const source=fs.readFileSync('app/composer.js','utf8');
+ const handler=source.slice(source.indexOf('f.onsubmit=async e=>'),source.indexOf('\n editor.engine.commands.focus();'));
+ const events=[],err={textContent:''},f={};let busy=false,resolve,reject,markStarted;
+ const started=new Promise(yes=>{markStarted=yes;});
+ const response=new Promise((yes,no)=>{resolve=yes;reject=no;});
+ const ctx=vm.createContext({f,err,api:{send:()=>{events.push('smtp');markStarted();return response;}},s:{value:'account'},canLeave:()=>!busy,
+ FormData:class{constructor(){return [['to','test@example.org'],['cc',''],['bcc','']];}},files:[],includeQuote:{checked:false},quote:{innerHTML:''},editor:{html:()=>''},sigContent:{innerHTML:''},outgoingContent:()=>({}),mode:'new',deliveryPending:false,confirm:()=>true,
+ lock:v=>{busy=v;events.push(v?'locked':'unlocked');},sendProgress:v=>events.push(v?'sending':'ready'),authoriseMailAccount:async()=>true,
+ writer:{touch:()=>{},flush:async()=>{events.push('draft-saved');},discard:async()=>{events.push('draft-discarded');}},finish:()=>events.push('closed'),toast:v=>events.push(v)});
+ vm.runInContext(handler,ctx);return {events,err,resolve,reject,started,ctx,send:()=>f.onsubmit({preventDefault(){}})};
+}
+test('composer stays locked during SMTP, ignores duplicate submit and closes after acceptance with copy pending',async()=>{
+ const t=sendFixture(),pending=t.send();await t.started;
+ assert.ok(t.events.includes('smtp'));assert.ok(!t.events.includes('closed'));assert.ok(t.events.includes('sending'));
+ await t.send();assert.equal(t.events.filter(x=>x==='smtp').length,1);
+ t.resolve({accepted:['test@example.org'],rejected:[],deliveryRecorded:true,sentCopyPending:true});await pending;
+ assert.deepEqual(t.events.slice(-5),['draft-discarded','closed','Message sent','ready','unlocked']);
+});
+test('definite SMTP rejection leaves draft recoverable and restores Send',async()=>{
+ const t=sendFixture(),pending=t.send();await t.started;
+ t.reject(new Error('Not Sent: offline'));await pending;
+ assert.ok(!t.events.includes('closed'));assert.ok(!t.events.includes('draft-discarded'));assert.equal(t.ctx.deliveryPending,false);
+ assert.match(t.err.textContent,/This attempt did not send a message/);assert.deepEqual(t.events.slice(-2),['ready','unlocked']);
 });
