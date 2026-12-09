@@ -1,5 +1,5 @@
 //! CI-only migration experiment. Never accepts a user database or real keys.
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, types::ValueRef, Connection, OpenFlags};
 use std::{error::Error, fs, os::unix::fs::DirBuilderExt, path::PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -35,6 +35,52 @@ impl Drop for Scratch {
 
 fn assert_no_marker(bytes: &[u8], marker: &str) {
     assert!(!bytes.windows(marker.len()).any(|w| w == marker.as_bytes()));
+}
+
+// SQLCipher exposes some numeric PRAGMAs as TEXT rather than INTEGER.
+// Accept only the exact enabled value; missing rows and all other values fail.
+fn require_cipher_enabled(connection: &Connection) -> Result<()> {
+    for query in ["PRAGMA cipher_status", "PRAGMA cipher_use_hmac"] {
+        let enabled = connection.query_row(query, [], |row| {
+            Ok(match row.get_ref(0)? {
+                ValueRef::Integer(1) => true,
+                ValueRef::Text(value) => value == b"1",
+                _ => false,
+            })
+        })?;
+        assert!(enabled, "{query} did not return 1");
+    }
+    Ok(())
+}
+
+// The first public release can use a fresh database. Test that path separately
+// from the synthetic export above; no plaintext source or migration is needed.
+fn check_fresh_database(scratch: &Scratch) -> Result<()> {
+    let target = scratch.0.join("fresh.sqlite");
+    let fresh = Connection::open(&target)?;
+    fresh.pragma_update(None, "key", KEY)?;
+    require_cipher_enabled(&fresh)?;
+    fresh.execute_batch(SCHEMA)?;
+    fresh.execute("INSERT INTO drafts VALUES('d','a','2026-12-09',?1)", [MARKER])?;
+    assert_eq!(fresh.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))?, "ok");
+    drop(fresh);
+
+    let bytes = fs::read(&target)?;
+    assert!(!bytes.starts_with(b"SQLite format 3\0"));
+    assert_no_marker(&bytes, MARKER);
+    for bad in [None, Some("wrong-key")] {
+        let c = Connection::open_with_flags(&target, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        if let Some(key) = bad {
+            c.pragma_update(None, "key", key)?;
+        }
+        assert!(c.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).is_err(), "Missing/wrong key opened fresh encrypted database");
+    }
+    let reopened = Connection::open_with_flags(&target, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    reopened.pragma_update(None, "key", KEY)?;
+    require_cipher_enabled(&reopened)?;
+    assert_eq!(reopened.query_row("SELECT data FROM drafts WHERE id='d'", [], |r| r.get::<_, String>(0))?, MARKER);
+    println!("Fresh encrypted database, draft persistence and wrong-key checks passed");
+    Ok(())
 }
 
 fn main() -> Result<()> {
@@ -100,8 +146,7 @@ fn main() -> Result<()> {
     }
     let encrypted = Connection::open_with_flags(&target, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     encrypted.pragma_update(None, "key", KEY)?;
-    assert_eq!(encrypted.query_row("PRAGMA cipher_status", [], |r| r.get::<_, i64>(0))?, 1);
-    assert_eq!(encrypted.query_row("PRAGMA cipher_use_hmac", [], |r| r.get::<_, i64>(0))?, 1);
+    require_cipher_enabled(&encrypted)?;
     assert_eq!(encrypted.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?, 7);
     assert_eq!(encrypted.query_row("SELECT data FROM messages WHERE identity='2'", [], |r| r.get::<_, String>(0))?, SOURCE_WAL_MARKER);
     assert_eq!(encrypted.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))?, "ok");
@@ -125,5 +170,6 @@ fn main() -> Result<()> {
     drop(second);
     drop(encrypted);
     println!("Synthetic export, schema, recovery payload, wrong key, integrity, WAL and second connection checks passed");
+    check_fresh_database(&scratch)?;
     Ok(())
 }
