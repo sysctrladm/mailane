@@ -622,7 +622,9 @@ pub mod native {
             -25291 => "Touch ID is unavailable or not configured. Use your master password.",
             -128 => "Touch ID cancelled. Use your master password or try again.",
             -25293 => "Touch ID failed. Use your master password or try again.",
-            _ => return format!("Touch ID failed (macOS status {code}). Use your master password."),
+            _ => {
+                return format!("Touch ID failed (macOS status {code}). Use your master password.")
+            }
         };
         reason.into()
     }
