@@ -4,6 +4,10 @@ const $=id=>document.getElementById(id), api=window.mailAPI;
 document.addEventListener('pointerdown',()=>{document.documentElement.dataset.inputMode='pointer';},true);
 document.addEventListener('keydown',()=>{document.documentElement.dataset.inputMode='keyboard';},true);
 const paths={
+ eye:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+ eyeOff:'M3 3l18 18 M10 5.2c.7-.1 1.3-.2 2-.2 6.5 0 10 7 10 7a18 18 0 0 1-3.1 3.8 M6.2 6.2C3.6 8.3 2 12 2 12s3.5 7 10 7c1.8 0 3.4-.5 4.8-1.3 M9.9 9.9a3 3 0 0 0 4.2 4.2',
+ fingerprint:'M2 12a10 10 0 0 1 20 0 M5 12a7 7 0 0 1 14 0c0 3-.6 6-2 9 M8 12a4 4 0 0 1 8 0c0 3-1 7-2 9 M11 12a1 1 0 0 1 2 0c0 4-1 7-3 10 M5 16c0 2-.7 3.5-1.5 5 M8 16c0 2-.7 4-1.5 5 M21 16l-.6 4',
+
  conversation:'M3 6v10a2 2 0 0 0 2 2h3 M3 12h5 M9 6h12 M12 12h9 M12 18h9',
  appearance:'M12 3v2 M12 19v2 M3 12h2 M19 12h2 M5.6 5.6 7 7 M17 17l1.4 1.4 M5.6 18.4 7 17 M17 7l1.4-1.4 M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
  keyboard:'M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z M6 10h.01 M10 10h.01 M14 10h.01 M18 10h.01 M6 14h.01 M10 14h8',
@@ -320,7 +324,19 @@ function showMailboxGate(){
  const password=technicalInput(field(form,'masterPassword','Master Password','','password'));password.required=true;password.maxLength=1024;password.autocomplete=create?'new-password':'current-password';if(create)password.minLength=12;
  const confirmPassword=create?technicalInput(field(form,'confirmPassword','Confirm Master Password','','password')):null;if(confirmPassword){confirmPassword.required=true;confirmPassword.maxLength=1024;confirmPassword.autocomplete='new-password';}
  const submit=node('button','primary',create?'Create Vault':'Unlock');submit.type='submit';form.append(submit);card.append(node('p','notice','Your mailbox is encrypted. Keep your master password safe.'));gate.append(card);
- form.onsubmit=async e=>{e.preventDefault();if(submit.disabled)return;if(create&&password.value!==confirmPassword.value){error.textContent='Passwords do not match.';return;}const data={password:password.value};password.value='';if(confirmPassword)confirmPassword.value='';submit.disabled=password.disabled=true;if(confirmPassword)confirmPassword.disabled=true;error.textContent='';try{vaultState=await api.vault(create?'create':'unlock',data);if(!vaultState.unlocked)throw Error('Mailbox is still locked');await enterMailbox();}catch(e){error.textContent=e.message;try{const status=await api.vault('status');if(status.exists!==vaultState.exists){vaultState=status;showMailboxGate();$('vault-gate').querySelector('.error').textContent=e.message;return;}}catch{} }finally{data.password='';submit.disabled=password.disabled=false;if(confirmPassword)confirmPassword.disabled=false;if(form.isConnected)password.focus();}};
+ const touch=!create&&vaultState.touchEnabled&&vaultState.touchAvailable?button('Unlock with Touch ID','fingerprint',()=>attempt('unlockTouch',{}),'vault-touch-inline',true):null;
+ if(touch)password.parentElement.append(touch);
+ let pending=false;
+ const controls=[submit,password,confirmPassword,touch,...form.querySelectorAll('.password-visibility')].filter(Boolean);
+ async function attempt(op,data){
+  if(pending)return;pending=true;
+  for(const n of [password,confirmPassword].filter(Boolean)){n.value='';if(n.type==='text')n.parentElement.querySelector('.password-visibility').click();}
+  for(const n of controls)n.disabled=true;error.textContent='';
+  try{vaultState=await api.vault(op,data);if(!vaultState.unlocked)throw Error('Mailbox is still locked');await enterMailbox();}
+  catch(e){error.textContent=e.message;try{const status=await api.vault('status');if(status.exists!==vaultState.exists){vaultState=status;showMailboxGate();$('vault-gate').querySelector('.error').textContent=e.message;return;}}catch{}}
+  finally{data.password='';pending=false;for(const n of controls)n.disabled=false;if(form.isConnected)password.focus();}
+ }
+ form.onsubmit=e=>{e.preventDefault();if(pending)return;if(create&&password.value!==confirmPassword.value){error.textContent='Passwords do not match.';return;}attempt(create?'create':'unlock',{password:password.value});};
  password.focus();
 }
 function showMailboxStartupError(error){

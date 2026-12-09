@@ -1,4 +1,4 @@
-//! Password-only authenticated storage of mail credentials and the SQLCipher key.
+//! Password-protected authenticated storage of mail credentials and the SQLCipher key.
 use crate::{database, err, Res};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -36,6 +36,8 @@ struct FileData {
     salt: [u8; 16],
     wrapped: Sealed,
     contents: Sealed,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    biometric: Option<Vec<u8>>,
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Secrets(BTreeMap<String, String>);
@@ -185,6 +187,7 @@ fn fresh_file(password: &str, secrets: &Secrets) -> Res<FileData> {
         salt,
         wrapped: seal(&pw, &*key, &id, "key")?,
         contents: seal(&key, &plain, &id, "credentials")?,
+        biometric: None,
     };
     let verified = decode(&f, key)?;
     if verified.secrets.0 != secrets.0 {
@@ -333,6 +336,51 @@ impl Vault {
         self.open = Some(opened);
         Ok(())
     }
+    pub fn touch_enabled(&self) -> bool {
+        read(&self.path).is_ok_and(|f| f.biometric.is_some())
+    }
+    pub fn begin_touch_enrollment(&self, password: &str) -> Res<PendingTouchEnrollment> {
+        let active = self.open.as_ref().ok_or("Unlock the vault first")?;
+        let file = read(&self.path)?;
+        let verified = unlock_file(&file, password)?;
+        if file.id != active.id
+            || *verified.key != *active.key
+            || verified.secrets.0 != active.secrets.0
+        {
+            return Err("Vault changed on disk; lock and reopen it".into());
+        }
+        Ok(PendingTouchEnrollment {
+            file,
+            key: verified.key,
+        })
+    }
+    pub fn commit_touch_enrollment(&mut self, verified: VerifiedTouchEnrollment) -> Res<()> {
+        let active = self.open.as_ref().ok_or("Unlock the vault first")?;
+        if active.id != verified.file.id || read(&self.path)? != verified.file {
+            return Err("Vault changed during enrollment; try again".into());
+        }
+        let mut file = verified.file;
+        file.biometric = Some(verified.record);
+        write(&self.path, &file)
+    }
+    pub fn begin_touch_unlock(&self) -> Res<PendingTouchUnlock> {
+        let file = read(&self.path)?;
+        if file.biometric.is_none() {
+            return Err("Touch ID is not enabled. Use your master password.".into());
+        }
+        Ok(PendingTouchUnlock { file })
+    }
+    pub fn commit_touch_unlock(&mut self, verified: VerifiedTouchUnlock) -> Res<()> {
+        if self.unlocked() || read(&self.path)? != verified.file {
+            return Err("Vault changed during authentication; try again".into());
+        }
+        self.open = Some(verified.open);
+        Ok(())
+    }
+    // Rotate the wrapping key; a copied biometric record cannot unlock the current vault.
+    pub fn disable_touch(&mut self, password: &str) -> Res<()> {
+        self.change_password(password, password)
+    }
     // Identity metadata is inside the authenticated ciphertext of the portable export, never in plaintext.
     pub fn export_portable(&self, path: &Path, identities: &[(String, String)]) -> Res<()> {
         let o = self
@@ -378,6 +426,7 @@ impl Vault {
         }
         let plain = Zeroizing::new(serde_json::to_vec(&secrets).map_err(err)?);
         f.contents = seal(&o.key, &plain, &f.id, "credentials")?;
+        f.biometric = None;
         write(path, &f)
     }
     pub fn restore_portable(
@@ -504,13 +553,118 @@ impl Vault {
     }
 }
 
-// Only system idle/lock/sleep observation remains; no credential API or biometrics.
+// Hardware authentication happens outside the Store mutex. The caller must
+// verify the Store generation before committing either result.
+pub struct PendingTouchEnrollment {
+    file: FileData,
+    key: Zeroizing<[u8; 32]>,
+}
+pub struct VerifiedTouchEnrollment {
+    file: FileData,
+    record: Vec<u8>,
+}
+impl PendingTouchEnrollment {
+    pub fn authenticate(self) -> Res<VerifiedTouchEnrollment> {
+        let record = native::enroll(&self.file.id, &self.key)?;
+        let checked = native::retrieve(&self.file.id, &record)?;
+        if *checked != *self.key {
+            return Err("Touch ID verification failed".into());
+        }
+        Ok(VerifiedTouchEnrollment {
+            file: self.file,
+            record,
+        })
+    }
+}
+pub struct PendingTouchUnlock {
+    file: FileData,
+}
+pub struct VerifiedTouchUnlock {
+    file: FileData,
+    open: Open,
+}
+impl PendingTouchUnlock {
+    pub fn authenticate(self) -> Res<VerifiedTouchUnlock> {
+        let record = self.file.biometric.as_ref().ok_or("Touch ID not enabled")?;
+        let open = decode(&self.file, native::retrieve(&self.file.id, record)?)?;
+        Ok(VerifiedTouchUnlock {
+            file: self.file,
+            open,
+        })
+    }
+}
 pub mod native {
+    use super::*;
+    use std::ffi::CString;
     extern "C" {
+        fn mailane_enclave_status() -> i32;
+        fn mailane_enclave_wrap(
+            id: *const std::ffi::c_char,
+            key: *const u8,
+            output: *mut u8,
+            capacity: usize,
+            written: *mut usize,
+        ) -> i32;
+        fn mailane_enclave_unwrap(
+            id: *const std::ffi::c_char,
+            record: *const u8,
+            len: usize,
+            key: *mut u8,
+        ) -> i32;
         fn mailane_lock_observe();
         fn mailane_lock_pending() -> i32;
         fn mailane_idle_seconds() -> f64;
         fn mailane_shutdown_pending() -> i32;
+    }
+    pub fn reason(code: i32) -> String {
+        let reason = match code {
+            -34018 => "Touch ID needs a supported app signature. Use your master password.",
+            -25291 => "Touch ID is unavailable or not configured. Use your master password.",
+            -128 => "Touch ID cancelled. Use your master password or try again.",
+            -25293 => "Touch ID failed. Use your master password or try again.",
+            _ => return format!("Touch ID failed (macOS status {code}). Use your master password."),
+        };
+        reason.into()
+    }
+    fn status(code: i32) -> Res<()> {
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(reason(code))
+        }
+    }
+    pub fn availability() -> i32 {
+        unsafe { mailane_enclave_status() }
+    }
+    pub fn enroll(id: &str, key: &[u8; 32]) -> Res<Vec<u8>> {
+        let id = CString::new(id).map_err(err)?;
+        let mut record = vec![0; 16384];
+        let mut n = 0usize;
+        status(unsafe {
+            mailane_enclave_wrap(
+                id.as_ptr(),
+                key.as_ptr(),
+                record.as_mut_ptr(),
+                record.len(),
+                &mut n,
+            )
+        })?;
+        if n == 0 || n > record.len() {
+            return Err("Invalid biometric record".into());
+        }
+        record.truncate(n);
+        Ok(record)
+    }
+    pub fn retrieve(id: &str, record: &[u8]) -> Res<Zeroizing<[u8; 32]>> {
+        if record.is_empty() || record.len() > 16384 {
+            return Err("Invalid biometric record".into());
+        }
+        let id = CString::new(id).map_err(err)?;
+        let mut key = Zeroizing::new([0; 32]);
+        status(unsafe {
+            mailane_enclave_unwrap(id.as_ptr(), record.as_ptr(), record.len(), key.as_mut_ptr())
+        })?;
+        Ok(key)
     }
     pub fn observe() {
         unsafe { mailane_lock_observe() }
@@ -531,6 +685,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn biometric_record_is_optional_and_password_disable_rotates_wrapping_key() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("credentials.vault");
+        let mut vault = Vault::new(path.clone());
+        let pw = "long test master password";
+        vault.create(pw).unwrap();
+        let key = vault.database_key().unwrap();
+        assert!(!vault.touch_enabled());
+        assert!(vault.begin_touch_enrollment("wrong password").is_err());
+        let mut f = read(&path).unwrap();
+        let before = unlock_file(&f, pw).unwrap();
+        f.biometric = Some(vec![1, 2, 3]);
+        write(&path, &f).unwrap();
+        assert!(vault.touch_enabled());
+        vault.lock();
+        vault.unlock(pw).unwrap();
+        assert!(vault.disable_touch("wrong password").is_err());
+        assert!(vault.touch_enabled());
+        vault.disable_touch(pw).unwrap();
+        assert!(!vault.touch_enabled());
+        let after = read(&path).unwrap();
+        assert!(after.id != f.id);
+        assert!(unseal(&before.key, &after.contents, &after.id, "credentials").is_err());
+        assert_eq!(&vault.database_key().unwrap()[..], &key[..]);
+        vault.lock();
+        let mut current = read(&path).unwrap();
+        current.biometric = Some(vec![1, 2, 3]);
+        write(&path, &current).unwrap();
+        let stale = VerifiedTouchUnlock {
+            file: f,
+            open: before,
+        };
+        assert!(vault.commit_touch_unlock(stale).is_err());
+        assert!(!vault.unlocked());
+        vault.unlock(pw).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn database_key_survives_lock_password_change_purge_and_credential_import() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         fs::create_dir(&dir).unwrap();
@@ -549,9 +743,14 @@ mod tests {
         let backup = dir.join("backup");
         assert!(v.export_portable(&profile.join("backup"), &[]).is_err());
         assert!(!profile.join("backup").exists());
+        let mut enrolled = read(&path).unwrap();
+        enrolled.biometric = Some(vec![1, 2, 3]);
+        write(&path, &enrolled).unwrap();
         v.export_portable(&backup, &[("old".into(), "identity".into())])
             .unwrap();
-        let exported = unlock_file(&read(&backup).unwrap(), pw).unwrap();
+        let portable = read(&backup).unwrap();
+        assert!(portable.biometric.is_none());
+        let exported = unlock_file(&portable, pw).unwrap();
         assert!(!exported.secrets.0.contains_key(DB_KEY));
         v.lock();
         assert!(v.database_key().is_err());
@@ -564,6 +763,7 @@ mod tests {
         assert_eq!(&v.database_key().unwrap()[..], &key[..]);
         write(&path, &original).unwrap();
         v.change_password(pw, "new long master password").unwrap();
+        assert!(!v.touch_enabled());
         v.restore_portable(&backup, pw, &[("new".into(), "identity".into())])
             .unwrap();
         assert_eq!(v.get("new").unwrap().as_str(), "secret-example");

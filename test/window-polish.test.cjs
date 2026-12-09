@@ -18,7 +18,7 @@ test('structure uses one accent; selection is stronger and focus remains visible
   const token=name=>theme.match(new RegExp(`--${name}:#([0-9a-f]{6})`))[1];
   const pane=i?'252528':'ffffff';
   assert.match(theme,/--line:var\(--structure\);--pane-border:var\(--structure\)/);
-  assert.equal(token('structure'),i?'4a4a50':'d7d7dc');
+  assert.equal(token('structure'),i?'303030':'d7d7dc');
   assert.equal(token('selected'),i?'3c3c40':'e2e2e6');
   assert.ok(contrast(token('keyboard-ring'),token('selected'))>=3);
   assert.ok(contrast(token('focus-ring'),pane)>=3);

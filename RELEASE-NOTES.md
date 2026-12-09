@@ -3,7 +3,7 @@
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
 - Universal application for Apple Silicon and Intel.
-- Password-protected Local Vault and SQLCipher-encrypted local mail, drafts and delivery recovery. No Mailane Keychain credential storage or Touch ID integration.
+- Password-protected Local Vault and SQLCipher-encrypted local mail, drafts and delivery recovery. Optional device-bound Touch ID unlocking where supported; no Keychain credential-storage mode.
 - Compact light and dark interfaces, conversation and normal views, configurable reading pane, keyboard navigation and customizable shortcuts.
 - Todo for messages requiring follow-up; custom folders visible in the sidebar with Manage Folders controls.
 - Rich text composition, signatures, local autosaved drafts, attachments and multilingual/RTL text.

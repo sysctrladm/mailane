@@ -56,7 +56,7 @@ No Rust, Node.js or other development tools are required to install and use the 
 
 - SQLCipher-encrypted local database for cached messages, account metadata, drafts and delivery recovery records.
 - A randomly generated database encryption secret and account passwords protected by the encrypted Local Vault.
-- Password-only unlocking with Argon2id and authenticated XChaCha20-Poly1305 vault encryption. No Mailane credential storage in macOS Keychain or biometric unlocking.
+- Master-password unlocking with Argon2id and authenticated XChaCha20-Poly1305 vault encryption. Optional Touch ID uses a device-bound Secure Enclave key; account passwords and the database key remain inside the Local Vault. No Keychain credential-storage mode.
 - Secure IMAP and SMTP connections using TLS; bounded network requests and message parsing.
 - Remote images blocked by default. Supported external images can be loaded individually with explicit consent and restricted HTTPS fetching.
 - Local diagnostic logs and optional manual report export. No telemetry or automatic log uploads.
@@ -69,7 +69,7 @@ Microsoft OAuth and other OAuth sign-in flows are not supported. Accounts that r
 
 ## Privacy and data storage
 
-Mailane's local mailbox database and its write-ahead log are encrypted at rest. The random database key is stored inside the password-encrypted Local Vault. Changing the master password preserves that key. Losing the password or vault file may make cached mail and drafts unrecoverable.
+Mailane's local mailbox database and its write-ahead log are encrypted at rest. The random database key is stored inside the password-encrypted Local Vault. Changing the master password preserves that key and disables biometric enrollment. Touch ID requires compatible hardware, enrolled fingerprints and support from macOS for the app signature; if unavailable or cancelled, use the master password. Enable it explicitly in Settings → Credential Vault. Disabling Touch ID rotates the vault wrapping key without changing the mailbox key. Old backups retain their original protection. Losing the password or vault file may make cached mail and drafts unrecoverable.
 
 Locking closes the encrypted mailbox connection, clears displayed mail and cancels authenticated network operations. Already exported files and notifications outside Mailane are not recalled. Encryption at rest does not protect against a compromised running Mac, readable process memory or files you explicitly export or download. Window preferences, the quit-confirmation setting and privacy-filtered logs are stored separately. FileVault is recommended for additional device-level protection.
 

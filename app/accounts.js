@@ -7,7 +7,14 @@ function removeAccountForm(a){
  const error=node('p','error');error.setAttribute('role','alert');c.append(error);
  const foot=node('div','account-footer modal-foot'),cancel=button('Cancel',null,settings,'outline'),remove=button('Remove Account',null,async()=>{remove.disabled=cancel.disabled=check.disabled=true;d.setAttribute('aria-busy','true');error.textContent='';try{if(check.checked&&a.credentialStorage==='vault'&&!await authoriseMailAccount(a.id)){remove.disabled=cancel.disabled=check.disabled=false;return;}accounts=await api.removeAccount(a.id,check.checked);if(accountId===a.id)await switchAccount(accounts[0]?.id);else render();settings();toast('Account Removed');}catch(e){error.textContent=e.message;remove.disabled=cancel.disabled=check.disabled=false;}finally{d.removeAttribute('aria-busy');}},'outline danger');foot.append(cancel,remove);$('modal-content').append(foot);
 }
-function field(form,name,label,value='',type='text'){const l=node('label','field',label),n=node(type==='textarea'?'textarea':'input');if(type!=='textarea')n.type=type;n.name=name;n.value=value;l.append(n);form.append(l);return n;}
+let passwordFieldId=0;
+function field(form,name,label,value='',type='text'){
+ const n=node(type==='textarea'?'textarea':'input');if(type!=='textarea')n.type=type;n.name=name;n.value=value;
+ if(type!=='password'){const l=node('label','field',label);l.append(n);form.append(l);return n;}
+ const group=node('div','field'),l=node('label','',label),wrap=node('div','vault-password-control');n.id='mailane-password-'+(++passwordFieldId);n.dataset.passwordField='true';l.htmlFor=n.id;
+ const eye=button('Show Password','eye',()=>{if(n.disabled)return;const reveal=n.type==='password';n.type=reveal?'text':'password';eye.replaceChildren(icon(reveal?'eyeOff':'eye'));const title=reveal?'Hide Password':'Show Password';eye.title=title;eye.setAttribute('aria-label',title);eye.setAttribute('aria-pressed',String(reveal));},'password-visibility',true);
+ eye.setAttribute('aria-pressed','false');wrap.append(n,eye);group.append(l,wrap);form.append(group);return n;
+}
 // The whole mailbox, not only network credentials, requires an unlocked vault.
 async function unlockMailVault(){
  if(!api?.vault||isDemo())return true;
@@ -37,7 +44,7 @@ function accountForm(a){
  d.oncancel=e=>{if(d.getAttribute('aria-busy')==='true')e.preventDefault();else pw.value='';};
  f.onsubmit=async e=>{
   e.preventDefault();if(save.disabled)return;if(!api){feedback.hidden=false;err.textContent='Account connections require the packaged macOS app.';return;}
-  const input=Object.fromEntries(new FormData(f));input.credentialStorage='vault';input.smtpSecure=sc.checked;if(a)input.id=a.id;
+  const input=Object.fromEntries(new FormData(f));if(pw.type==='text')pw.parentElement.querySelector('.password-visibility').click();input.credentialStorage='vault';input.smtpSecure=sc.checked;if(a)input.id=a.id;
   const controls=[...f.elements,save,cancel];for(const control of controls)control.disabled=true;
   feedback.hidden=false;d.setAttribute('aria-busy','true');err.textContent='';let timer,result;
   try{if(!vaultState.unlocked)throw Error('Unlock Mailane first.');

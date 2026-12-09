@@ -403,6 +403,10 @@ impl Store {
         } else {
             self.vault.unlock(password)?;
         }
+        self.open_unlocked_storage()
+    }
+    fn open_unlocked_storage(&mut self) -> Res<()> {
+        let path = self.dir.join("mailane.sqlite3");
         let opened = (|| -> Res<(rusqlite::Connection, Data)> {
             let key = self.vault.database_key()?;
             let mut db = database::open(&path, &key, !self.vault.database_ready())?;
@@ -460,8 +464,8 @@ impl Store {
         self.network.cancel_all();
         if self.db.take().is_some() {
             self.lock_notice = true;
-            self.generation = self.generation.wrapping_add(1);
         }
+        self.generation = self.generation.wrapping_add(1);
         self.vault.lock();
         self.data = Data::default();
     }
@@ -1209,7 +1213,7 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
     result
 }
 fn vault_status(s: &Store) -> Value {
-    json!({"exists":s.vault.exists(),"unlocked":s.db.is_some() && s.vault.unlocked(),"confirmQuit":s.confirm_quit,"orphanCount":s.vault.orphan_count(&s.data.accounts.iter().map(|a|a.id.clone()).collect::<Vec<_>>()),"accounts":s.data.accounts})
+    json!({"exists":s.vault.exists(),"unlocked":s.db.is_some() && s.vault.unlocked(),"confirmQuit":s.confirm_quit,"touchEnabled":s.vault.touch_enabled(),"touchAvailable":vault::native::availability()==0,"orphanCount":s.vault.orphan_count(&s.data.accounts.iter().map(|a|a.id.clone()).collect::<Vec<_>>()),"accounts":s.data.accounts})
 }
 fn start_vault_monitor(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
@@ -1246,6 +1250,37 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
         };
         let password = take(&mut data, "password");
         let new_password = take(&mut data, "newPassword");
+        // Authenticate outside the store mutex. A screen lock, explicit lock,
+        // password change or another unlock must invalidate the result.
+        let touch_unlock = if op == "unlockTouch" {
+            if backend.smoke {
+                return Err("Touch ID unavailable during smoke test".into());
+            }
+            let (generation, pending) = {
+                let mut s = backend.store.lock().map_err(err)?;
+                s.enforce_vault_lock();
+                if s.db.is_some() {
+                    return Err("Mailbox is already unlocked".into());
+                }
+                (s.generation, s.vault.begin_touch_unlock()?)
+            };
+            Some((generation, pending.authenticate()?))
+        } else {
+            None
+        };
+        let touch_enrollment = if op == "enableTouch" {
+            if backend.smoke {
+                return Err("Touch ID unavailable during smoke test".into());
+            }
+            let (generation, pending) = {
+                let mut s = backend.store.lock().map_err(err)?;
+                let generation = s.unlocked_generation()?;
+                (generation, s.vault.begin_touch_enrollment(&password)?)
+            };
+            Some((generation, pending.authenticate()?))
+        } else {
+            None
+        };
         let dialog_generation = if matches!(op.as_str(), "export" | "import") {
             if backend.smoke {
                 return Err("Unavailable during smoke test".into());
@@ -1277,12 +1312,33 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
         if let Some(generation) = dialog_generation {
             s.require_generation(generation)?;
         }
-        if !matches!(op.as_str(), "status" | "create" | "unlock" | "lock") {
+        if !matches!(
+            op.as_str(),
+            "status" | "create" | "unlock" | "unlockTouch" | "lock"
+        ) {
             s.require_unlocked()?;
         }
         match op.as_str() {
             "status" => (),
             "create" | "unlock" => s.unlock_storage(&password, op == "create")?,
+            "unlockTouch" => {
+                let (generation, verified) = touch_unlock.ok_or("Touch ID result missing")?;
+                if s.generation != generation || s.db.is_some() {
+                    return Err("Mailbox session changed; try again".into());
+                }
+                s.vault.commit_touch_unlock(verified)?;
+                s.open_unlocked_storage()?;
+            }
+            "enableTouch" => {
+                let (generation, verified) = touch_enrollment.ok_or("Touch ID result missing")?;
+                s.require_generation(generation)?;
+                s.vault.commit_touch_enrollment(verified)?;
+            }
+            "disableTouch" => {
+                s.network.cancel_all();
+                s.vault.disable_touch(&password)?;
+                s.generation = s.generation.wrapping_add(1);
+            }
             "lock" => s.lock_storage(),
             "changePassword" => {
                 s.network.cancel_all();

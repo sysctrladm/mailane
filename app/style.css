@@ -101,7 +101,7 @@ button,.field input,.field select,.setting select{min-height:36px;border-radius:
 
 /* Mailane 0.2.6: offline, script-specific typography and Tiptap toolbar. */
 @font-face{font-family:'Vazirmatn';src:url('vendor/vazirmatn-arabic.woff2') format('woff2');font-style:normal;font-weight:100 900;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+0870-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200D}
-.rich-editor,.rich-mail,.bodytext.bidi-text,.signature-content,.forward-quote,.subject[dir],.preview[dir],.message-title[dir],.field input[dir]:not([type="password"]){font-family:'Vazirmatn',-apple-system,BlinkMacSystemFont,'Geeza Pro',Tahoma,Arial,sans-serif;letter-spacing:normal}
+.rich-editor,.rich-mail,.bodytext.bidi-text,.signature-content,.forward-quote,.subject[dir],.preview[dir],.message-title[dir],.field input[dir]:not([type="password"]):not([data-password-field]){font-family:'Vazirmatn',-apple-system,BlinkMacSystemFont,'Geeza Pro',Tahoma,Arial,sans-serif;letter-spacing:normal}
 .rich-wrap{border-radius:11px;overflow:hidden;background:var(--card);isolation:isolate}
 .format-bar{padding:8px;gap:4px 5px;align-items:center;background:var(--bg);border-bottom:1px solid var(--line)}
 .format-group{display:flex;gap:2px;align-items:center;flex-wrap:wrap;padding:1px 6px 1px 0;border-right:1px solid var(--line);min-width:0}
@@ -302,12 +302,6 @@ input[type="password"]{font-family:-apple-system,BlinkMacSystemFont,system-ui,sa
 #sidebar .sync-status{margin-top:0;margin-bottom:0;padding:0 5px}
 /* Fixed-size Settings; the viewport max dimensions still protect smaller windows. */
 #modal.settings-dialog{resize:none}
-/* Inline Touch ID action: real password input, independent keyboard-accessible button. */
-.vault-password-control{position:relative;min-width:0}
-.vault-password-control input[type="password"]{display:block;width:100%;padding-right:45px}
-.account-vault-dialog .vault-touch-inline{position:absolute;top:3px;right:3px;bottom:3px;width:35px;height:auto;min-height:0;padding:0;border-radius:5px;color:var(--soft)}
-.vault-touch-inline::before{content:'';position:absolute;left:0;top:5px;bottom:5px;width:1px;background:var(--line)}
-.vault-touch-inline svg{width:21px;height:21px;stroke-width:1.6}
 /* Mail history controls are separate from selectable message rows. */
 .message-page-controls{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:12px;border-top:1px solid var(--line);}
 
@@ -381,7 +375,7 @@ body.reader-bottom .narrow-back{display:none}
 
 /* Shared neutral selection tokens, not semantic status or text-selection colors. */
 :root{--selected:#e2e2e6;--hover:#f3f3f5;--structure:#d7d7dc;--line:var(--structure);--pane-border:var(--structure);--divider-grip:#929297;--divider-active:#626269;--focus-ring:#929297;--keyboard-ring:#77777c;--accent:var(--focus-ring)}
-html[data-theme=dark]{--bg:#19191b;--selected:#3c3c40;--hover:#29292c;--structure:#4a4a50;--line:var(--structure);--pane-border:var(--structure);--divider-grip:#77777c;--divider-active:#94949d;--focus-ring:#77777c;--keyboard-ring:#94949d;--accent:var(--focus-ring);--muted:#b0b0b8;--soft:#c5c5ce}
+html[data-theme=dark]{--bg:#19191b;--selected:#3c3c40;--hover:#29292c;--structure:#303030;--line:var(--structure);--pane-border:var(--structure);--divider-grip:#77777c;--divider-active:#94949d;--focus-ring:#77777c;--keyboard-ring:#94949d;--accent:var(--focus-ring);--muted:#b0b0b8;--soft:#c5c5ce}
 html[data-theme=dark] #workspace{--card:#252528}
 html[data-theme=dark] #reader{--card:#222225}
 #rail,.titlebar,#workspace,#reader,.settings-nav{border-color:var(--pane-border)}
@@ -404,8 +398,6 @@ button.outline:focus-visible,button.primary:focus-visible,.rail-button:focus-vis
 button.primary:focus-visible{text-decoration:underline;text-underline-offset:3px}
 #modal input[type=checkbox]:focus-visible{outline:none;border-color:var(--keyboard-ring)}
 #modal input[type=checkbox]:focus-visible::before{background:var(--keyboard-ring)}
-.account-vault-dialog .vault-password-control input:focus{border-color:var(--focus-ring);outline:none;box-shadow:none}
-.account-vault-dialog .vault-touch-inline:focus-visible{outline:none;background:var(--selected);color:var(--ink)}
 /* Arrow navigation selects the message; no focus rectangle. Tab entry remains distinct. */
 .message:focus,.message:focus-visible{outline:none;box-shadow:none}
 html[data-input-mode=keyboard] .message:focus .sender{text-decoration:underline;text-underline-offset:3px}
@@ -444,8 +436,21 @@ html[data-input-mode=pointer] .message:focus .sender,html[data-input-mode=arrow]
 .todo-action.marked{background:var(--ink);color:var(--card)}
 .todo-action.marked:hover{background:var(--ink);color:var(--card)}
 
-/* A password-only startup screen; no mailbox content is rendered while locked. */
+/* A password-protected startup screen; no mailbox content is rendered while locked. */
 #vault-gate{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:100;padding:24px;overflow:auto}
 .vault-gate-card{width:min(360px,100%);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px;display:grid;gap:14px;text-align:center}
 .vault-gate-card>svg{width:34px;height:34px;justify-self:center}.vault-gate-card h1{font-size:20px;margin:0}.vault-gate-card p{margin:0}.vault-gate-card .vault-form{text-align:left;display:grid;gap:12px}.vault-gate-card .primary{width:100%}.vault-gate-card .error{color:var(--danger,#a54646)}
 .quit-dialog{width:min(380px,calc(100vw - 32px));padding:0;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink)}.quit-dialog .modal-body{padding:18px}.quit-dialog .modal-foot{justify-content:flex-end}
+
+/* Shared password fields: a single outer focus border and inline actions. */
+.vault-form .field{margin:0;min-width:0;gap:6px}
+.vault-form{gap:16px}
+.vault-gate-card .vault-form{gap:16px}
+.vault-password-control{display:flex;align-items:center;min-width:0;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg);height:36px;gap:0;overflow:hidden}
+.vault-password-control:focus-within{border-color:var(--focus-ring)}
+.field .vault-password-control input[data-password-field],.field .vault-password-control input[data-password-field]:focus{flex:1;min-width:0;width:0;height:100%;min-height:0;padding:0 10px;border:0;border-radius:0;outline:none;box-shadow:none;background:transparent;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;direction:ltr;text-align:left;letter-spacing:normal}
+.vault-password-control button.icon-only{position:relative;flex:0 0 34px;width:34px;height:32px;min-height:0;padding:0;border:0;border-radius:5px;color:var(--soft);background:transparent;outline:none;box-shadow:none}
+.vault-password-control button.icon-only:hover,.vault-password-control button.icon-only:focus-visible{background:var(--selected);color:var(--ink)}
+.vault-password-control .vault-touch-inline.icon-only{flex-basis:40px;width:40px;margin-left:2px}
+.vault-touch-inline::before{content:'';position:absolute;left:0;top:5px;bottom:5px;width:1px;background:var(--line)}
+.vault-touch-inline svg{width:21px;height:21px;stroke-width:1.6}

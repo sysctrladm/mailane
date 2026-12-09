@@ -13,6 +13,8 @@
   assert((await api.vault('status')).exists===false,'Unexpected existing vault');
   let blocked=false;try{await api.state();}catch{blocked=true;}assert(blocked,'Mailbox state available before unlock');
   const gateForm=document.querySelector('#vault-gate form');assert(gateForm,'Master password setup missing');
+  assert(gateForm.querySelectorAll('.password-visibility').length===2&&!gateForm.querySelector('.vault-touch-inline'),'Fresh password setup controls incorrect');
+  const eye=gateForm.querySelector('.password-visibility');eye.click();assert(gateForm.elements.masterPassword.type==='text'&&gateForm.elements.confirmPassword.type==='password','Password visibility must be independent');eye.click();assert(gateForm.elements.masterPassword.type==='password','Password was not hidden again');
   gateForm.elements.masterPassword.value=smokePassword;gateForm.elements.confirmPassword.value=smokePassword;gateForm.requestSubmit();
   for(let i=0;i<100&&document.body.classList.contains('starting');i++)await wait(100);
   assert(!document.body.classList.contains('starting'),'Vault setup did not unlock mailbox');
@@ -24,8 +26,8 @@
   click('#welcome button');assert(document.querySelector('input[name="email"]'),'Account form not opened');
   for(const name of ['imapHost','smtpHost','username','email','password']){const input=document.querySelector(`input[name="${name}"]`);assert(input.getAttribute('autocorrect')==='off'&&input.getAttribute('autocapitalize')==='none'&&!input.spellcheck,'Technical input correction enabled: '+name);}
   assert(document.querySelector('button[form="mail-account-form"]').textContent==='Test and Save','Wrong save label');
-  assert(document.querySelector('input[name="password"]').parentElement.textContent==='Password','Wrong password label');
-  const passwordInput=document.querySelector('input[name="password"]');passwordInput.focus();assert(getComputedStyle(passwordInput).outlineStyle==='none'&&getComputedStyle(passwordInput).borderTopWidth==='1px'&&getComputedStyle(passwordInput).boxShadow==='none','Password field has multiple focus borders');
+  assert(document.querySelector('input[name="password"]').labels[0]?.textContent==='Password','Wrong password label');
+  const passwordInput=document.querySelector('input[name="password"]');passwordInput.focus();assert(getComputedStyle(passwordInput).outlineStyle==='none'&&getComputedStyle(passwordInput).borderTopWidth==='0px'&&getComputedStyle(passwordInput.parentElement).borderTopWidth==='1px'&&getComputedStyle(passwordInput).boxShadow==='none','Password field has multiple focus borders');
   assert(getComputedStyle(document.querySelector('#modal')).overflowY==='hidden','Modal shell scrolls');
   assert(getComputedStyle(document.querySelector('input[name="smtpSecure"]')).appearance==='none','TLS switch is not styled');
   assert(!document.querySelector('.account-storage-setting'),'Legacy storage selector remains');
@@ -43,7 +45,7 @@
   assert(!(await api.vault('lock')).unlocked,'Vault did not lock');blocked=false;try{await api.state();}catch{blocked=true;}assert(blocked,'Locked mailbox leaked state');
   blocked=false;try{await api.vault('unlock',{password:'incorrect password'});}catch{blocked=true;}assert(blocked,'Wrong password unlocked vault');
   vaultState=await api.vault('unlock',{password:smokePassword});assert(vaultState.unlocked,'Password unlock failed');
-  settings('General');assert(document.querySelector('[aria-label="Confirm Before Quitting"]'),'Quit preference missing');document.querySelector('#modal').close();
+  settings();assert(document.querySelector('.settings-tab.active').textContent==='General','Settings default is not General');assert(document.querySelector('[aria-label="Confirm Before Quitting"]'),'Quit preference missing');document.querySelector('#modal').close();
   await requestQuit();assert(document.querySelector('.quit-dialog[open]'),'Quit confirmation missing');click('.quit-dialog [aria-label="Cancel"]');assert(!document.querySelector('.quit-dialog'),'Quit dialog did not cancel');
   // In-memory fixtures are enabled only in the native --smoke-test run; no real mail access.
   stage='connected mailbox and settings';
@@ -93,6 +95,7 @@
   const originalTheme=prefs.theme;
   for(const [mode,expected] of [['light','rgb(226, 226, 230)'],['dark','rgb(60, 60, 64)']]){
    await setPref({theme:mode,reader_position:'right',list_width:320,list_height:230});
+   assert(getComputedStyle(document.documentElement).getPropertyValue('--structure').trim()===(mode==='dark'?'#303030':'#d7d7dc'),'Wrong structural accent');
    document.querySelectorAll('.message')[0].click();
    const message=document.querySelector('.message.selected'),folderButton=document.querySelector('.folder-button.active'),filter=document.querySelector('.mail-filter button.active');
    const selectedRow=message.closest('.message-row')||message;
@@ -133,7 +136,7 @@
   const listHandle=document.querySelector('.resize-handle[data-target=workspace]');assert(listHandle,'Message list resize handle missing');
   listHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
   assert(Math.abs(document.querySelector('#sidebar').getBoundingClientRect().width-sideBefore)<1,'Resizing the list changed the sidebar');await setPref({list_width:null});
-  settings();click('.account-buttons button[aria-label="Remove"]');assert(document.querySelector('.credential-cleanup input').checked,'Credential cleanup not selected by default');click('.modal-foot button[aria-label="Cancel"]');
+  settings('Mail Accounts');click('.account-buttons button[aria-label="Remove"]');assert(document.querySelector('.credential-cleanup input').checked,'Credential cleanup not selected by default');click('.modal-foot button[aria-label="Cancel"]');
   stage='custom shortcut recording';click('.settings-tab[aria-label="Keyboard Shortcuts"]');assert(!document.querySelector('.shortcut-search'),'Shortcut search still present');const first=document.querySelector('.shortcut-key');first.click();const record=document.querySelector('.shortcut-record');record.dispatchEvent(new KeyboardEvent('keydown',{key:'n',code:'KeyN',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));for(let i=0;i<30&&document.querySelector('.shortcut-record');i++)await wait(100);assert((await window.mailAPI.state()).prefs.shortcuts.compose==='Meta+Shift+KeyN','Shortcut did not persist');await setPref({shortcuts:{}});document.querySelector('#modal').close();
   click('.account-trigger');assert(!document.querySelector('.account-menu').hidden,'Account menu failed');assert(document.querySelectorAll('.account-option').length===2,'Account switch options missing');assert(document.querySelectorAll('.account-option.current-account[aria-current="true"]').length===1&&document.querySelector('.account-active-label')?.textContent==='Active','Active account styling missing');assert(!document.querySelector('.account-option>svg'),'Unexpected account tick icon');click('.account-menu .account-add');assert(document.querySelector('input[name="email"]'),'Add Account missing');document.querySelector('#modal').close();
   click('.sidebar-toggle');assert(document.querySelector('#sidebar').hidden,'Sidebar failed to hide');click('.sidebar-toggle');assert(!document.querySelector('#sidebar').hidden,'Sidebar failed to show');
