@@ -374,7 +374,7 @@ body.reader-bottom .narrow-back{display:none}
 
 /* Shared neutral selection tokens, not semantic status or text-selection colors. */
 :root{--selected:#ededef;--hover:#f3f3f5;--pane-border:#dcdce0;--divider-grip:#9a9aa0;--divider-active:#626269;--focus-ring:#55555d}
-html[data-theme=dark]{--bg:#19191b;--selected:#303034;--hover:#29292c;--pane-border:#48484d;--divider-grip:#74747b;--divider-active:#bdbdc4;--focus-ring:#bdbdc4}
+html[data-theme=dark]{--bg:#19191b;--selected:#303034;--hover:#29292c;--pane-border:#6f6f77;--divider-grip:#94949d;--divider-active:#d2d2d8;--focus-ring:#d2d2d8;--line:#494950;--muted:#b0b0b8;--soft:#c5c5ce}
 html[data-theme=dark] #workspace{--card:#252528}
 html[data-theme=dark] #reader{--card:#222225}
 #rail,.titlebar,#workspace,#reader,.settings-nav{border-color:var(--pane-border)}

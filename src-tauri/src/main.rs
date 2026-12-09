@@ -6,6 +6,7 @@ mod mail;
 mod storage;
 mod sync;
 mod vault;
+mod window_size;
 use security_framework::passwords::{
     delete_generic_password, generic_password, set_generic_password, set_generic_password_options,
     PasswordOptions,
@@ -1560,6 +1561,11 @@ fn main() {
                 sync_active: Mutex::new(HashSet::new()),
             });
             if !smoke {
+                if let Some(window) = app.get_webview_window("main") {
+                    let geometry = window_size::WindowSize::load(dir.join("window-size.json"));
+                    geometry.restore(&window);
+                    app.manage(Mutex::new(geometry));
+                }
                 let handle = app.handle().clone();
                 let click_handle = handle.clone();
                 app.notification()
@@ -1583,6 +1589,15 @@ fn main() {
             }
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            let force = matches!(event, tauri::WindowEvent::CloseRequested { .. });
+            if force || matches!(event, tauri::WindowEvent::Resized(_)) {
+                window_size::remember(window.app_handle(), force);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             vault_request,
             diagnostics_request,
@@ -1593,8 +1608,13 @@ fn main() {
             smoke_mode,
             smoke_finish
         ])
-        .run(tauri::generate_context!())
-        .expect("Could not start Mailane");
+        .build(tauri::generate_context!())
+        .expect("Could not start Mailane")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+                window_size::remember(app, true);
+            }
+        });
 }
 #[cfg(test)]
 mod tests {
