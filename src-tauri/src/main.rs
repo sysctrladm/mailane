@@ -1186,7 +1186,9 @@ fn submit_with_sent_copy(
     } else {
         None
     };
-    Ok(json!({"accepted":accepted,"rejected":[],"sentCopyPending":recorded && copy.is_none(),"deliveryRecorded":recorded,"sentCacheRefreshed":copy.unwrap_or(false)}))
+    Ok(
+        json!({"accepted":accepted,"rejected":[],"sentCopyPending":recorded && copy.is_none(),"deliveryRecorded":recorded,"sentCacheRefreshed":copy.unwrap_or(false)}),
+    )
 }
 
 #[tauri::command]
