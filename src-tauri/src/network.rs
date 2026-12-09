@@ -281,9 +281,12 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async {
-            assert!(tokio::time::timeout(Duration::from_millis(20), cancelled(Some(operation.clone())))
-                .await
-                .is_err());
+            assert!(tokio::time::timeout(
+                Duration::from_millis(20),
+                cancelled(Some(operation.clone()))
+            )
+            .await
+            .is_err());
             registry.cancel_vault();
             tokio::time::timeout(Duration::from_secs(1), cancelled(Some(operation)))
                 .await

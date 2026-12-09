@@ -41,7 +41,9 @@ fn public_v4(ip: Ipv4Addr) -> bool {
 
 fn target(raw: &str) -> Res<(Url, String)> {
     if raw.len() > 4096
-        || raw.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+        || raw
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
         || !raw.starts_with("https://")
     {
         return Err("Only public HTTPS image URLs are supported".into());
@@ -55,9 +57,17 @@ fn target(raw: &str) -> Res<(Url, String)> {
         || url.fragment().is_some()
         || host.ends_with('.')
         || !host.contains('.')
-        || [".localhost", ".local", ".internal", ".home.arpa", ".onion", ".test", ".invalid"]
-            .iter()
-            .any(|suffix| host.ends_with(*suffix))
+        || [
+            ".localhost",
+            ".local",
+            ".internal",
+            ".home.arpa",
+            ".onion",
+            ".test",
+            ".invalid",
+        ]
+        .iter()
+        .any(|suffix| host.ends_with(*suffix))
     {
         return Err("Only public HTTPS image URLs are supported".into());
     }
@@ -121,8 +131,11 @@ fn png_ok(bytes: &[u8]) -> bool {
         }
         // Reject compressed text, ICC profiles, animation, unknown extensions,
         // and duplicate IHDR. Only essential static-image chunks are accepted.
-        if ![b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND", b"sRGB", b"gAMA", b"cHRM", b"pHYs"]
-            .iter().any(|allowed| kind == allowed.as_slice())
+        if ![
+            b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND", b"sRGB", b"gAMA", b"cHRM", b"pHYs",
+        ]
+        .iter()
+        .any(|allowed| kind == allowed.as_slice())
             || (kind == b"IHDR" && pos != 8)
         {
             return false;
@@ -179,8 +192,12 @@ fn jpeg_ok(bytes: &[u8]) -> bool {
             }
             // Huffman/quantization/restart tables; only thumbnail-free JFIF metadata.
             0xc4 | 0xdb | 0xdd => (),
-            0xe0 if len == 16 && bytes.get(pos + 2..pos + 7) == Some(b"JFIF\0".as_slice())
-                && bytes.get(pos + 14..pos + 16) == Some(b"\0\0".as_slice()) => (),
+            0xe0 if len == 16
+                && bytes.get(pos + 2..pos + 7) == Some(b"JFIF\0".as_slice())
+                && bytes.get(pos + 14..pos + 16) == Some(b"\0\0".as_slice()) =>
+            {
+                ()
+            }
             0xda if frame => {
                 // Entropy data may contain only byte stuffing or restart
                 // markers until the terminal EOI. No second SOF or scan.
@@ -211,13 +228,19 @@ fn jpeg_ok(bytes: &[u8]) -> bool {
 
 pub(crate) fn fetch(raw: &str) -> Res<Value> {
     let (url, host) = target(raw)?;
-    if ACTIVE.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+    if ACTIVE
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
         return Err("Another external image is loading. Try again shortly.".into());
     }
     let _slot = Slot;
     // System DNS itself is not interruptible; one worker is allowed at a time.
-    let addresses = pinned_addresses((host.as_str(), 443).to_socket_addrs()
-        .map_err(|_| "Image hostname resolution failed".to_string())?)?;
+    let addresses = pinned_addresses(
+        (host.as_str(), 443)
+            .to_socket_addrs()
+            .map_err(|_| "Image hostname resolution failed".to_string())?,
+    )?;
     let client = Client::builder()
         .tls_backend_native()
         .tls_version_min(reqwest::tls::Version::TLS_1_2)
@@ -236,27 +259,48 @@ pub(crate) fn fetch(raw: &str) -> Res<Value> {
         .http1_only()
         .build()
         .map_err(|_| "External image client unavailable".to_string())?;
-    let response = client.get(url)
+    let response = client
+        .get(url)
         .header(header::ACCEPT, "image/png, image/jpeg")
         .header(header::ACCEPT_ENCODING, "identity")
-        .send().map_err(|_| "External image request failed".to_string())?;
+        .send()
+        .map_err(|_| "External image request failed".to_string())?;
     if response.status() != reqwest::StatusCode::OK
-        || response.remote_addr().is_none_or(|addr| !addresses.contains(&addr))
-        || response.content_length().is_some_and(|n| n > MAX_BYTES as u64)
+        || response
+            .remote_addr()
+            .is_none_or(|addr| !addresses.contains(&addr))
+        || response
+            .content_length()
+            .is_some_and(|n| n > MAX_BYTES as u64)
         || response.headers().contains_key(header::CONTENT_ENCODING)
     {
         return Err("External image response refused".into());
     }
-    let mime = response.headers().get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok()).unwrap_or("")
-        .split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let mime = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     if !matches!(mime.as_str(), "image/png" | "image/jpeg") {
         return Err("Only static PNG and baseline JPEG external images are supported".into());
     }
     let mut bytes = Vec::new();
-    response.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)
+    response
+        .take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
         .map_err(|_| "External image download failed".to_string())?;
-    if bytes.len() > MAX_BYTES || !(if mime == "image/png" { png_ok(&bytes) } else { jpeg_ok(&bytes) }) {
+    if bytes.len() > MAX_BYTES
+        || !(if mime == "image/png" {
+            png_ok(&bytes)
+        } else {
+            jpeg_ok(&bytes)
+        })
+    {
         return Err("External image is too large, animated, or invalid".into());
     }
     Ok(json!({"mime":mime,"data":STANDARD.encode(bytes)}))
@@ -268,11 +312,35 @@ mod tests {
 
     #[test]
     fn targets_and_addresses_fail_closed() {
-        for url in ["http://example.org/a.png", "https://127.0.0.1/a.png", "https://[::1]/a.png", "https://name:pw@example.org/a", "https://example.org:8443/a", "https://host.local/a", "https://localhost/a", "https://example.org./a", "https://example.org/a#token"] {
+        for url in [
+            "http://example.org/a.png",
+            "https://127.0.0.1/a.png",
+            "https://[::1]/a.png",
+            "https://name:pw@example.org/a",
+            "https://example.org:8443/a",
+            "https://host.local/a",
+            "https://localhost/a",
+            "https://example.org./a",
+            "https://example.org/a#token",
+        ] {
             assert!(target(url).is_err(), "{url}");
         }
         assert!(target("https://images.example.org/a.png?token=123").is_ok());
-        for ip in ["0.0.0.0", "10.1.1.1", "127.0.0.1", "169.254.169.254", "172.16.0.1", "192.168.1.1", "192.0.2.1", "100.64.0.1", "198.18.0.1", "198.51.100.1", "203.0.113.1", "224.0.0.1", "255.255.255.255"] {
+        for ip in [
+            "0.0.0.0",
+            "10.1.1.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "192.168.1.1",
+            "192.0.2.1",
+            "100.64.0.1",
+            "198.18.0.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "224.0.0.1",
+            "255.255.255.255",
+        ] {
             assert!(!public_v4(ip.parse().unwrap()), "{ip}");
         }
         let public: SocketAddr = "8.8.8.8:443".parse().unwrap();
@@ -284,25 +352,29 @@ mod tests {
 
     #[test]
     fn static_raster_samples_are_accepted() {
-        let sample = STANDARD.decode(concat!(
-            "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGOMymtiYGBgYmBg",
-            "YGBgAAAPegFOqSANSwAAAABJRU5ErkJggg==",
-        )).unwrap();
+        let sample = STANDARD
+            .decode(concat!(
+                "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGOMymtiYGBgYmBg",
+                "YGBgAAAPegFOqSANSwAAAABJRU5ErkJggg==",
+            ))
+            .unwrap();
         assert!(png_ok(&sample));
-        let sample = STANDARD.decode(concat!(
-            "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRof",
-            "Hh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwh",
-            "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAAR",
-            "CAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAA",
-            "AgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkK",
-            "FhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWG",
-            "h4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl",
-            "5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREA",
-            "AgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYk",
-            "NOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOE",
-            "hYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk",
-            "5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDJooorsOQ//9k=",
-        )).unwrap();
+        let sample = STANDARD
+            .decode(concat!(
+                "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRof",
+                "Hh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwh",
+                "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAAR",
+                "CAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAA",
+                "AgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkK",
+                "FhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWG",
+                "h4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl",
+                "5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREA",
+                "AgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYk",
+                "NOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOE",
+                "hYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk",
+                "5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDJooorsOQ//9k=",
+            ))
+            .unwrap();
         assert!(jpeg_ok(&sample));
     }
 
@@ -314,6 +386,8 @@ mod tests {
         assert!(!dimensions_ok(u32::MAX, u32::MAX));
         assert!(!png_ok(b"\x89PNG\r\n\x1a\n"));
         assert!(!jpeg_ok(b"\xff\xd8\xff\xd9"));
-        assert!(!jpeg_ok(b"\xff\xd8\xff\xc0\x00\x08\x08\xff\xff\xff\xff\x01\xff\xd9"));
+        assert!(!jpeg_ok(
+            b"\xff\xd8\xff\xc0\x00\x08\x08\xff\xff\xff\xff\x01\xff\xd9"
+        ));
     }
 }
