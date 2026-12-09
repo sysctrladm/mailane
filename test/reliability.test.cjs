@@ -1,15 +1,16 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const {mailLinkURL,remoteImageURL}=require('../app/rich.js');
+const {mailLinkURL}=require('../app/rich.js');
 test('mail links reject unsafe schemes, user-info, hidden controls and empty mailto addresses',()=>{
  assert.equal(mailLinkURL('https://example.com/path'),'https://example.com/path');
  assert.equal(mailLinkURL('mailto:person@example.com'),'mailto:person@example.com');
  for(const value of ['javascript:alert(1)','file:///tmp/x','//example.com','https://user:pass@example.com','https://example.com/\n','https://example.com/\u202eexe','mailto:',' https://example.com'])assert.equal(mailLinkURL(value),null,value);
 });
-test('remote images accept only HTTPS DNS names on default port',()=>{
- assert.equal(remoteImageURL('https://images.example.com/photo.png'),'https://images.example.com/photo.png');
- assert.equal(remoteImageURL('https://images.example.com:443/photo.png'),'https://images.example.com/photo.png');
- for(const url of ['http://images.example.com/x','https://user:pass@example.com/x','https://example.com:8443/x','https://127.0.0.1/x','https://2130706433/x','https://0x7f000001/x','https://[::1]/x','https://100.64.0.1/x','https://192.168.1.1/x','https://8.8.8.8/x','https://foo.local/x','https://foo.internal/x','https://foo.home.arpa/x','https://foo.localhost/x','https://example.com./x','file:///tmp/x','https://printer/x'])assert.equal(remoteImageURL(url),null,url);
+test('external images are blocked even after embedded-image permission, with a matching CSP',()=>{
+ const ui=fs.readFileSync('app/ui.js','utf8');const config=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8'));
+ assert.match(config.app.security.csp,/(?:^|; )img-src 'self' data:;/);
+ const gate=ui.indexOf("if(!rasterData.test(url)&&!url.startsWith('cid:'))"),permission=ui.indexOf("if(!permission)return node('span','blocked-image'");assert.ok(gate>=0&&permission>gate);
+ assert.doesNotMatch(ui,/remoteImageURL|imageNode\(remote,/);
 });
 test('conversation retains freshly loaded body and current list flags',()=>{
  const row={uid:1,body:'old',unread:false,star:true};

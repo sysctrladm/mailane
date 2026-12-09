@@ -87,6 +87,23 @@
   document.querySelectorAll('.message')[0].click();arrow('ArrowDown');assert(selected?.uid===rows[1].uid,'Unread navigation skipped after row removal');
   arrow('ArrowDown');assert(selected?.uid===rows[2].uid,'Unread navigation did not advance');
   rows.forEach((m,i)=>m.unread=originalReadFlags[i]);selected=null;unreadOnly=false;folderStats.unread=rows.filter(m=>m.unread).length;render();
+  stage='unified selection and reset dimensions';
+  const originalTheme=prefs.theme;
+  for(const [mode,expected] of [['light','rgb(237, 237, 239)'],['dark','rgb(48, 48, 52)']]){
+   await setPref({theme:mode,reader_position:'right',list_width:320,list_height:230});
+   document.querySelectorAll('.message')[0].click();
+   const message=document.querySelector('.message.selected'),folderButton=document.querySelector('.folder-button.active'),filter=document.querySelector('.mail-filter button.active');
+   const selectedRow=message.closest('.message-row')||message;
+   assert([selectedRow,folderButton,filter].every(el=>el&&getComputedStyle(el).backgroundColor===expected),'Selection colors differ in '+mode);
+   assert(getComputedStyle(selectedRow).boxShadow==='none','Email selection stripe remains');
+   const handle=document.querySelector('.resize-handle[data-target=workspace]');assert(getComputedStyle(handle,'::after').content!== 'none','Divider grip missing');
+   settings('Appearance');assert(getComputedStyle(document.querySelector('.settings-tab.active')).backgroundColor===expected,'Settings selection color differs');
+   const reset=[...document.querySelectorAll('.setting')].filter(el=>el.querySelector('h3')?.textContent==='Message List Size');assert(reset.length===1&&reset[0].querySelector('button'),'Single size reset missing');
+   reset[0].querySelector('button').click();
+   let p;for(let i=0;i<30;i++){p=(await api.state()).prefs;if(p.list_width==null&&p.list_height==null)break;await wait(100);}
+   assert(p.list_width==null&&p.list_height==null&&p.reader_position==='right','Reset did not persist both dimensions or changed layout');$('modal').close();
+  }
+  await setPref({theme:originalTheme});selected=null;render();
   stage='connected mailbox and settings';
   assert(!document.querySelector('.account-trigger .account-unread'),'Toolbar count still present');assert(document.querySelector('.sync-status svg'),'Sync status icon missing');assert(Math.abs(document.querySelector('.rail-settings').getBoundingClientRect().bottom-document.querySelector('.sync-status').getBoundingClientRect().bottom)<1,'Navigation footer alignment differs');assert(document.querySelector('#count').textContent.includes('Unread'),'Folder unread count missing');
   assert(!document.querySelector('.resize-handle[data-target=sidebar]'),'Folder sidebar must not have a resize handle');
@@ -241,7 +258,11 @@
   stage='image privacy and preferences';
   selected={...selected,html:'<p>Safe</p><img src="https://images.example.invalid/blocked.png" onerror="throw new Error(1)"><script>throw new Error(2)</script>'};reader();
   assert(!document.querySelector('.rich-mail img')&&!document.querySelector('.rich-mail script'),'Remote or active HTML was inserted before consent');
-  assert(document.querySelector('button[aria-label="Show Images"]'),'Image permission missing');
+  assert(!document.querySelector('button[aria-label="Show Images"]'),'External images must not have a permission bypass');
+  selected={...selected,html:selected.html+'<img alt="Embedded" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">'};reader();
+  click('.rich-mail button[aria-label="Show Images"]');assert(document.querySelectorAll('.rich-mail img').length===1&&document.querySelector('.rich-mail img').src.startsWith('data:image/'),'Only embedded images may load after consent');
+  assert(document.querySelector('.rich-mail .blocked-image').textContent.includes('external image blocked'),'External image was not blocked after consent');
+  click('.rich-mail button[aria-label="Hide Images"]');assert(!document.querySelector('.rich-mail img'),'Embedded image permission was not revoked');
   await setPref({compact:true});assert(getComputedStyle(document.querySelector('.message .preview')).display==='none','Compact layout failed');
   const handle=document.querySelector('.resize-handle[data-target=workspace]');handle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));assert(prefs.list_width>0,'Pane resizing failed');
   click('#heading-actions button[aria-label="Hide Reading Pane"]');assert(document.querySelector('#reader').hidden,'Pane failed to hide');

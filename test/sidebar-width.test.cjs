@@ -26,6 +26,6 @@ test('only the message-list divider is interactive and resettable',()=>{
  assert.match(resize,/\[\['workspace','list_width'\]\]/);
  assert.doesNotMatch(resize,/sidebar_width|Resize Folder Sidebar/);
  assert.doesNotMatch(ui,/prefs\.sidebar_width/);
- assert.match(settings,/setting\('Message List Width'/);
+ assert.match(settings,/setting\('Message List Size'/);
  assert.doesNotMatch(settings,/sidebar_width/);
 });
