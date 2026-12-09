@@ -2357,7 +2357,6 @@ dependencies = [
  "rand_core 0.6.4",
  "reqwest",
  "rusqlite",
- "security-framework",
  "serde",
  "serde_json",
  "tauri",
