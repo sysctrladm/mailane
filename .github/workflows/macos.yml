@@ -148,8 +148,10 @@ jobs:
             echo '```' >> "$GITHUB_STEP_SUMMARY"
           done
       - name: Audit locked JavaScript dependencies
+        id: npm_audit
         run: npm audit --audit-level=high
       - name: Check Rust formatting (required)
+        if: ${{ !cancelled() && steps.npm_audit.outcome != 'skipped' }}
         id: rust_format
         run: |
           if ! cargo fmt --manifest-path src-tauri/Cargo.toml --check; then
@@ -165,16 +167,35 @@ jobs:
           path: ${{ runner.temp }}/rust-format.patch
           if-no-files-found: warn
       - name: Enforce strict Rust lint gate
+        if: ${{ !cancelled() && steps.rust_format.outcome != 'skipped' }}
+        id: rust_lint
         run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: npm run check
+        if: ${{ !cancelled() && steps.npm_audit.outcome != 'skipped' }}
+        id: js_syntax
       - run: npm test
+        if: ${{ !cancelled() && steps.npm_audit.outcome != 'skipped' }}
+        id: js_tests
         env:
           MAILANE_REQUIRE_EDITOR: "1"
       - name: Signing profile and installer layout tests
+        if: ${{ !cancelled() && steps.npm_audit.outcome != 'skipped' }}
+        id: python_tests
         run: python3 -B -m unittest discover -s test -p 'test_*.py'
       - name: Rust tests
+        if: ${{ !cancelled() && steps.rust_format.outcome != 'skipped' }}
+        id: rust_tests
         run: |
           cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Enforce all validation results before packaging
+        if: ${{ !cancelled() }}
+        env:
+          RESULTS: "${{ steps.npm_audit.outcome }} ${{ steps.rust_format.outcome }} ${{ steps.rust_lint.outcome }} ${{ steps.js_syntax.outcome }} ${{ steps.js_tests.outcome }} ${{ steps.python_tests.outcome }} ${{ steps.rust_tests.outcome }}"
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RESULTS" = 'success success success success success success success'
+          git diff --exit-code HEAD -- src-tauri/src src-tauri/Cargo.lock package-lock.json
       - name: Build universal native application
         run: |
           npx --no-install tauri build --target universal-apple-darwin --bundles app -- --locked

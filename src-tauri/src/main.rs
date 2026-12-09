@@ -312,6 +312,38 @@ fn same_endpoint(a: &Account, b: &Account) -> bool {
         && a.smtp_port == b.smtp_port
         && a.smtp_secure == b.smtp_secure
 }
+fn read_quit_confirmation(dir: &std::path::Path) -> bool {
+    let path = dir.join("confirm-quit");
+    let valid = std::fs::symlink_metadata(&path)
+        .is_ok_and(|m| m.is_file() && m.len() == 6);
+    !(valid && std::fs::read(path).is_ok_and(|bytes| bytes.as_slice() == b"false\n"))
+}
+fn cache_quit_confirmation(dir: &std::path::Path, confirm: bool) -> Res<()> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    if read_quit_confirmation(dir) == confirm {
+        return Ok(());
+    }
+    let path = dir.join("confirm-quit");
+    let tmp = dir.join(format!(".quit-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(err)?;
+        let bytes: &[u8] = if confirm { b"true\n" } else { b"false\n" };
+        file.write_all(bytes).map_err(err)?;
+        file.sync_all().map_err(err)?;
+        std::fs::rename(&tmp, path).map_err(err)?;
+        let _ = std::fs::File::open(dir).and_then(|f| f.sync_all());
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
+}
 impl Store {
     fn locked(dir: PathBuf) -> Res<Self> {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -320,18 +352,29 @@ impl Store {
             .mode(0o700)
             .create(&dir)
             .map_err(err)?;
+        if !std::fs::symlink_metadata(&dir).map_err(err)?.is_dir() {
+            return Err("Mailane data directory must be a regular directory".into());
+        }
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(err)?;
+        let lock_path = dir.join("mailane.lock");
+        match std::fs::symlink_metadata(&lock_path) {
+            Ok(m) if !m.is_file() => return Err("Invalid Mailane lock file".into()),
+            Ok(_) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(err(e)),
+        }
         let instance_lock = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .mode(0o600)
-            .open(dir.join("mailane.lock"))
+            .open(lock_path)
             .map_err(err)?;
         instance_lock.try_lock().map_err(|_| {
             "Another Mailane instance is already using this data directory".to_string()
         })?;
+        let confirm_quit = read_quit_confirmation(&dir);
         Ok(Self {
             _instance_lock: instance_lock,
             vault: vault::Vault::new(dir.join("credentials.vault")),
@@ -341,7 +384,7 @@ impl Store {
             data: Data::default(),
             lock_notice: false,
             generation: 0,
-            confirm_quit: true,
+            confirm_quit,
             network: network::Registry::default(),
         })
     }
@@ -376,7 +419,7 @@ impl Store {
             Ok((db, data)) => {
                 self.db = Some(db);
                 self.lock_notice = false;
-                self.confirm_quit = data.prefs.confirm_quit;
+                self.set_quit_confirmation(data.prefs.confirm_quit);
                 self.data = data;
                 self.generation = self.generation.wrapping_add(1);
                 if let Some(d) = &self.diagnostics {
@@ -396,6 +439,17 @@ impl Store {
         } else {
             Err("Mailbox locked. Enter your master password.".into())
         }
+    }
+    fn unlocked_generation(&mut self) -> Res<u64> {
+        self.enforce_vault_lock();
+        self.require_unlocked()?;
+        Ok(self.generation)
+    }
+    fn require_generation(&mut self, generation: u64) -> Res<()> {
+        if self.unlocked_generation()? != generation {
+            return Err("Mailbox session changed; start the operation again".into());
+        }
+        Ok(())
     }
     fn lock_storage(&mut self) {
         self.network.cancel_all();
@@ -434,6 +488,12 @@ impl Store {
         }
         Ok(())
     }
+    fn set_quit_confirmation(&mut self, confirm: bool) {
+        self.confirm_quit = confirm;
+        if cache_quit_confirmation(&self.dir, confirm).is_err() {
+            eprintln!("Could not cache the quit preference for locked startup");
+        }
+    }
     fn save(&mut self, mut next: Data) -> Res<()> {
         let start = std::time::Instant::now();
         storage::trim_bodies(&mut next);
@@ -451,7 +511,7 @@ impl Store {
             );
         }
         result?;
-        self.confirm_quit = next.prefs.confirm_quit;
+        self.set_quit_confirmation(next.prefs.confirm_quit);
         self.data = next;
         Ok(())
     }
@@ -684,115 +744,124 @@ impl Store {
             }
             _ => {}
         }
+        if op == "prefs" {
+            let mut prefs = self.data.prefs.clone();
+            if let Some(b) = v["confirm_quit"].as_bool() {
+                prefs.confirm_quit = b;
+            }
+            if let Some(n) = v["cache_body_mib"].as_u64() {
+                if [16, 32, 64, 128, 256].contains(&n) {
+                    prefs.cache_body_mib = n;
+                }
+            }
+            if let Some(b) = v["group_conversations"].as_bool() {
+                prefs.group_conversations = b;
+            }
+            if let Some(b) = v["auto_mark_read"].as_bool() {
+                prefs.auto_mark_read = b;
+            }
+            if let Some(n) = v["vault_timeout"].as_u64() {
+                if [0, 5, 15, 30, 60, 240].contains(&n) {
+                    prefs.vault_timeout = n;
+                }
+            }
+            if let Some(b) = v["vault_screen_lock"].as_bool() {
+                prefs.vault_screen_lock = b;
+            }
+            for (key, target) in [
+                ("auto_sync", &mut prefs.auto_sync),
+                ("background_sync", &mut prefs.background_sync),
+                ("notifications", &mut prefs.notifications),
+                ("notification_sound", &mut prefs.notification_sound),
+                ("dock_badge", &mut prefs.dock_badge),
+                ("notification_preview", &mut prefs.notification_preview),
+                ("group_notifications", &mut prefs.group_notifications),
+            ] {
+                if let Some(b) = v[key].as_bool() {
+                    *target = b;
+                }
+            }
+            if let Some(n) = v["sync_minutes"].as_u64() {
+                if [1, 5, 10, 15, 30].contains(&n) {
+                    prefs.sync_minutes = n;
+                }
+            }
+            if let Some(ids) = v["muted_accounts"].as_array() {
+                prefs.muted_accounts = ids
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|id| self.data.accounts.iter().any(|a| a.id == *id))
+                    .map(str::to_owned)
+                    .collect();
+            }
+            if let Some(b) = v["custom_shortcuts"].as_bool() {
+                prefs.custom_shortcuts = b;
+            }
+            if let Some(map) = v["shortcuts"].as_object() {
+                if map.len() > 64
+                    || map
+                        .iter()
+                        .any(|(k, v)| k.len() > 64 || v.as_str().is_none_or(|s| s.len() > 64))
+                {
+                    return Err("Invalid keyboard shortcuts".into());
+                }
+                prefs.shortcuts = map
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
+                    .collect();
+            }
+            if let Some(b) = v["debug_logging"].as_bool() {
+                prefs.debug_logging = b;
+            }
+            if let Some(l) = v["log_level"].as_str() {
+                if matches!(l, "error" | "info" | "debug" | "trace") {
+                    prefs.log_level = l.into();
+                }
+            }
+            if let Some(d) = v["log_days"].as_u64() {
+                if [1, 3, 7, 14, 30].contains(&d) {
+                    prefs.log_days = d;
+                }
+            }
+            if let Some(b) = v["pane"].as_bool() {
+                prefs.pane = b;
+            }
+            if let Some(b) = v["sidebar"].as_bool() {
+                prefs.sidebar = b;
+            }
+            if let Some(b) = v["compact"].as_bool() {
+                prefs.compact = b;
+            }
+            if let Some(val) = v.get("list_width") {
+                prefs.list_width = val.as_u64().map(|x| x.clamp(120, 1200) as u32);
+            }
+            if let Some(position) = v["reader_position"].as_str() {
+                if matches!(position, "right" | "bottom") {
+                    prefs.reader_position = position.into();
+                }
+            }
+            if let Some(val) = v.get("list_height") {
+                prefs.list_height = val.as_u64().map(|x| x.clamp(120, 1600) as u32);
+            }
+            // Ignore legacy sidebar width updates; the folder sidebar is fixed.
+            prefs.sidebar_width = None;
+            let theme = text(&v, "theme");
+            if matches!(theme, "system" | "light" | "dark") {
+                prefs.theme = theme.into();
+            }
+            if prefs.cache_body_mib < self.data.prefs.cache_body_mib {
+                let mut next = self.data.clone();
+                next.prefs = prefs;
+                self.save(next)?;
+            } else {
+                storage::persist_preferences(self.db.as_ref().ok_or("Mailbox locked")?, &prefs)?;
+                self.set_quit_confirmation(prefs.confirm_quit);
+                self.data.prefs = prefs;
+            }
+            return Ok(json!(self.data.prefs));
+        }
         let mut next = self.data.clone();
         match op {
-            "prefs" => {
-                if let Some(b) = v["confirm_quit"].as_bool() {
-                    next.prefs.confirm_quit = b;
-                }
-                if let Some(n) = v["cache_body_mib"].as_u64() {
-                    if [16, 32, 64, 128, 256].contains(&n) {
-                        next.prefs.cache_body_mib = n;
-                    }
-                }
-                if let Some(b) = v["group_conversations"].as_bool() {
-                    next.prefs.group_conversations = b;
-                }
-                if let Some(b) = v["auto_mark_read"].as_bool() {
-                    next.prefs.auto_mark_read = b;
-                }
-                if let Some(n) = v["vault_timeout"].as_u64() {
-                    if [0, 5, 15, 30, 60, 240].contains(&n) {
-                        next.prefs.vault_timeout = n;
-                    }
-                }
-                if let Some(b) = v["vault_screen_lock"].as_bool() {
-                    next.prefs.vault_screen_lock = b;
-                }
-                for (key, target) in [
-                    ("auto_sync", &mut next.prefs.auto_sync),
-                    ("background_sync", &mut next.prefs.background_sync),
-                    ("notifications", &mut next.prefs.notifications),
-                    ("notification_sound", &mut next.prefs.notification_sound),
-                    ("dock_badge", &mut next.prefs.dock_badge),
-                    ("notification_preview", &mut next.prefs.notification_preview),
-                    ("group_notifications", &mut next.prefs.group_notifications),
-                ] {
-                    if let Some(b) = v[key].as_bool() {
-                        *target = b;
-                    }
-                }
-                if let Some(n) = v["sync_minutes"].as_u64() {
-                    if [1, 5, 10, 15, 30].contains(&n) {
-                        next.prefs.sync_minutes = n;
-                    }
-                }
-                if let Some(ids) = v["muted_accounts"].as_array() {
-                    next.prefs.muted_accounts = ids
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .filter(|id| next.accounts.iter().any(|a| a.id == *id))
-                        .map(str::to_owned)
-                        .collect();
-                }
-                if let Some(b) = v["custom_shortcuts"].as_bool() {
-                    next.prefs.custom_shortcuts = b;
-                }
-                if let Some(map) = v["shortcuts"].as_object() {
-                    if map.len() > 64
-                        || map
-                            .iter()
-                            .any(|(k, v)| k.len() > 64 || v.as_str().is_none_or(|s| s.len() > 64))
-                    {
-                        return Err("Invalid keyboard shortcuts".into());
-                    }
-                    next.prefs.shortcuts = map
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
-                        .collect();
-                }
-                if let Some(b) = v["debug_logging"].as_bool() {
-                    next.prefs.debug_logging = b;
-                }
-                if let Some(l) = v["log_level"].as_str() {
-                    if matches!(l, "error" | "info" | "debug" | "trace") {
-                        next.prefs.log_level = l.into();
-                    }
-                }
-                if let Some(d) = v["log_days"].as_u64() {
-                    if [1, 3, 7, 14, 30].contains(&d) {
-                        next.prefs.log_days = d;
-                    }
-                }
-                if let Some(b) = v["pane"].as_bool() {
-                    next.prefs.pane = b;
-                }
-                if let Some(b) = v["sidebar"].as_bool() {
-                    next.prefs.sidebar = b;
-                }
-                if let Some(b) = v["compact"].as_bool() {
-                    next.prefs.compact = b;
-                }
-                if let Some(val) = v.get("list_width") {
-                    next.prefs.list_width = val.as_u64().map(|x| x.clamp(120, 1200) as u32);
-                }
-                if let Some(position) = v["reader_position"].as_str() {
-                    if matches!(position, "right" | "bottom") {
-                        next.prefs.reader_position = position.into();
-                    }
-                }
-                if let Some(val) = v.get("list_height") {
-                    next.prefs.list_height = val.as_u64().map(|x| x.clamp(120, 1600) as u32);
-                }
-                // Ignore legacy sidebar width updates; the folder sidebar is fixed.
-                next.prefs.sidebar_width = None;
-                let theme = text(&v, "theme");
-                if matches!(theme, "system" | "light" | "dark") {
-                    next.prefs.theme = theme.into();
-                }
-                self.save(next)?;
-                Ok(json!(self.data.prefs))
-            }
             "signature" => {
                 let a = next
                     .accounts
@@ -995,7 +1064,7 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
             if !backend.smoke { store.account(text(&data,"accountId"))?; }
             return drafts::request(store.db.as_ref().ok_or("Mailbox locked")?, &op, data);
         }
-        if op=="saveAccount"{if backend.smoke{return Err("Network disabled during smoke test".into());}let (a,old,p,_network)={let mut s=backend.store.lock().map_err(err)?;let (a,old,p)=s.prepare_account(data)?;let scope=s.network.begin(&a.id,a.credential_storage=="vault",true)?;(a,old,p,scope)};mail::verify(&a,&p)?;let mut s=backend.store.lock().map_err(err)?;let result=s.commit_account(a,old,p);drop(s);if result.is_ok(){sync::badge(&app);}return result;}
+        if op=="saveAccount"{if backend.smoke{return Err("Network disabled during smoke test".into());}let (a,old,p,_network)={let mut s=backend.store.lock().map_err(err)?;let (a,old,p)=s.prepare_account(data)?;let scope=s.network.begin(&a.id, true)?;(a,old,p,scope)};mail::verify(&a,&p)?;let mut s=backend.store.lock().map_err(err)?;let result=s.commit_account(a,old,p);drop(s);if result.is_ok(){sync::badge(&app);}return result;}
         if op=="sync"{let f=checked_folder(text(&data,"folder"))?;return sync::run(&app,text(&data,"id"),f);}
         if op == "deliverySummary" {
             let s = backend.store.lock().map_err(err)?;
@@ -1016,7 +1085,7 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
                     delivery::dismiss(store.db.as_ref().ok_or("Mailbox locked")?,&a.id,mid)?;return Ok(json!(true));
                 }
                 let p=store.password(&a)?;
-                let scope=store.network.begin(&a.id,a.credential_storage=="vault",true)?;
+                let scope=store.network.begin(&a.id, true)?;
                 let raw=delivery::accepted_copy(store.db.as_ref().ok_or("Mailbox locked")?,&a.id,&delivery::endpoint(&a),mid)?;
                 delivery::schedule_retry(store.db.as_ref().ok_or("Mailbox locked")?,&a.id,mid)?;
                 (a,p,raw,scope)
@@ -1034,7 +1103,7 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
                 let mut store = backend.store.lock().map_err(err)?;
                 let a = store.account(text(&data,"id"))?;
                 let p = store.password(&a)?;
-                let scope = store.network.begin(&a.id, a.credential_storage == "vault", false)?;
+                let scope = store.network.begin(&a.id, false)?;
                 (a,p,scope)
             };
             let result = mail::conversation_search(&a,&p,&ids)?;
@@ -1051,29 +1120,29 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
                 return Ok(json!(rows));
             }
             if backend.smoke { return Err("Network disabled during smoke test".into()); }
-            let (a, p, _network) = { let mut s = backend.store.lock().map_err(err)?; let a = s.account(account)?; let p = s.password(&a)?; let scope=s.network.begin(&a.id,a.credential_storage=="vault",false)?; (a,p,scope) };
+            let (a, p, _network) = { let mut s = backend.store.lock().map_err(err)?; let a = s.account(account)?; let p = s.password(&a)?; let scope=s.network.begin(&a.id, false)?; (a,p,scope) };
             let result = mail::starred_page(&a, &p, &data["cursors"], text(&data,"query"), data["unread"].as_bool().unwrap_or(false))?;
             let mut s = backend.store.lock().map_err(err)?;
             s.check_mail_snapshot(&a, &p)?;
             return Ok(result);
         }
-        if op=="page"{if backend.smoke{return Err("Network disabled during smoke test".into());}let f=checked_folder(text(&data,"folder"))?;let (a,p,_network)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(text(&data,"id"))?;let p=s.password(&a)?;let scope=s.network.begin(&a.id,a.credential_storage=="vault",false)?;(a,p,scope)};let before=data["before"].as_u64().and_then(|n|u32::try_from(n).ok()).unwrap_or(0);let result=mail::page(&a,&p,f,before,text(&data,"validity"),text(&data,"query"),text(&data,"filter"))?;let mut s=backend.store.lock().map_err(err)?;s.check_mail_snapshot(&a,&p)?;return Ok(result);}
-        if op=="bulkAction"{if backend.smoke{return Err("Network disabled during smoke test".into());}let refs=data["messages"].as_array().ok_or("Missing Messages")?;if refs.is_empty()||refs.len()>2000{return Err("Select Between 1 and 2000 Messages".into());}let items=refs.iter().cloned().map(reference).collect::<Res<Vec<_>>>()?;let (a,p,_network)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(&items[0].account_id)?;if items.iter().any(|m|m.account_id!=a.id){return Err("Select Messages From One Account".into());}let p=s.password(&a)?;let scope=s.network.begin(&a.id,a.credential_storage=="vault",true)?;(a,p,scope)};let action=text(&data,"action");let results=mail::bulk(&a,&p,&items,action,text(&data,"destination"))?;let mut failed=Vec::new();let mut next;let mut s=backend.store.lock().map_err(err)?;if s.check_mail_snapshot(&a,&p).is_err(){return Ok(json!({"failed":results.iter().enumerate().filter_map(|(i,r)|r.is_err().then_some(i)).collect::<Vec<_>>(),"cacheSaved":false}));}next=s.data.clone();for (i,r) in results.into_iter().enumerate(){match r{Ok(dest)=>{let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};Store::patch_row(&mut next,&refs[i],patch,matches!(action,"trash"|"archive"|"junk"|"move"));if let Some(dest)=dest{if let Some(c)=next.cache.get_mut(&bucket(&a.id,&dest)){c["syncedAt"]=Value::Null;}}},Err(_)=>failed.push(i)}}let cache_saved=s.save(next).is_ok();drop(s);sync::badge(&app);return Ok(json!({"failed":failed,"cacheSaved":cache_saved}));}
+        if op=="page"{if backend.smoke{return Err("Network disabled during smoke test".into());}let f=checked_folder(text(&data,"folder"))?;let (a,p,_network)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(text(&data,"id"))?;let p=s.password(&a)?;let scope=s.network.begin(&a.id, false)?;(a,p,scope)};let before=data["before"].as_u64().and_then(|n|u32::try_from(n).ok()).unwrap_or(0);let result=mail::page(&a,&p,f,before,text(&data,"validity"),text(&data,"query"),text(&data,"filter"))?;let mut s=backend.store.lock().map_err(err)?;s.check_mail_snapshot(&a,&p)?;return Ok(result);}
+        if op=="bulkAction"{if backend.smoke{return Err("Network disabled during smoke test".into());}let refs=data["messages"].as_array().ok_or("Missing Messages")?;if refs.is_empty()||refs.len()>2000{return Err("Select Between 1 and 2000 Messages".into());}let items=refs.iter().cloned().map(reference).collect::<Res<Vec<_>>>()?;let (a,p,_network)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(&items[0].account_id)?;if items.iter().any(|m|m.account_id!=a.id){return Err("Select Messages From One Account".into());}let p=s.password(&a)?;let scope=s.network.begin(&a.id, true)?;(a,p,scope)};let action=text(&data,"action");let results=mail::bulk(&a,&p,&items,action,text(&data,"destination"))?;let mut failed=Vec::new();let mut next;let mut s=backend.store.lock().map_err(err)?;if s.check_mail_snapshot(&a,&p).is_err(){return Ok(json!({"failed":results.iter().enumerate().filter_map(|(i,r)|r.is_err().then_some(i)).collect::<Vec<_>>(),"cacheSaved":false}));}next=s.data.clone();for (i,r) in results.into_iter().enumerate(){match r{Ok(dest)=>{let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};Store::patch_row(&mut next,&refs[i],patch,matches!(action,"trash"|"archive"|"junk"|"move"));if let Some(dest)=dest{if let Some(c)=next.cache.get_mut(&bucket(&a.id,&dest)){c["syncedAt"]=Value::Null;}}},Err(_)=>failed.push(i)}}let cache_saved=s.save(next).is_ok();drop(s);sync::badge(&app);return Ok(json!({"failed":failed,"cacheSaved":cache_saved}));}
         if matches!(op.as_str(),"createFolder"|"renameFolder"|"deleteFolder"){
             if backend.smoke{return Err("Network disabled during smoke test".into());}
             let path=text(&data,"path");if op!="createFolder"{checked_folder(path)?;}
-            let (a,p,_network)={let mut store=backend.store.lock().map_err(err)?;let a=store.account(text(&data,"id"))?;let p=store.password(&a)?;let scope=store.network.begin(&a.id,a.credential_storage=="vault",true)?;(a,p,scope)};
+            let (a,p,_network)={let mut store=backend.store.lock().map_err(err)?;let a=store.account(text(&data,"id"))?;let p=store.password(&a)?;let scope=store.network.begin(&a.id, true)?;(a,p,scope)};
             let (list,new_path)=mail::manage_folder(&a,&p,&op,path,text(&data,"name"))?;
             let mut store=backend.store.lock().map_err(err)?;store.check_mail_snapshot(&a,&p).map_err(|_|"Folder change may have completed; refresh before retrying".to_string())?;
             let mut next=store.data.clone();next.folder_lists.insert(a.id.clone(),json!(list));
-            if op!="createFolder"{next.cache.remove(&bucket(&a.id,path));let hidden=next.prefs.hidden_folders.entry(a.id.clone()).or_default();let was_hidden=hidden.iter().any(|x|x==path);hidden.retain(|x|x!=path);if was_hidden{if let Some(ref n)=new_path{hidden.push(n.clone());}}}
-            store.save(next)?;return Ok(json!({"folders":list,"path":new_path,"hiddenFolders":store.data.prefs.hidden_folders}));
+            if op!="createFolder" && new_path.as_deref()!=Some(path){next.cache.remove(&bucket(&a.id,path));let hidden=next.prefs.hidden_folders.entry(a.id.clone()).or_default();let was_hidden=hidden.iter().any(|x|x==path);hidden.retain(|x|x!=path);if was_hidden{if let Some(ref n)=new_path{hidden.push(n.clone());}}}
+            store.save(next).map_err(|_|"Server folder change may have completed but local storage could not be updated; refresh folders before retrying".to_string())?;return Ok(json!({"folders":list,"path":new_path,"hiddenFolders":store.data.prefs.hidden_folders}));
         }
-        if op=="folders"{if backend.smoke{return Err("Network disabled during smoke test".into());}let (a,p,_network)={let mut store=backend.store.lock().map_err(err)?;let a=store.account(text(&data,"id"))?;let p=store.password(&a)?;let scope=store.network.begin(&a.id,a.credential_storage=="vault",false)?;(a,p,scope)};let list=json!(mail::folders(&a,&p)?);let mut store=backend.store.lock().map_err(err)?;store.check_mail_snapshot(&a,&p)?;let mut next=store.data.clone();next.folder_lists.insert(a.id,list.clone());store.save(next)?;return Ok(list);}
+        if op=="folders"{if backend.smoke{return Err("Network disabled during smoke test".into());}let (a,p,_network)={let mut store=backend.store.lock().map_err(err)?;let a=store.account(text(&data,"id"))?;let p=store.password(&a)?;let scope=store.network.begin(&a.id, true)?;(a,p,scope)};let list=json!(mail::folders(&a,&p)?);let mut store=backend.store.lock().map_err(err)?;store.check_mail_snapshot(&a,&p)?;let mut next=store.data.clone();next.folder_lists.insert(a.id,list.clone());store.save(next)?;return Ok(list);}
         // Take a credential snapshot under the lock, then release it before blocking on IMAP/SMTP.
         if matches!(op.as_str(),"read"|"action"|"attachment"|"forwardAttachments"|"send") {
             if backend.smoke{return Err("Network disabled during smoke test".into());}
-            let (a,p,m,_network)={let mut store=backend.store.lock().map_err(err)?;let m=if op=="send"{None}else{Some(reference(if op=="read"{data.clone()}else{data["message"].clone()})?)};let a=store.account(if let Some(ref m)=m{&m.account_id}else{text(&data,"id")})?;let p=store.password(&a).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;let scope=store.network.begin(&a.id,a.credential_storage=="vault",matches!(op.as_str(),"send"|"action")).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;(a,p,m,scope)};
+            let (a,p,m,_network)={let mut store=backend.store.lock().map_err(err)?;let m=if op=="send"{None}else{Some(reference(if op=="read"{data.clone()}else{data["message"].clone()})?)};let a=store.account(if let Some(ref m)=m{&m.account_id}else{text(&data,"id")})?;let p=store.password(&a).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;let scope=store.network.begin(&a.id, matches!(op.as_str(),"send"|"action")).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;(a,p,m,scope)};
             if op=="send"{return submit_with_sent_copy(&app,&a,&p,&data["message"]);}
             let m=m.unwrap();
             if op == "forwardAttachments" {
@@ -1108,7 +1177,7 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
     result
 }
 fn vault_status(s: &Store) -> Value {
-    json!({"exists":s.vault.exists(),"unlocked":s.db.is_some() && s.vault.unlocked(),"orphanCount":s.vault.orphan_count(&s.data.accounts.iter().map(|a|a.id.clone()).collect::<Vec<_>>()),"accounts":s.data.accounts})
+    json!({"exists":s.vault.exists(),"unlocked":s.db.is_some() && s.vault.unlocked(),"confirmQuit":s.confirm_quit,"orphanCount":s.vault.orphan_count(&s.data.accounts.iter().map(|a|a.id.clone()).collect::<Vec<_>>()),"accounts":s.data.accounts})
 }
 fn start_vault_monitor(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
@@ -1142,11 +1211,15 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
         };
         let password = take(&mut data, "password");
         let new_password = take(&mut data, "newPassword");
-        let chosen = if op == "export" || op == "import" {
+        let dialog_generation = if matches!(op.as_str(), "export" | "import") {
             if backend.smoke {
                 return Err("Unavailable during smoke test".into());
             }
-            backend.store.lock().map_err(err)?.require_unlocked()?;
+            Some(backend.store.lock().map_err(err)?.unlocked_generation()?)
+        } else {
+            None
+        };
+        let chosen = if dialog_generation.is_some() {
             if op == "export" {
                 app.dialog().file().set_file_name("Mailane-Credentials.vault").blocking_save_file()
             } else {
@@ -1160,6 +1233,9 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
         }
         let mut s = backend.store.lock().map_err(err)?;
         s.enforce_vault_lock();
+        if let Some(generation) = dialog_generation {
+            s.require_generation(generation)?;
+        }
         if !matches!(op.as_str(), "status" | "create" | "unlock" | "lock") {
             s.require_unlocked()?;
         }
@@ -1170,6 +1246,7 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
             "changePassword" => {
                 s.network.cancel_all();
                 s.vault.change_password(&password, &new_password)?;
+                s.generation = s.generation.wrapping_add(1);
             }
             "export" | "import" => {
                 let identities = s.data.accounts.iter().map(|a| (a.id.clone(), delivery::endpoint(a))).collect::<Vec<_>>();
@@ -1179,6 +1256,7 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
                 } else {
                     s.network.cancel_all();
                     s.vault.restore_portable(&path, &password, &identities)?;
+                    s.generation = s.generation.wrapping_add(1);
                 }
             }
             "purgeOrphans" => {
@@ -1334,9 +1412,11 @@ async fn save_attachment(app: tauri::AppHandle, name: String, data: String) -> R
     use base64::Engine;
     use tauri_plugin_dialog::DialogExt;
     tauri::async_runtime::spawn_blocking(move || {
-        if app.state::<Backend>().smoke {
+        let backend = app.state::<Backend>();
+        if backend.smoke {
             return Err("File writes disabled during smoke test".into());
         }
+        let generation = backend.store.lock().map_err(err)?.unlocked_generation()?;
         if data.len() > 24_000_000 {
             return Err("Attachment exceeds size limit".into());
         }
@@ -1356,7 +1436,36 @@ async fn save_attachment(app: tauri::AppHandle, name: String, data: String) -> R
             return Ok(false);
         };
         let path = path.into_path().map_err(err)?;
-        std::fs::write(path, bytes).map_err(err)?;
+        let mut store = backend.store.lock().map_err(err)?;
+        store.require_generation(generation)?;
+        // Do not write to a live profile, even through a selected alias or symlink.
+        let parent = path.parent().ok_or("Invalid attachment destination")?;
+        let profile = std::fs::canonicalize(&store.dir).map_err(err)?;
+        let resolved_parent = std::fs::canonicalize(parent).map_err(err)?;
+        if resolved_parent.starts_with(&profile)
+            || std::fs::canonicalize(&path).is_ok_and(|p| p.starts_with(&profile))
+        {
+            return Err("Choose a location outside Mailane's data directory".into());
+        }
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        let tmp = resolved_parent.join(format!(".mailane-export-{}.tmp", uuid::Uuid::new_v4()));
+        let result = (|| -> Res<()> {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)
+                .map_err(err)?;
+            file.write_all(&bytes).map_err(err)?;
+            file.sync_all().map_err(err)?;
+            let name = path.file_name().ok_or("Invalid attachment destination")?;
+            std::fs::rename(&tmp, resolved_parent.join(name)).map_err(err)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(tmp);
+        }
+        result?;
         Ok(true)
     })
     .await
@@ -1407,7 +1516,9 @@ async fn pick_inline_image(app: tauri::AppHandle) -> Res<Option<Value>> {
     use std::io::Read;
     use tauri_plugin_dialog::DialogExt;
     tauri::async_runtime::spawn_blocking(move||{
-        if app.state::<Backend>().smoke{return Ok(None);}
+        let backend = app.state::<Backend>();
+        if backend.smoke{return Ok(None);}
+        let generation = backend.store.lock().map_err(err)?.unlocked_generation()?;
         let Some(path)=app.dialog().file().add_filter("Pictures", &["png","jpg","jpeg","gif","webp"]).blocking_pick_file() else{return Ok(None);};
         let path=path.into_path().map_err(err)?;
         if !std::fs::metadata(&path).map_err(err)?.is_file(){return Err("Choose a regular image file".into());}
@@ -1415,6 +1526,7 @@ async fn pick_inline_image(app: tauri::AppHandle) -> Res<Option<Value>> {
         let mut bytes=Vec::new();file.take(750_001).read_to_end(&mut bytes).map_err(err)?;
         if bytes.len()>750_000{return Err("Choose an inline picture under 750 KB".into());}
         let mime=raster_kind(&bytes).ok_or_else(||"Choose a PNG, JPEG, GIF or WebP picture".to_string())?;
+        backend.store.lock().map_err(err)?.require_generation(generation)?;
         Ok(Some(json!({"name":path.file_name().and_then(|n|n.to_str()).unwrap_or("Inline image"),"mime":mime,"data":base64::engine::general_purpose::STANDARD.encode(&bytes)})))
     }).await.map_err(err)?
 }
@@ -1631,6 +1743,19 @@ mod tests {
 
 
     #[test]
+    fn locked_startup_quit_preference_defaults_safely() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        assert!(read_quit_confirmation(&dir));
+        cache_quit_confirmation(&dir, false).unwrap();
+        assert!(!read_quit_confirmation(&dir));
+        cache_quit_confirmation(&dir, true).unwrap();
+        assert!(read_quit_confirmation(&dir));
+        std::fs::write(dir.join("confirm-quit"), "bad").unwrap();
+        assert!(read_quit_confirmation(&dir));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn password_only_mailbox_lifecycle_and_durable_data() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let pw = "local test master password";
@@ -1655,16 +1780,24 @@ mod tests {
             delivery::start(db, "sent", "a", "endpoint", marker.as_bytes()).unwrap();
             delivery::finish(db, "sent", "accepted").unwrap();
             store.request("prefs", json!({"confirm_quit":false,"reader_position":"bottom","list_height":260}), false).unwrap();
+            let generation = store.unlocked_generation().unwrap();
             store.lock_storage();
+            assert!(store.require_generation(generation).is_err());
             assert!(store.db.is_none());
             assert!(store.data.cache.is_empty());
             assert!(store.data.accounts.is_empty());
             assert!(store.vault.get("a").is_err());
             assert!(store.unlock_storage("wrong password", false).is_err());
             assert!(store.db.is_none());
+            store.unlock_storage(pw, false).unwrap();
+            assert!(store.require_generation(generation).is_err());
+            let new_generation = store.unlocked_generation().unwrap();
+            assert!(store.require_generation(new_generation).is_ok());
+            store.lock_storage();
         }
         {
             let mut store = Store::locked(dir.clone()).unwrap();
+            assert!(!store.confirm_quit);
             store.unlock_storage(pw, false).unwrap();
             assert_eq!(store.data.cache[&cache_id]["rows"][0]["subject"], marker);
             let db = store.db.as_ref().unwrap();

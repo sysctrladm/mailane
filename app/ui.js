@@ -96,7 +96,17 @@ function updateFolderCount(){$('count').textContent=folderCountText(view,total,f
 function refreshVisible(){const scroll=$('messages').scrollTop,hadBulk=!!document.querySelector('#list-actions.selecting');rail();updateAccountCounts();listActions();list();if(hadBulk||bulkKeys.size||conversation)reader();$('messages').scrollTop=scroll;updateFolderCount();updateSyncStatus();}
 
 function theme(){document.documentElement.dataset.theme=prefs.theme==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):prefs.theme;}
-async function setPref(p){const previous=prefs;prefs={...prefs,...p};theme();render();try{if(api)await api.prefs(p);else localStorage.setItem('mailane-prefs',JSON.stringify(prefs));return true;}catch(e){for(const k of Object.keys(p)){if(prefs[k]===p[k])prefs[k]=previous[k];}theme();render();toast(e.message);return false;}}
+let preferenceTail=Promise.resolve(),preferenceRevision=0,preferenceSaved={},preferenceLatest=new Map();
+async function setPref(p){
+ const rev=++preferenceRevision;for(const k of Object.keys(p)){if(!Object.prototype.hasOwnProperty.call(preferenceSaved,k))preferenceSaved[k]=prefs[k];preferenceLatest.set(k,rev);}
+ prefs={...prefs,...p};theme();render();
+ const task=preferenceTail.then(async()=>{
+  if(api){if(!vaultState.unlocked)throw Error('Mailbox locked');const saved=await api.prefs(p);for(const k of Object.keys(p))preferenceSaved[k]=Object.prototype.hasOwnProperty.call(saved,k)?saved[k]:p[k];}
+  else{const saved={...prefs,...preferenceSaved,...p};localStorage.setItem('mailane-prefs',JSON.stringify(saved));Object.assign(preferenceSaved,p);}
+ });
+ preferenceTail=task.catch(()=>{});
+ try{await task;return true;}catch(e){for(const k of Object.keys(p))if(preferenceLatest.get(k)===rev)prefs[k]=preferenceSaved[k];theme();render();toast(e.message);return false;}
+}
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',theme);
 function togglePane(){setPref({pane:!prefs.pane});}
 function toggleSidebar(){setPref({sidebar:!prefs.sidebar});}
@@ -313,10 +323,18 @@ function showMailboxGate(){
  form.onsubmit=async e=>{e.preventDefault();if(submit.disabled)return;if(create&&password.value!==confirmPassword.value){error.textContent='Passwords do not match.';return;}const data={password:password.value};password.value='';if(confirmPassword)confirmPassword.value='';submit.disabled=password.disabled=true;if(confirmPassword)confirmPassword.disabled=true;error.textContent='';try{vaultState=await api.vault(create?'create':'unlock',data);if(!vaultState.unlocked)throw Error('Mailbox is still locked');await enterMailbox();}catch(e){error.textContent=e.message;try{const status=await api.vault('status');if(status.exists!==vaultState.exists){vaultState=status;showMailboxGate();$('vault-gate').querySelector('.error').textContent=e.message;return;}}catch{} }finally{data.password='';submit.disabled=password.disabled=false;if(confirmPassword)confirmPassword.disabled=false;if(form.isConnected)password.focus();}};
  password.focus();
 }
-async function enterMailbox(){
- if(mailboxBooting)return;mailboxBooting=true;try{const s=await api.state();accounts=s.accounts;summaries=s.summaries||{};prefs={...prefs,...s.prefs};$('vault-gate').hidden=true;$('vault-gate').replaceChildren();await switchAccount(accounts[0]?.id||null);}finally{mailboxBooting=false;}
+function showMailboxStartupError(error){
+ document.body.classList.add('starting');const gate=$('vault-gate');gate.hidden=false;
+ const message=node('p','notice',error.message||'Unable to open Mailane');message.setAttribute('role','alert');
+ gate.replaceChildren(message,button('Retry',null,()=>location.reload(),'outline'));
 }
-async function requestQuit(confirm=prefs.confirm_quit!==false){
+async function enterMailbox(){
+ if(mailboxBooting)return;mailboxBooting=true;
+ try{const s=await api.state();if(lockingView||!vaultState.unlocked)return;accounts=s.accounts;summaries=s.summaries||{};prefs={...prefs,...s.prefs};preferenceSaved={...prefs};$('vault-gate').hidden=true;$('vault-gate').replaceChildren();await switchAccount(accounts[0]?.id||null);}
+ catch(e){if(!lockingView)showMailboxStartupError(e);}
+ finally{mailboxBooting=false;}
+}
+async function requestQuit(confirm=(api&&!vaultState.unlocked?vaultState.confirmQuit:prefs.confirm_quit)!==false){
  if(quitting||quitDialog)return;
  const perform=async()=>{if(quitting)return;quitting=true;try{if(closeActiveComposer&&!await closeActiveComposer())return;await api.quit();}catch(e){toast(e.message);}finally{quitting=false;}};
  if(!confirm){await perform();return;}
@@ -334,8 +352,8 @@ async function requestQuit(confirm=prefs.confirm_quit!==false){
  await listen('mail-notification-open',e=>{if(vaultState.unlocked)notificationOpen(e.payload);});
  }
  if(api){vaultState=await api.vault('status');if(vaultState.unlocked)await enterMailbox();else showMailboxGate();}
- else {prefs={...prefs,...JSON.parse(localStorage.getItem('mailane-prefs')||'{}')};await switchAccount(null);}
- }catch(e){document.body.classList.add('starting');const gate=$('vault-gate');gate.hidden=false;gate.replaceChildren(node('p','notice',e.message||'Unable to open Mailane'),button('Retry',null,()=>location.reload(),'outline'));}
+ else {prefs={...prefs,...JSON.parse(localStorage.getItem('mailane-prefs')||'{}')};preferenceSaved={...prefs};await switchAccount(null);}
+ }catch(e){showMailboxStartupError(e);}
  window.addEventListener('online',()=>{updateSyncStatus();if(prefs.auto_sync&&current()&&vaultState.unlocked)load(true);});window.addEventListener('offline',updateSyncStatus);
 })();
 (async()=>{const win=window.__TAURI__?.window?.getCurrentWindow?.();if(!win)return;try{await win.onCloseRequested(event=>{if(quitting)return;event.preventDefault();requestQuit();});}catch(e){console.error('Could not register quit handler',e);}})();

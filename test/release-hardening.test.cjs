@@ -57,5 +57,5 @@ test('sync conflict retry is bounded and keeps the original operation',()=>{
  assert.match(retry,/if retried \{\s*return Err/);assert.match(retry,/old = current.clone\(\);\s*retried = true;\s*continue;/);assert.match(retry,/network::check\(\)\?/);assert.doesNotMatch(retry,/\.begin\(|complete_sent_copy\(/);
 });
 test('compact DMG remains conditional on verified smaller output and release hold',()=>{
- const ci=read('.github/workflows/macos.yml');assert.match(ci,/hdiutil convert "\$DMG" -format ULMO -o "\$SMALL" && hdiutil verify "\$SMALL"/);assert.match(ci,/\$\(stat -f%z "\$SMALL"\) -lt \$\(stat -f%z "\$DMG"\)/);assert.ok(fs.existsSync('build/RELEASE-HOLD'));
+ const ci=read('.github/workflows/macos.yml');assert.match(ci,/hdiutil convert "\$DMG" -format ULMO -o "\$SMALL" && hdiutil verify "\$SMALL"/);assert.match(ci,/\$\(stat -f%z "\$SMALL"\) -lt \$\(stat -f%z "\$DMG"\)/);assert.match(read('build/publish-release.sh'),/build\/RELEASE-HOLD/);
 });

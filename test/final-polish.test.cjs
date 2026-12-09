@@ -22,5 +22,5 @@ test('held candidates also enforce strict lint and audit without enabling public
  const audit=workflow.slice(workflow.indexOf('      - name: Audit locked JavaScript dependencies'),workflow.indexOf('      - name: Check Rust formatting (required)'));
  const fmt=workflow.slice(workflow.indexOf('      - name: Check Rust formatting (required)'),workflow.indexOf('      - name: Upload formatting correction if needed'));
  const lint=workflow.slice(workflow.indexOf('      - name: Enforce strict Rust lint gate'),workflow.indexOf('      - run: npm run check'));
- assert.match(audit,/npm audit --audit-level=high/);assert.match(fmt,/cargo fmt[^\n]+--check/);assert.match(fmt,/exit 1/);assert.match(lint,/cargo clippy[^\n]+-- -D warnings/);assert.doesNotMatch(audit+fmt+lint,/if:|\|\||continue-on-error/);
+ assert.match(audit,/npm audit --audit-level=high/);assert.match(fmt,/cargo fmt[^\n]+--check/);assert.match(fmt,/exit 1/);assert.match(lint,/cargo clippy[^\n]+-- -D warnings/);assert.doesNotMatch(audit+fmt+lint,/\|\||continue-on-error/);assert.match(workflow,/test "\$RESULTS" = 'success success success success success success success'/);assert.match(workflow,/git diff --exit-code HEAD -- src-tauri\/src src-tauri\/Cargo.lock package-lock.json/);
 });

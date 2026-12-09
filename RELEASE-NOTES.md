@@ -1,0 +1,20 @@
+# Mailane v0.6.0
+
+Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
+
+- Universal application for Apple Silicon and Intel.
+- Password-protected Local Vault and SQLCipher-encrypted local mail, drafts and delivery recovery. No Mailane Keychain credential storage or Touch ID integration.
+- Compact light and dark interfaces, conversation and normal views, configurable reading pane, keyboard navigation and customizable shortcuts.
+- Todo for messages requiring follow-up; custom folders visible in the sidebar with Manage Folders controls.
+- Rich text composition, signatures, local autosaved drafts, attachments and multilingual/RTL text.
+- Secure IMAP/SMTP, responsive sending and Sent-copy recovery without automatic SMTP replay.
+- Remote images blocked by default; individually permitted static PNG/JPEG images use a restricted HTTPS loader.
+- Local diagnostics and no telemetry. Optional quit confirmation in General settings.
+
+## Installation and compatibility
+
+Download the universal DMG, open it and drag Mailane into Applications. See the [README](https://github.com/sysctrladm/mailane#readme) for authentication requirements, installation guidance and limitations. The configured minimum is macOS 12. This release uses ad-hoc signing and is not Apple-notarized. Accounts requiring OAuth-only authentication are not supported.
+
+Development builds using the old v2 profile are not migrated automatically. The new profile is separate; reconfigure accounts and sync from the server. Keep old data until you have recovered any local-only drafts you need. Remember your master password; no recovery backdoor exists.
+
+Mohammad Naeim · [RootPrompt](https://rootprompt.ir/) · © 2026 RootPrompt

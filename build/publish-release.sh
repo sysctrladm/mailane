@@ -10,6 +10,8 @@ if [[ -e build/RELEASE-HOLD || -L build/RELEASE-HOLD ]]; then
 fi
 TAG="v$VERSION"
 DMG="Mailane-$VERSION-universal.dmg"
+test -s RELEASE-NOTES.md
+head -n 1 RELEASE-NOTES.md | grep -Fx "# Mailane $TAG"
 # Verify the exact expected filename and checksum, not a glob or another version.
 (cd release && test -f "$DMG" && test -f SHA256SUMS.txt && test "$(wc -l < SHA256SUMS.txt)" -eq 1 && [[ "$(cut -c1-64 SHA256SUMS.txt)" =~ ^[0-9a-f]{64}$ ]] && test "$(cut -c65- SHA256SUMS.txt)" = "  $DMG" && sha256sum -c SHA256SUMS.txt)
 # A failed API request must not be interpreted as 'no release'. Include drafts.
@@ -29,4 +31,4 @@ else
   git push origin "$GITHUB_SHA:refs/tags/$TAG"
 fi
 # Release creation does not clobber an existing release or its assets.
-gh release create "$TAG" "release/$DMG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Mailane $TAG" --generate-notes
+gh release create "$TAG" "release/$DMG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Mailane $TAG" --notes-file RELEASE-NOTES.md

@@ -314,7 +314,7 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
         let old = store.data.cache.get(&k).cloned().unwrap_or(Value::Null);
         let scope = store
             .network
-            .begin(id, a.credential_storage == "vault", false)?;
+            .begin(id, false)?;
         (a, password, old, scope)
     };
     let _ = app.emit("mail-sync-start", json!({"accountId":id,"folder":folder}));
@@ -331,7 +331,7 @@ pub fn run(app: &tauri::AppHandle, id: &str, folder: &str) -> Res<Value> {
                 }
                 let Ok(scope) = store
                     .network
-                    .begin(id, a.credential_storage == "vault", true)
+                    .begin(id, true)
                 else {
                     // A foreground mutation is already running; retry next sync.
                     break;

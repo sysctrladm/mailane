@@ -105,6 +105,10 @@ pub fn open(c: &mut Connection) -> Res<Data> {
         _ => Err("Unsupported Mailane database schema; use a compatible version".into()),
     }
 }
+// A single preference update is atomic; do not clone or traverse mailbox rows.
+pub fn persist_preferences(c: &Connection, prefs: &crate::Prefs) -> Res<()> {
+    put(c, "prefs", &encode(prefs)?)
+}
 // Caller owns the transaction, including account removal and draft deletion.
 pub fn persist(c: &Connection, old: &Data, next: &Data) -> Res<()> {
     if encode(&old.prefs)? != encode(&next.prefs)? {

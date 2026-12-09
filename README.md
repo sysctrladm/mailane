@@ -71,7 +71,7 @@ Microsoft OAuth and other OAuth sign-in flows are not supported. Accounts that r
 
 Mailane's local mailbox database and its write-ahead log are encrypted at rest. The random database key is stored inside the password-encrypted Local Vault. Changing the master password preserves that key. Losing the password or vault file may make cached mail and drafts unrecoverable.
 
-Locking closes the encrypted mailbox connection, clears displayed mail and cancels authenticated network operations. Already exported files and notifications outside Mailane are not recalled. Encryption at rest does not protect against a compromised running Mac, readable process memory or files you explicitly export or download. Window preferences and privacy-filtered logs are stored separately. FileVault is recommended for additional device-level protection.
+Locking closes the encrypted mailbox connection, clears displayed mail and cancels authenticated network operations. Already exported files and notifications outside Mailane are not recalled. Encryption at rest does not protect against a compromised running Mac, readable process memory or files you explicitly export or download. Window preferences, the quit-confirmation setting and privacy-filtered logs are stored separately. FileVault is recommended for additional device-level protection.
 
 Loading remote images can disclose your IP address and that you opened an email. Some images and complex newsletters may be restricted or displayed differently for security reasons.
 
@@ -86,7 +86,7 @@ Loading remote images can disclose your IP address and that you opened an email.
 
 ### Upgrading from a development build
 
-This build creates a fresh `~/Library/Application Support/com.mailane.desktop/v3` profile. The previous `v2` directory and any old Keychain entries are left untouched. Reconfigure accounts and sync from the server. Unsynchronized drafts and local-only data do not transfer. Keep the old profile and original encryption key if you need to recover it. For a full new-profile backup, quit Mailane and copy the entire v3 directory. The credential-only vault export is not a mailbox backup.
+This build creates a fresh `~/Library/Application Support/com.mailane.desktop/v3` profile. The previous `v2` directory and any old Keychain entries are left untouched. Reconfigure accounts and sync from the server. Unsynchronized drafts and local-only data do not transfer. Keep the old profile and original encryption key if you need to recover it. For a full new-profile backup, quit Mailane and copy the entire v3 directory, including `credentials.vault`, `mailane.sqlite3` and any accompanying journal files, to a private backup location. Keep the matching master password separately. To restore, quit Mailane, move the current v3 directory aside without deleting it, and copy the complete matching backup into its place. Do not mix individual database and vault files from different backups. A credential-only vault export is not a mailbox backup. If the password is lost there is no recovery backdoor.
 
 ## Development and reporting issues
 

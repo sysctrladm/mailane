@@ -318,10 +318,14 @@ impl Vault {
     }
     pub fn change_password(&mut self, old: &str, new: &str) -> Res<()> {
         new_password(new)?;
+        let active = self.open.as_ref().ok_or("Unlock the vault first")?;
         let previous = read(&self.path)?;
+        if previous.id != active.id {
+            return Err("Vault changed on disk; lock and reopen it".into());
+        }
         let verified = unlock_file(&previous, old)?;
-        if !self.unlocked() {
-            return Err("Unlock the vault first".into());
+        if verified.secrets.0 != active.secrets.0 || *verified.key != *active.key {
+            return Err("Vault changed on disk; lock and reopen it".into());
         }
         let f = fresh_file(new, &verified.secrets)?;
         let opened = unlock_file(&f, new)?;
@@ -346,6 +350,13 @@ impl Vault {
                 .is_some_and(|p| fs::canonicalize(&self.path).ok() == Some(p))
         {
             return Err("Choose a separate backup location".into());
+        }
+        let profile = fs::canonicalize(self.path.parent().ok_or("Invalid vault path")?).map_err(err)?;
+        let parent = fs::canonicalize(path.parent().ok_or("Invalid backup path")?).map_err(err)?;
+        if parent.starts_with(&profile)
+            || fs::canonicalize(path).is_ok_and(|p| p.starts_with(&profile))
+        {
+            return Err("Choose a backup location outside Mailane's data directory".into());
         }
         let mut secrets = Secrets(o.secrets.0.iter().filter(|(k, _)| !reserved(k)).map(|(k, v)| (k.clone(), v.clone())).collect());
         for (id, identity) in identities {
@@ -504,7 +515,9 @@ mod tests {
     fn database_key_survives_lock_password_change_purge_and_credential_import() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         fs::create_dir(&dir).unwrap();
-        let path = dir.join("vault");
+        let profile = dir.join("profile");
+        fs::create_dir(&profile).unwrap();
+        let path = profile.join("vault");
         let mut v = Vault::new(path.clone());
         let pw = "long test master password";
         v.create(pw).unwrap();
@@ -515,6 +528,8 @@ mod tests {
         assert!(v.get(DB_KEY).is_err());
         assert!(v.put(DB_KEY, None).is_err());
         let backup = dir.join("backup");
+        assert!(v.export_portable(&profile.join("backup"), &[]).is_err());
+        assert!(!profile.join("backup").exists());
         v.export_portable(&backup, &[("old".into(), "identity".into())]).unwrap();
         let exported = unlock_file(&read(&backup).unwrap(), pw).unwrap();
         assert!(!exported.secrets.0.contains_key(DB_KEY));
@@ -522,6 +537,12 @@ mod tests {
         assert!(v.database_key().is_err());
         assert!(v.unlock("wrong password").is_err());
         v.unlock(pw).unwrap();
+        let original = read(&path).unwrap();
+        // A valid but different vault must not replace the active database key.
+        write(&path, &read(&backup).unwrap()).unwrap();
+        assert!(v.change_password(pw, "new long master password").is_err());
+        assert_eq!(&v.database_key().unwrap()[..], &key[..]);
+        write(&path, &original).unwrap();
         v.change_password(pw, "new long master password").unwrap();
         v.restore_portable(&backup, pw, &[("new".into(), "identity".into())]).unwrap();
         assert_eq!(v.get("new").unwrap().as_str(), "secret-example");

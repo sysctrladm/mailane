@@ -19,7 +19,6 @@ const DEADLINE: Duration = Duration::from_secs(120);
 
 pub(crate) struct Operation {
     account: String,
-    vault: bool,
     mutation: bool,
     cancelled: AtomicBool,
     deadline: Instant,
@@ -61,7 +60,7 @@ impl Operation {
 #[derive(Default)]
 pub(crate) struct Registry(Vec<Weak<Operation>>);
 impl Registry {
-    pub(crate) fn begin(&mut self, account: &str, vault: bool, mutation: bool) -> Res<Scope> {
+    pub(crate) fn begin(&mut self, account: &str, mutation: bool) -> Res<Scope> {
         self.0.retain(|entry| entry.strong_count() != 0);
         let active: Vec<_> = self.0.iter().filter_map(Weak::upgrade).collect();
         if active.len() >= MAX_OPERATIONS
@@ -74,7 +73,6 @@ impl Registry {
         }
         let op = Arc::new(Operation {
             account: account.into(),
-            vault,
             mutation,
             cancelled: AtomicBool::new(false),
             deadline: Instant::now() + DEADLINE,
@@ -92,13 +90,6 @@ impl Registry {
     pub(crate) fn cancel_account(&self, id: &str) {
         for op in self.0.iter().filter_map(Weak::upgrade) {
             if op.account == id {
-                op.cancel();
-            }
-        }
-    }
-    pub(crate) fn cancel_vault(&self) {
-        for op in self.0.iter().filter_map(Weak::upgrade) {
-            if op.vault {
                 op.cancel();
             }
         }
@@ -214,40 +205,51 @@ impl<S: Write> Write for Bounded<S> {
 mod tests {
     use super::*;
     #[test]
-    fn lock_cancels_old_scope_but_not_other_accounts() {
+    fn lock_cancels_all_accounts_and_rejects_old_scopes() {
         let mut registry = Registry::default();
-        let old = registry.begin("vault", true, false).unwrap();
-        let other = registry.begin("keychain", false, false).unwrap();
-        registry.cancel_vault();
-        assert!(check().is_ok());
+        let old = registry.begin("a", false).unwrap();
+        let other = registry.begin("b", false).unwrap();
+        registry.cancel_all();
+        assert!(check().is_err());
         drop(other);
         assert!(check().is_err());
         drop(old);
-        let new = registry.begin("vault", true, false).unwrap();
+        let new = registry.begin("a", false).unwrap();
         assert!(check().is_ok());
         drop(new);
     }
     #[test]
+    fn removing_one_account_does_not_cancel_another() {
+        let mut registry = Registry::default();
+        let first = registry.begin("a", false).unwrap();
+        let other = registry.begin("b", false).unwrap();
+        registry.cancel_account("a");
+        assert!(check().is_ok());
+        drop(other);
+        assert!(check().is_err());
+        drop(first);
+    }
+    #[test]
     fn mutations_do_not_overlap_on_one_account() {
         let mut registry = Registry::default();
-        let first = registry.begin("a", false, true).unwrap();
-        assert!(registry.begin("a", false, true).is_err());
-        let second = registry.begin("b", false, true).unwrap();
+        let first = registry.begin("a", true).unwrap();
+        assert!(registry.begin("a", true).is_err());
+        let second = registry.begin("b", true).unwrap();
         drop(second);
         drop(first);
-        assert!(registry.begin("a", false, true).is_ok());
+        assert!(registry.begin("a", true).is_ok());
     }
     #[test]
     fn sent_copy_handoff_preserves_mutation_and_vault_cancellation() {
         let mut registry = Registry::default();
-        let submission = registry.begin("vault", true, true).unwrap();
+        let submission = registry.begin("vault", true).unwrap();
         let operation = current().unwrap();
         drop(submission);
         assert!(current().is_none());
         assert!(registry.mutation_active("vault"));
-        assert!(registry.begin("vault", true, true).is_err());
+        assert!(registry.begin("vault", true).is_err());
         // A lock while the worker is queued must invalidate the handed-off scope.
-        registry.cancel_vault();
+        registry.cancel_all();
         std::thread::spawn(move || {
             let _scope = enter(Some(operation));
             assert!(check().is_err());
@@ -255,7 +257,7 @@ mod tests {
         .join()
         .unwrap();
         assert!(!registry.mutation_active("vault"));
-        let _new = registry.begin("vault", true, true).unwrap();
+        let _new = registry.begin("vault", true).unwrap();
         assert!(check().is_ok());
     }
     #[test]
@@ -265,16 +267,16 @@ mod tests {
         let (mut peer, _) = listener.accept().unwrap();
         peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let mut registry = Registry::default();
-        let _scope = registry.begin("vault", true, false).unwrap();
+        let _scope = registry.begin("vault", false).unwrap();
         attach(&client).unwrap();
-        registry.cancel_vault();
+        registry.cancel_all();
         assert!(check().is_err());
         assert_eq!(peer.read(&mut [0; 1]).unwrap(), 0);
     }
     #[test]
     fn async_cancellation_observes_registered_vault_scope() {
         let mut registry = Registry::default();
-        let _scope = registry.begin("vault", true, false).unwrap();
+        let _scope = registry.begin("vault", false).unwrap();
         let operation = current().unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
@@ -287,7 +289,7 @@ mod tests {
             )
             .await
             .is_err());
-            registry.cancel_vault();
+            registry.cancel_all();
             tokio::time::timeout(Duration::from_secs(1), cancelled(Some(operation)))
                 .await
                 .unwrap();
