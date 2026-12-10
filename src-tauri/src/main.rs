@@ -122,7 +122,7 @@ fn default_body_mib() -> u64 {
     64
 }
 fn vault_timeout() -> u64 {
-    15
+    0
 }
 fn default_log_level() -> String {
     "debug".into()
@@ -146,7 +146,7 @@ impl Default for Prefs {
             cache_body_mib: 64,
             auto_mark_read: true,
             group_conversations: false,
-            vault_timeout: 15,
+            vault_timeout: vault_timeout(),
             vault_screen_lock: true,
             debug_logging: false,
             log_level: default_log_level(),
@@ -190,6 +190,7 @@ struct Store {
     db: Option<rusqlite::Connection>,
     data: Data,
     lock_notice: bool,
+    unlocked_at: f64,
     generation: u64,
     confirm_quit: bool,
     network: network::Registry,
@@ -343,6 +344,19 @@ fn cache_quit_confirmation(dir: &std::path::Path, confirm: bool) -> Res<()> {
     }
     result
 }
+// A screen/session lock also invalidates a pending biometric unlock while locked.
+// The elapsed guard prevents pre-unlock Mac inactivity from locking a fresh session.
+fn should_lock_vault(
+    pending: bool,
+    screen_lock: bool,
+    unlocked: bool,
+    timeout_minutes: u64,
+    elapsed: f64,
+    idle: f64,
+) -> bool {
+    let limit = timeout_minutes as f64 * 60.0;
+    (pending && screen_lock) || (unlocked && limit > 0.0 && elapsed >= limit && idle >= limit)
+}
 impl Store {
     fn locked(dir: PathBuf) -> Res<Self> {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -382,6 +396,7 @@ impl Store {
             db: None,
             data: Data::default(),
             lock_notice: false,
+            unlocked_at: 0.0,
             generation: 0,
             confirm_quit,
             network: network::Registry::default(),
@@ -428,6 +443,7 @@ impl Store {
             Ok((db, data)) => {
                 self.db = Some(db);
                 self.lock_notice = false;
+                self.unlocked_at = vault::native::continuous_seconds();
                 self.set_quit_confirmation(data.prefs.confirm_quit);
                 self.data = data;
                 self.generation = self.generation.wrapping_add(1);
@@ -467,17 +483,22 @@ impl Store {
         }
         self.generation = self.generation.wrapping_add(1);
         self.vault.lock();
+        self.unlocked_at = 0.0;
         self.data = Data::default();
     }
     fn enforce_vault_lock(&mut self) {
         let pending = vault::native::pending();
-        let limit = self.data.prefs.vault_timeout as f64 * 60.0;
-        if (pending && self.data.prefs.vault_screen_lock)
-            || (self.vault.unlocked()
-                && limit > 0.0
-                && self.vault.elapsed() >= limit
-                && vault::native::idle() >= limit)
-        {
+        // Consume a wake sample even when locked so it cannot affect a new session.
+        let idle = vault::native::idle();
+        let elapsed = vault::native::continuous_seconds() - self.unlocked_at;
+        if should_lock_vault(
+            pending,
+            self.data.prefs.vault_screen_lock,
+            self.vault.unlocked(),
+            self.data.prefs.vault_timeout,
+            elapsed,
+            idle,
+        ) {
             self.lock_storage();
         }
         self.network.expire();
@@ -1220,16 +1241,21 @@ fn start_vault_monitor(app: tauri::AppHandle) {
         let backend = app.state::<Backend>();
         let locked = if let Ok(mut s) = backend.store.try_lock() {
             s.enforce_vault_lock();
-            std::mem::take(&mut s.lock_notice)
+            let locked = std::mem::take(&mut s.lock_notice);
+            if locked {
+                // Publish before releasing the session mutex, not after badge work.
+                let _ = app.emit(
+                    "mail-vault-changed",
+                    json!({"unlocked":false,"automatic":true}),
+                );
+            }
+            locked
         } else {
             false
         };
         if locked {
+            backend.diagnostics.record("vaultAutoLock", Ok(()), 0);
             sync::badge(&app);
-            let _ = app.emit(
-                "mail-vault-changed",
-                json!({"unlocked":false,"automatic":true}),
-            );
         }
         std::thread::sleep(Duration::from_secs(1));
     });
@@ -1309,6 +1335,9 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
         }
         let mut s = backend.store.lock().map_err(err)?;
         s.enforce_vault_lock();
+        if op == "lockState" {
+            return Ok(json!({"unlocked":s.db.is_some() && s.vault.unlocked()}));
+        }
         if let Some(generation) = dialog_generation {
             s.require_generation(generation)?;
         }
@@ -1382,19 +1411,19 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
         if op == "lock" {
             s.lock_notice = false;
         }
-        drop(s);
         if op != "status" {
             let _ = app.emit("mail-vault-changed", json!({"unlocked":value["unlocked"]}));
-            if !backend.smoke {
-                sync::badge(&app);
-            }
+        }
+        drop(s);
+        if op != "status" && !backend.smoke {
+            sync::badge(&app);
         }
         Ok(value)
     })
     .await
     .map_err(err)
     .and_then(|r| r);
-    if event != "status" {
+    if !matches!(event.as_str(), "status" | "lockState") {
         let diagnostics = handle.state::<Backend>().diagnostics.clone();
         let outcome = result
             .as_ref()
@@ -1402,7 +1431,11 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
             .map_err(|_| "credential vault operation failed");
         let elapsed = started.elapsed().as_millis();
         let _ = tauri::async_runtime::spawn_blocking(move || {
-            diagnostics.record("vault", outcome, elapsed)
+            diagnostics.record(
+                if event == "lock" { "vaultLock" } else { "vault" },
+                outcome,
+                elapsed,
+            )
         })
         .await;
     }
@@ -1778,6 +1811,30 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vault_idle_timeout_defaults_to_never_and_preserves_saved_choice() {
+        let prefs = Prefs::default();
+        assert_eq!(prefs.vault_timeout, 0);
+        assert!(prefs.vault_screen_lock);
+        let mut saved = serde_json::to_value(&prefs).unwrap();
+        saved.as_object_mut().unwrap().remove("vault_timeout");
+        let missing: Prefs = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(missing.vault_timeout, 0);
+        saved["vault_timeout"] = json!(15);
+        let explicit: Prefs = serde_json::from_value(saved).unwrap();
+        assert_eq!(explicit.vault_timeout, 15);
+    }
+    #[test]
+    fn vault_lock_policy_handles_idle_wake_disabled_and_pending_auth() {
+        assert!(!should_lock_vault(false, true, true, 5, 299.0, 900.0));
+        assert!(!should_lock_vault(false, true, true, 5, 900.0, 299.0));
+        assert!(should_lock_vault(false, true, true, 5, 300.0, 300.0));
+        assert!(!should_lock_vault(false, true, true, 0, 900.0, 900.0));
+        assert!(should_lock_vault(true, true, false, 0, 0.0, 0.0));
+        assert!(!should_lock_vault(true, false, true, 0, 900.0, 900.0));
+        assert!(should_lock_vault(true, false, true, 5, 900.0, 900.0));
+        assert!(!should_lock_vault(false, true, false, 5, 900.0, 900.0));
+    }
     #[test]
     fn inline_raster_type_is_validated() {
         assert_eq!(raster_kind(b"\x89PNG\r\n\x1a\n"), Some("image/png"));

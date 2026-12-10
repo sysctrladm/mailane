@@ -12,6 +12,8 @@ const LIMIT: u64 = 50 * 1024 * 1024;
 const SEGMENT_LIMIT: u64 = 1024 * 1024;
 const EVENTS: &[&str] = &[
     "vault",
+    "vaultLock",
+    "vaultAutoLock",
     "startup",
     "state",
     "prefs",

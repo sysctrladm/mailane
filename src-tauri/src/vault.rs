@@ -14,7 +14,6 @@ use std::{
     io::{Read, Write},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    time::Instant,
 };
 use zeroize::{Zeroize, Zeroizing};
 const LIMIT: u64 = 8 * 1024 * 1024;
@@ -52,7 +51,6 @@ struct Open {
     id: String,
     key: Zeroizing<[u8; 32]>,
     secrets: Secrets,
-    since: Instant,
 }
 pub struct Vault {
     path: PathBuf,
@@ -162,7 +160,6 @@ fn decode(f: &FileData, key: Zeroizing<[u8; 32]>) -> Res<Open> {
         id: f.id.clone(),
         key,
         secrets,
-        since: Instant::now(),
     })
 }
 fn unlock_file(f: &FileData, password: &str) -> Res<Open> {
@@ -259,12 +256,6 @@ impl Vault {
             self.put_internal(DB_READY, Some("1"))?;
         }
         Ok(())
-    }
-    pub fn elapsed(&self) -> f64 {
-        self.open
-            .as_ref()
-            .map(|o| o.since.elapsed().as_secs_f64())
-            .unwrap_or(0.0)
     }
     pub fn get(&self, id: &str) -> Res<Zeroizing<String>> {
         if reserved(id) {
@@ -614,6 +605,7 @@ pub mod native {
         fn mailane_lock_observe();
         fn mailane_lock_pending() -> i32;
         fn mailane_idle_seconds() -> f64;
+        fn mailane_continuous_seconds() -> f64;
         fn mailane_shutdown_pending() -> i32;
     }
     pub fn reason(code: i32) -> String {
@@ -676,6 +668,9 @@ pub mod native {
     }
     pub fn idle() -> f64 {
         unsafe { mailane_idle_seconds() }
+    }
+    pub fn continuous_seconds() -> f64 {
+        unsafe { mailane_continuous_seconds() }
     }
     pub fn shutting_down() -> bool {
         unsafe { mailane_shutdown_pending() != 0 }

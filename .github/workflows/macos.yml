@@ -1,5 +1,5 @@
 name: Build macOS
-run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.6.0 - Dependency security correction' }}
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.6.1 - Vault locking' }}
 on:
   push:
     branches: [main, develop, 'mailane-*-review', 'mailane-review']
