@@ -1752,7 +1752,9 @@ async fn smoke_minimized_lock(app: tauri::AppHandle) -> Res<()> {
     }
     tauri::async_runtime::spawn_blocking(move || {
         let backend = app.state::<Backend>();
-        let window = app.get_webview_window("main").ok_or("Missing main window")?;
+        let window = app
+            .get_webview_window("main")
+            .ok_or("Missing main window")?;
         {
             let mut store = backend.store.lock().map_err(err)?;
             store.require_unlocked()?;
