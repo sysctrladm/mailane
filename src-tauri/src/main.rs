@@ -1885,7 +1885,14 @@ mod tests {
         assert!(should_lock_vault(false, true, true, 1, 60.0, 60.0));
         assert!(!should_lock_vault(false, true, true, 1, 60.0, -1.0));
         assert!(!should_lock_vault(false, true, true, 1, 60.0, f64::NAN));
-        assert!(!should_lock_vault(false, true, true, 1, 60.0, f64::INFINITY));
+        assert!(!should_lock_vault(
+            false,
+            true,
+            true,
+            1,
+            60.0,
+            f64::INFINITY
+        ));
         assert!(!should_lock_vault(false, true, true, 5, 299.0, 900.0));
         assert!(!should_lock_vault(false, true, true, 5, 900.0, 299.0));
         assert!(should_lock_vault(false, true, true, 5, 300.0, 300.0));
