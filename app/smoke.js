@@ -319,6 +319,23 @@
   assert(vaultState.unlocked,'Unable to reopen after shortcut lock');click('#rail .rail-lock');
   for(let i=0;i<60&&(!lockingView||lockRequest);i++)await wait(100);
   assert(lockingView&&!(await api.vault('lockState')).unlocked,'Rail lock did not lock backend');
+  stage='automatic vault lock monitor';
+  lockingView=false;document.body.classList.remove('vault-locking');vaultState=await api.vault('unlock',{password:smokePassword});await enterMailbox();
+  settings('Credential Vault');assert(document.querySelector('#modal').open,'Settings not open for idle test');
+  assert(await setPref({vault_timeout:1,vault_screen_lock:false}),'Could not save one-minute timeout');
+  assert((await api.state()).prefs.vault_timeout===1,'One-minute timeout not persisted');
+  // Simulate physical inactivity only; use the actual 60-second monotonic session clock.
+  const started=performance.now();await invoke('smoke_idle',{seconds:59});
+  await wait(3000);assert(!lockingView&&vaultState.unlocked,'Fresh session locked before timeout');
+  // Keep the idle sample below the threshold even after the session is old enough.
+  while(performance.now()-started<61000&&!lockingView)await wait(100);
+  assert(!lockingView&&vaultState.unlocked,'Monitor locked below the idle threshold');
+  await invoke('smoke_idle',{seconds:60});
+  // Do not call any backend command here: only the autonomous monitor can lock.
+  for(let i=0;i<100&&!lockingView;i++)await wait(100);
+  assert(lockingView&&!document.querySelector('dialog[open]'),'Automatic lock event did not close Settings');
+  assert(!(await api.vault('lockState')).unlocked,'Automatic lock did not close the backend');
+  blocked=false;try{await api.state();}catch{blocked=true;}assert(blocked,'Mailbox state available after automatic lock');
   await invoke('smoke_finish',{error:null});
  }catch(e){await invoke('smoke_finish',{error:stage+': '+String(e.message||e)+(e.stack?'\n'+e.stack:'')});}
 })();

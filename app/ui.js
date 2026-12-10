@@ -6,7 +6,7 @@ document.addEventListener('keydown',()=>{document.documentElement.dataset.inputM
 const paths={
  eye:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
  eyeOff:'M3 3l18 18 M10 5.2c.7-.1 1.3-.2 2-.2 6.5 0 10 7 10 7a18 18 0 0 1-3.1 3.8 M6.2 6.2C3.6 8.3 2 12 2 12s3.5 7 10 7c1.8 0 3.4-.5 4.8-1.3 M9.9 9.9a3 3 0 0 0 4.2 4.2',
- fingerprint:'M4 13a12 12 0 0 1 24 0 M4 17v4 M8 23c2-3 0-6 0-10a8 8 0 0 1 16 0c0 5 0 10-3 14 M12 27c4-5 0-9 0-14a4 4 0 0 1 8 0c0 6-1 12-4 16 M16 13c1 5 0 9-2 12 M28 17l-1 6',
+ fingerprint:'M4 12a8 8 0 0 1 16 0 M7 14v-2a5 5 0 0 1 10 0v3 M10 12v3c0 3-1 5-3 7 M13 12v4c0 2 1 4 2 5 M4 15v2 M20 15v3',
 
  conversation:'M3 6v10a2 2 0 0 0 2 2h3 M3 12h5 M9 6h12 M12 12h9 M12 18h9',
  appearance:'M12 3v2 M12 19v2 M3 12h2 M19 12h2 M5.6 5.6 7 7 M17 17l1.4 1.4 M5.6 18.4 7 17 M17 7l1.4-1.4 M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
@@ -43,7 +43,7 @@ function directional(tag,cls,txt){const n=node(tag,cls,txt);n.dir='auto';return 
 function quoteDetails(content){const d=node('details','quoted-content');d.append(node('summary','','Quoted text'),content);return d;}
 function messageText(txt,collapse=true){if(!collapse)return directional('div','bodytext bidi-text',txt);const root=node('div','bodytext bidi-text');for(const part of splitPlainQuotes(txt)){const text=directional('div','plain-paragraph',part.text);root.append(part.quoted?quoteDetails(text):text);}return root;}
 function readActionIcon(unread){return unread?'mailCheck':'mail';}
-function icon(name){const n=document.createElementNS('http://www.w3.org/2000/svg','svg');n.setAttribute('viewBox',name==='fingerprint'?'0 0 32 32':'0 0 24 24');n.setAttribute('aria-hidden','true');if(name==='more')n.setAttribute('class','icon-more');if(name==='spinner')n.setAttribute('class','loading-spinner');const p=document.createElementNS(n.namespaceURI,'path');p.setAttribute('d',paths[name]||paths.mail);n.append(p);return n;}
+function icon(name){const n=document.createElementNS('http://www.w3.org/2000/svg','svg');n.setAttribute('viewBox','0 0 24 24');n.setAttribute('aria-hidden','true');if(name==='more')n.setAttribute('class','icon-more');if(name==='spinner')n.setAttribute('class','loading-spinner');const p=document.createElementNS(n.namespaceURI,'path');p.setAttribute('d',paths[name]||paths.mail);n.append(p);return n;}
 function button(label,ic,fn,cls='',only=false){const b=node('button',cls);b.type='button';if(only){b.classList.add('icon-only');b.title=label;}b.setAttribute('aria-label',label);if(ic)b.append(icon(ic));if(!only)b.append(document.createTextNode(label));b.addEventListener('click',fn);return b;}
 const empty=(ic,title,description,action)=>{const e=node('div','empty');e.append(icon(ic),node('strong','',title),node('p','',description));if(action)e.append(action);return e;};
 let vaultState={exists:false,unlocked:false};
@@ -382,7 +382,7 @@ async function requestQuit(confirm=(api&&!vaultState.unlocked?vaultState.confirm
 (async()=>{
  try{
  if(window.__TAURI__?.event?.listen){const listen=window.__TAURI__.event.listen;
- await listen('mail-vault-changed',e=>{const wasUnlocked=vaultState.unlocked;vaultState={...vaultState,unlocked:!!e.payload.unlocked};if(wasUnlocked&&!vaultState.unlocked&&!window.__mailaneSmokeActive)lockMailboxView();});
+ await listen('mail-vault-changed',e=>{const wasUnlocked=vaultState.unlocked;vaultState={...vaultState,unlocked:!!e.payload.unlocked};if(wasUnlocked&&!vaultState.unlocked&&(!window.__mailaneSmokeActive||e.payload.automatic))lockMailboxView();});
  window.addEventListener('focus',reconcileVaultLock);document.addEventListener('visibilitychange',()=>{if(!document.hidden)reconcileVaultLock();});setInterval(reconcileVaultLock,3000);
  await listen('mail-quit-requested',e=>requestQuit(e.payload!==false));
  await listen('mail-sync-start',e=>{if(!vaultState.unlocked)return;const p=e.payload;syncStates[JSON.stringify([p.accountId,p.folder])]='Syncing…';updateSyncStatus();});

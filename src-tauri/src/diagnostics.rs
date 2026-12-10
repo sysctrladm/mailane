@@ -14,6 +14,7 @@ const EVENTS: &[&str] = &[
     "vault",
     "vaultLock",
     "vaultAutoLock",
+    "vaultIdleSample",
     "startup",
     "state",
     "prefs",
@@ -191,7 +192,23 @@ impl Diagnostics {
             self.prune_locked(&c, 0);
         }
     }
+    pub fn record_idle(&self, idle: f64, source: i32, elapsed: f64, timeout: u64, lock: bool) {
+        let source = match source {
+            1 => "iohid",
+            2 => "coregraphics",
+            3 => "wake",
+            4 => "smoke",
+            _ => "unavailable",
+        };
+        let details = format!(
+            " source={source} idle_seconds={idle:.1} session_seconds={elapsed:.1} timeout_minutes={timeout} lock={lock}"
+        );
+        self.record_with_details("vaultIdleSample", Ok(()), 0, &details);
+    }
     pub fn record(&self, event: &str, outcome: Result<(), &str>, ms: u128) {
+        self.record_with_details(event, outcome, ms, "");
+    }
+    fn record_with_details(&self, event: &str, outcome: Result<(), &str>, ms: u128, details: &str) {
         if !EVENTS.contains(&event) {
             return;
         }
@@ -228,13 +245,14 @@ impl Diagnostics {
             return;
         }
         let line = format!(
-            "{} {} {} {} duration_ms={} operation_id={}\n",
+            "{} {} {} {} duration_ms={} operation_id={}{}\n",
             now(),
             level,
             event,
             kind,
             ms,
-            uuid::Uuid::new_v4()
+            uuid::Uuid::new_v4(),
+            details
         );
         if self.ensure().is_err() {
             eprintln!("Mailane diagnostic directory unavailable");
@@ -420,6 +438,9 @@ impl Diagnostics {
                     "vault.log",
                     &[
                         "vault",
+                        "vaultLock",
+                        "vaultAutoLock",
+                        "vaultIdleSample",
                         "vault_unlock",
                         "vault_enrollment",
                         "vault_backup",
@@ -511,7 +532,10 @@ mod tests {
             15,
         );
         d.record("secret@example.com", Ok(()), 0);
+        d.record_idle(60.0, 1, 61.0, 1, true);
         let log = d.read().unwrap();
+        assert!(log.contains("source=iohid idle_seconds=60.0"));
+        assert!(log.contains("session_seconds=61.0 timeout_minutes=1 lock=true"));
         assert!(log.contains("send authentication"));
         assert!(!log.contains("secret") && !log.contains("hunter2"));
         d.clear().unwrap();

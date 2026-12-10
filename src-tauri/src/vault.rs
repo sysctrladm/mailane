@@ -604,7 +604,7 @@ pub mod native {
         ) -> i32;
         fn mailane_lock_observe();
         fn mailane_lock_pending() -> i32;
-        fn mailane_idle_seconds() -> f64;
+        fn mailane_idle_seconds(source: *mut i32) -> f64;
         fn mailane_continuous_seconds() -> f64;
         fn mailane_shutdown_pending() -> i32;
     }
@@ -666,8 +666,10 @@ pub mod native {
     pub fn pending() -> bool {
         unsafe { mailane_lock_pending() != 0 }
     }
-    pub fn idle() -> f64 {
-        unsafe { mailane_idle_seconds() }
+    pub fn idle() -> (f64, i32) {
+        let mut source = 0;
+        let seconds = unsafe { mailane_idle_seconds(&mut source) };
+        (seconds, source)
     }
     pub fn continuous_seconds() -> f64 {
         unsafe { mailane_continuous_seconds() }

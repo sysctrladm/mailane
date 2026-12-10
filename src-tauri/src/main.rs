@@ -191,6 +191,7 @@ struct Store {
     data: Data,
     lock_notice: bool,
     unlocked_at: f64,
+    smoke_idle: Option<f64>,
     generation: u64,
     confirm_quit: bool,
     network: network::Registry,
@@ -355,7 +356,13 @@ fn should_lock_vault(
     idle: f64,
 ) -> bool {
     let limit = timeout_minutes as f64 * 60.0;
-    (pending && screen_lock) || (unlocked && limit > 0.0 && elapsed >= limit && idle >= limit)
+    (pending && screen_lock)
+        || (unlocked
+            && limit > 0.0
+            && elapsed.is_finite()
+            && idle.is_finite()
+            && elapsed >= limit
+            && idle >= limit)
 }
 impl Store {
     fn locked(dir: PathBuf) -> Res<Self> {
@@ -397,6 +404,7 @@ impl Store {
             data: Data::default(),
             lock_notice: false,
             unlocked_at: 0.0,
+            smoke_idle: None,
             generation: 0,
             confirm_quit,
             network: network::Registry::default(),
@@ -487,21 +495,31 @@ impl Store {
         self.data = Data::default();
     }
     fn enforce_vault_lock(&mut self) {
+        let _ = self.enforce_vault_lock_sample();
+    }
+    fn enforce_vault_lock_sample(&mut self) -> Option<(f64, i32, f64, u64, bool)> {
         let pending = vault::native::pending();
         // Consume a wake sample even when locked so it cannot affect a new session.
-        let idle = vault::native::idle();
+        let (idle, source) = match self.smoke_idle {
+            Some(seconds) => (seconds, 4),
+            None => vault::native::idle(),
+        };
         let elapsed = vault::native::continuous_seconds() - self.unlocked_at;
-        if should_lock_vault(
+        let unlocked = self.vault.unlocked();
+        let timeout = self.data.prefs.vault_timeout;
+        let lock = should_lock_vault(
             pending,
             self.data.prefs.vault_screen_lock,
-            self.vault.unlocked(),
-            self.data.prefs.vault_timeout,
+            unlocked,
+            timeout,
             elapsed,
             idle,
-        ) {
+        );
+        if lock {
             self.lock_storage();
         }
         self.network.expire();
+        (unlocked && timeout > 0).then_some((idle, source, elapsed, timeout, lock))
     }
     fn password(&mut self, a: &Account) -> Res<Zeroizing<String>> {
         self.enforce_vault_lock();
@@ -1237,27 +1255,41 @@ fn vault_status(s: &Store) -> Value {
     json!({"exists":s.vault.exists(),"unlocked":s.db.is_some() && s.vault.unlocked(),"confirmQuit":s.confirm_quit,"touchEnabled":s.vault.touch_enabled(),"touchAvailable":vault::native::availability()==0,"orphanCount":s.vault.orphan_count(&s.data.accounts.iter().map(|a|a.id.clone()).collect::<Vec<_>>()),"accounts":s.data.accounts})
 }
 fn start_vault_monitor(app: tauri::AppHandle) {
-    std::thread::spawn(move || loop {
-        let backend = app.state::<Backend>();
-        let locked = if let Ok(mut s) = backend.store.try_lock() {
-            s.enforce_vault_lock();
-            let locked = std::mem::take(&mut s.lock_notice);
-            if locked {
-                // Publish before releasing the session mutex, not after badge work.
-                let _ = app.emit(
-                    "mail-vault-changed",
-                    json!({"unlocked":false,"automatic":true}),
-                );
+    std::thread::spawn(move || {
+        let mut last_sample = std::time::Instant::now() - Duration::from_secs(15);
+        loop {
+            let backend = app.state::<Backend>();
+            let mut sample = None;
+            let locked = if let Ok(mut s) = backend.store.try_lock() {
+                sample = s.enforce_vault_lock_sample();
+                let locked = std::mem::take(&mut s.lock_notice);
+                if locked {
+                    // Publish before releasing the session mutex, not after badge work.
+                    let _ = app.emit(
+                        "mail-vault-changed",
+                        json!({"unlocked":false,"automatic":true}),
+                    );
+                }
+                locked
+            } else {
+                false
+            };
+            if let Some((idle, source, elapsed, timeout, lock)) = sample {
+                if lock || last_sample.elapsed() >= Duration::from_secs(15) {
+                    backend
+                        .diagnostics
+                        .record_idle(idle, source, elapsed, timeout, lock);
+                    last_sample = std::time::Instant::now();
+                }
             }
-            locked
-        } else {
-            false
-        };
-        if locked {
-            backend.diagnostics.record("vaultAutoLock", Ok(()), 0);
-            sync::badge(&app);
+            if locked {
+                backend.diagnostics.record("vaultAutoLock", Ok(()), 0);
+                if !backend.smoke {
+                    sync::badge(&app);
+                }
+            }
+            std::thread::sleep(Duration::from_secs(1));
         }
-        std::thread::sleep(Duration::from_secs(1));
     });
 }
 #[tauri::command]
@@ -1694,6 +1726,20 @@ fn quit_confirmed(app: tauri::AppHandle) {
 fn smoke_mode(state: tauri::State<'_, Backend>) -> bool {
     state.smoke
 }
+// Only isolated --smoke-test profiles can inject idle samples. The actual
+// monitor, continuous clock, persisted preference and lock event are unchanged.
+#[tauri::command]
+fn smoke_idle(state: tauri::State<'_, Backend>, seconds: u64) -> Res<()> {
+    if !state.smoke || seconds > 600 {
+        return Err("Idle injection is only available in smoke tests".into());
+    }
+    let mut store = state.store.lock().map_err(err)?;
+    store.require_unlocked()?;
+    store.smoke_idle = Some(seconds as f64);
+    let (native_idle, source) = vault::native::idle();
+    println!("Native idle probe: source={source}, seconds={native_idle:.1}");
+    Ok(())
+}
 #[tauri::command]
 fn smoke_finish(app: tauri::AppHandle, state: tauri::State<'_, Backend>, error: Option<String>) {
     if state.smoke {
@@ -1710,7 +1756,7 @@ fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke-test");
     if smoke {
         std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_secs(45));
+            std::thread::sleep(Duration::from_secs(150));
             eprintln!("Smoke test timed out");
             std::process::exit(1);
         });
@@ -1725,6 +1771,9 @@ fn main() {
                 app.path().app_data_dir()?.join("v3")
             };
             let mut store = Store::locked(dir.clone()).map_err(std::io::Error::other)?;
+            if smoke {
+                store.smoke_idle = Some(0.0);
+            }
             let diagnostics = Arc::new(diagnostics::Diagnostics::new(
                 dir.join("logs"),
                 &store.data.prefs,
@@ -1765,8 +1814,8 @@ fn main() {
                     .map_err(std::io::Error::other)?;
                 sync::badge(&handle);
                 sync::start(handle.clone());
-                start_vault_monitor(handle);
             }
+            start_vault_monitor(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1788,6 +1837,7 @@ fn main() {
             fetch_remote_image,
             quit_confirmed,
             smoke_mode,
+            smoke_idle,
             smoke_finish
         ])
         .build(tauri::generate_context!())
@@ -1833,6 +1883,9 @@ mod tests {
         assert!(!should_lock_vault(false, true, true, 1, 59.0, 60.0));
         assert!(!should_lock_vault(false, true, true, 1, 60.0, 59.0));
         assert!(should_lock_vault(false, true, true, 1, 60.0, 60.0));
+        assert!(!should_lock_vault(false, true, true, 1, 60.0, -1.0));
+        assert!(!should_lock_vault(false, true, true, 1, 60.0, f64::NAN));
+        assert!(!should_lock_vault(false, true, true, 1, 60.0, f64::INFINITY));
         assert!(!should_lock_vault(false, true, true, 5, 299.0, 900.0));
         assert!(!should_lock_vault(false, true, true, 5, 900.0, 299.0));
         assert!(should_lock_vault(false, true, true, 5, 300.0, 300.0));

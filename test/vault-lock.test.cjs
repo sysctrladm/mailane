@@ -54,7 +54,7 @@ test('all manual entry points converge on one action and rail remains visible',(
 });
 test('native monitor uses sleep-inclusive physical inactivity and publishes lock before badge updates',()=>{
  assert.match(native,/mach_continuous_time\(\)/);assert.match(native,/kCGEventSourceStateHIDSystemState/);assert.match(native,/NSWorkspaceDidWakeNotification/);assert.match(native,/atomic_exchange\(&wake_idle,0\.0\)/);
- const monitor=rust.slice(rust.indexOf('fn start_vault_monitor('),rust.indexOf('async fn vault_request('));assert.ok(monitor.indexOf('app.emit(')<monitor.indexOf('sync::badge('));assert.match(monitor,/s\.enforce_vault_lock\(\)/);
+ const monitor=rust.slice(rust.indexOf('fn start_vault_monitor('),rust.indexOf('async fn vault_request('));assert.ok(monitor.indexOf('app.emit(')<monitor.indexOf('sync::badge('));assert.match(monitor,/s\.enforce_vault_lock_sample\(\)/);
  assert.match(rust,/if op == "lockState" \{\s*return Ok\(json!\(\{"unlocked":s\.db\.is_some\(\) && s\.vault\.unlocked\(\)\}\)\);/);
 });
 test('idle timeout defaults to Never without changing existing choices or screen lock',()=>{
@@ -80,8 +80,22 @@ test('only the appearance setting survives locked startup, and system mode follo
  assert.equal(boot(true,{getItem(){throw Error('disabled');}}).document.documentElement.dataset.theme,'dark');
  assert.match(ui,/saveGateTheme\(prefs.theme\);theme\(\);preferenceSaved=/);
 });
-test('preferred Option A fingerprint has the complete 32-unit path and an independent viewBox',()=>{
- const path='M4 13a12 12 0 0 1 24 0 M4 17v4 M8 23c2-3 0-6 0-10a8 8 0 0 1 16 0c0 5 0 10-3 14 M12 27c4-5 0-9 0-14a4 4 0 0 1 8 0c0 6-1 12-4 16 M16 13c1 5 0 9-2 12 M28 17l-1 6';
- assert.ok(ui.includes("fingerprint:'"+path+"'"));assert.ok(ui.includes("name==='fingerprint'?'0 0 32 32':'0 0 24 24'"));
- assert.match(css,/\.vault-touch-inline svg\{width:24px;height:24px;stroke-width:1.65\}/);
+test('verified original fingerprint path and 24-unit viewBox are restored',()=>{
+ const path='M4 12a8 8 0 0 1 16 0 M7 14v-2a5 5 0 0 1 10 0v3 M10 12v3c0 3-1 5-3 7 M13 12v4c0 2 1 4 2 5 M4 15v2 M20 15v3';
+ assert.ok(ui.includes("fingerprint:'"+path+"'"));assert.ok(ui.includes("n.setAttribute('viewBox','0 0 24 24')"));
+ assert.match(css,/\.vault-touch-inline svg\{width:24px;height:24px;stroke-width:1.6\}/);
+});
+test('native idle source uses IOHIDSystem with explicit input-event fallback',()=>{
+ assert.match(native,/IOServiceMatching\("IOHIDSystem"\)/);assert.match(native,/CFSTR\("HIDIdleTime"\)/);
+ assert.match(native,/nanos \/ 1e9/);assert.match(native,/if \(idle >= 0\.0\) \{ \*source = 1; return idle; \}/);
+ assert.match(native,/kCGEventKeyDown/);assert.match(native,/kCGEventScrollWheel/);assert.doesNotMatch(native,/kCGAnyInputEventType/);
+ assert.match(native,/IOObjectRelease\(service\)/);assert.match(native,/CFRelease\(value\)/);
+});
+test('native smoke exercises the autonomous monitor and only smoke mode can inject idle',()=>{
+ const smoke=fs.readFileSync('app/smoke.js','utf8');
+ assert.match(rust,/if !state\.smoke \|\| seconds > 600/);
+ assert.match(rust,/start_vault_monitor\(app.handle\(\).clone\(\)\);/);
+ assert.match(smoke,/invoke\('smoke_idle',\{seconds:60\}\)/);assert.match(smoke,/Automatic lock event did not close Settings/);
+ assert.match(ui,/!window\.__mailaneSmokeActive\|\|e\.payload\.automatic/);
+ assert.match(rust,/record_idle\(idle, source, elapsed, timeout, lock\)/);
 });

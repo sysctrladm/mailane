@@ -76,6 +76,7 @@ fn main() {
             "Security",
             "LocalAuthentication",
             "CoreGraphics",
+            "IOKit",
             "CryptoKit",
         ] {
             println!("cargo:rustc-link-lib=framework={f}");
