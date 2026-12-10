@@ -80,10 +80,11 @@ test('only the appearance setting survives locked startup, and system mode follo
  assert.equal(boot(true,{getItem(){throw Error('disabled');}}).document.documentElement.dataset.theme,'dark');
  assert.match(ui,/saveGateTheme\(prefs.theme\);theme\(\);preferenceSaved=/);
 });
-test('verified original fingerprint path and 24-unit viewBox are restored',()=>{
- const path='M4 12a8 8 0 0 1 16 0 M7 14v-2a5 5 0 0 1 10 0v3 M10 12v3c0 3-1 5-3 7 M13 12v4c0 2 1 4 2 5 M4 15v2 M20 15v3';
+test('uploaded fingerprint SVG geometry and stroke width 2 are preserved',()=>{
+ const path='M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4 M14 13.12c0 2.38 0 6.38-1 8.88 M17.29 21.02c.12-.6.43-2.3.5-3.02 M2 12a10 10 0 0 1 18-6 M2 16h.01 M21.8 16c.2-2 .131-5.354 0-6 M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2 M8.65 22c.21-.66.45-1.32.57-2 M9 6.8a6 6 0 0 1 9 5.2v2';
  assert.ok(ui.includes("fingerprint:'"+path+"'"));assert.ok(ui.includes("n.setAttribute('viewBox','0 0 24 24')"));
- assert.match(css,/\.vault-touch-inline svg\{width:24px;height:24px;stroke-width:1.6\}/);
+ assert.match(css,/\.vault-touch-inline svg\{width:24px;height:24px;stroke-width:2\}/);
+ assert.match(css,/svg\.icon-fingerprint\{stroke-width:2;stroke-linecap:round;stroke-linejoin:round\}/);
 });
 test('native idle source uses IOHIDSystem with explicit input-event fallback',()=>{
  assert.match(native,/IOServiceMatching\("IOHIDSystem"\)/);assert.match(native,/CFSTR\("HIDIdleTime"\)/);
@@ -98,4 +99,30 @@ test('native smoke exercises the autonomous monitor and only smoke mode can inje
  assert.match(smoke,/invoke\('smoke_idle',\{seconds:60\}\)/);assert.match(smoke,/Automatic lock event did not close Settings/);
  assert.match(ui,/!window\.__mailaneSmokeActive\|\|e\.payload\.automatic/);
  assert.match(rust,/record_idle\(idle, source, elapsed, timeout, lock\)/);
+});
+
+test('native activity is scoped to an enabled unlocked timer and permits idle system sleep',()=>{
+ assert.match(native,/beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep/);
+ assert.match(native,/endActivity:idle_monitor_activity/);assert.match(native,/idle_monitor_activity = nil/);
+ assert.equal((rust.match(/vault::native::idle_monitor_active\(self\.data\.prefs\.vault_timeout > 0\)/g)||[]).length,2);
+ const lock=rust.slice(rust.indexOf('fn lock_storage('),rust.indexOf('fn enforce_vault_lock('));assert.match(lock,/idle_monitor_active\(false\)/);
+});
+test('minimized smoke requires backend lock before restore, independently of status reconciliation',()=>{
+ const smoke=fs.readFileSync('app/smoke.js','utf8');const cmd=rust.slice(rust.indexOf('async fn smoke_minimized_lock('),rust.indexOf('fn smoke_finish('));
+ assert.match(cmd,/if !app\.state::<Backend>\(\)\.smoke/);assert.match(cmd,/window\.minimize\(\)/);assert.match(cmd,/window\.is_minimized\(\)/);
+ assert.match(cmd,/store\.db\.is_none\(\) && !store\.vault\.unlocked\(\)/);assert.doesNotMatch(cmd,/enforce_vault_lock|vault_request|lock_storage/);
+ assert.ok(cmd.indexOf('store.db.is_none()')<cmd.indexOf('window.unminimize()'));
+ assert.match(smoke,/for\(const settingsOpen of \[false,true\]\)/);assert.match(smoke,/await invoke\('smoke_minimized_lock'\);\s*window\.__mailaneMinimizedSmokeActive=true/);
+});
+test('returning from a hidden window keeps protected UI concealed until state is reconciled',async()=>{
+ const f=fixture(async()=>({unlocked:true}));let unhidden=0;f.ctx.document={hidden:false,body:{classList:{remove(name){assert.equal(name,'vault-resume-check');unhidden++;}}}};
+ await f.reconcile();assert.equal(unhidden,1);f.ctx.document.hidden=true;await f.reconcile();assert.equal(unhidden,1);
+ f.ctx.window.__mailaneSmokeActive=true;f.ctx.document.hidden=false;await f.reconcile();assert.equal(unhidden,1);f.ctx.window.__mailaneMinimizedSmokeActive=true;await f.reconcile();assert.equal(unhidden,2);
+ assert.match(css,/body\.vault-resume-check > :not\(#vault-gate\)\{visibility:hidden!important\}/);
+});
+test('shortcut editor uses fixed aligned columns and compact icon actions without inline error rows',()=>{
+ const editor=fs.readFileSync('app/settings-shortcuts.js','utf8');
+ assert.match(editor,/shortcut-action shortcut-clear',true/);assert.match(editor,/shortcut-action shortcut-cancel',true/);
+ assert.match(editor,/e\.key==='Escape'\)\{stop\(\);return;\}/);assert.match(editor,/aria-invalid/);assert.doesNotMatch(editor,/row\.append\(error|node\('div','error'\)/);
+ assert.match(css,/grid-template-columns:minmax\(0,1fr\) 108px 30px 30px/);assert.match(css,/\.shortcut-row \.shortcut-reset,#modal \.shortcut-row \.shortcut-cancel\{grid-column:4\}/);
 });

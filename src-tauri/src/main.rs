@@ -454,6 +454,7 @@ impl Store {
                 self.unlocked_at = vault::native::continuous_seconds();
                 self.set_quit_confirmation(data.prefs.confirm_quit);
                 self.data = data;
+                vault::native::idle_monitor_active(self.data.prefs.vault_timeout > 0);
                 self.generation = self.generation.wrapping_add(1);
                 if let Some(d) = &self.diagnostics {
                     d.configure(&self.data.prefs);
@@ -493,6 +494,7 @@ impl Store {
         self.vault.lock();
         self.unlocked_at = 0.0;
         self.data = Data::default();
+        vault::native::idle_monitor_active(false);
     }
     fn enforce_vault_lock(&mut self) {
         let _ = self.enforce_vault_lock_sample();
@@ -568,6 +570,7 @@ impl Store {
         result?;
         self.set_quit_confirmation(next.prefs.confirm_quit);
         self.data = next;
+        vault::native::idle_monitor_active(self.data.prefs.vault_timeout > 0);
         Ok(())
     }
     fn account(&self, id: &str) -> Res<Account> {
@@ -1740,6 +1743,64 @@ fn smoke_idle(state: tauri::State<'_, Backend>, seconds: u64) -> Res<()> {
     println!("Native idle probe: source={source}, seconds={native_idle:.1}");
     Ok(())
 }
+// Verify actual backend state while the WebView is minimized. Do not invoke
+// vault status or any command that could enforce locking on behalf of the monitor.
+#[tauri::command]
+async fn smoke_minimized_lock(app: tauri::AppHandle) -> Res<()> {
+    if !app.state::<Backend>().smoke {
+        return Err("Minimized test is only available in smoke tests".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let backend = app.state::<Backend>();
+        let window = app.get_webview_window("main").ok_or("Missing main window")?;
+        {
+            let mut store = backend.store.lock().map_err(err)?;
+            store.require_unlocked()?;
+            if store.data.prefs.vault_timeout != 1 || store.data.prefs.vault_screen_lock {
+                return Err("Minimized test requires the isolated one-minute timeout".into());
+            }
+            store.smoke_idle = Some(0.0);
+        }
+        window.minimize().map_err(err)?;
+        let result = (|| -> Res<()> {
+            let start = std::time::Instant::now();
+            while !window.is_minimized().map_err(err)? {
+                if start.elapsed() >= Duration::from_secs(5) {
+                    return Err("Native window did not minimize".into());
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            {
+                let mut store = backend.store.lock().map_err(err)?;
+                store.require_unlocked()?;
+                store.smoke_idle = Some(60.0);
+            }
+            loop {
+                let locked = {
+                    let store = backend.store.lock().map_err(err)?;
+                    store.db.is_none() && !store.vault.unlocked()
+                };
+                if locked {
+                    if !window.is_minimized().map_err(err)? {
+                        return Err("Window restored before automatic lock".into());
+                    }
+                    return Ok(());
+                }
+                if start.elapsed() >= Duration::from_secs(75) {
+                    return Err("Backend did not lock while minimized".into());
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        })();
+        let restored = window.unminimize().map_err(err);
+        result?;
+        restored?;
+        println!("Native monitor locked backend before restoring minimized window");
+        Ok(())
+    })
+    .await
+    .map_err(err)?
+}
 #[tauri::command]
 fn smoke_finish(app: tauri::AppHandle, state: tauri::State<'_, Backend>, error: Option<String>) {
     if state.smoke {
@@ -1756,7 +1817,7 @@ fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke-test");
     if smoke {
         std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_secs(150));
+            std::thread::sleep(Duration::from_secs(300));
             eprintln!("Smoke test timed out");
             std::process::exit(1);
         });
@@ -1838,6 +1899,7 @@ fn main() {
             quit_confirmed,
             smoke_mode,
             smoke_idle,
+            smoke_minimized_lock,
             smoke_finish
         ])
         .build(tauri::generate_context!())

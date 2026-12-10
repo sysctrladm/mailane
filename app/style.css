@@ -453,9 +453,22 @@ html[data-input-mode=pointer] .message:focus .sender,html[data-input-mode=arrow]
 .vault-password-control button.icon-only:hover,.vault-password-control button.icon-only:focus-visible{background:var(--selected);color:var(--ink)}
 .vault-password-control .vault-touch-inline.icon-only{flex-basis:40px;width:40px;margin-left:2px}
 .vault-touch-inline::before{content:'';position:absolute;left:0;top:5px;bottom:5px;width:1px;background:var(--line)}
-.vault-touch-inline svg{width:24px;height:24px;stroke-width:1.6}
+.vault-touch-inline svg{width:24px;height:24px;stroke-width:2}
+svg.icon-fingerprint{stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 
 /* Vault action remains visible above Settings, even in the compact navigation rail. */
 #rail .rail-lock{width:32px;height:32px;min-height:32px;flex:0 0 32px;margin:0;color:var(--soft)}
 #rail .rail-lock-divider{width:22px;height:1px;flex:0 0 1px;background:var(--pane-border,var(--line));margin:-5px 0}
 body.vault-locking > :not(#vault-gate){visibility:hidden!important}
+
+/* Keep shortcut labels, recording fields and action buttons in fixed columns. */
+#modal .shortcut-row{grid-template-columns:minmax(0,1fr) 108px 30px 30px;gap:6px;min-height:44px;padding:6px 0}
+#modal .shortcut-row>span:first-child{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#modal .shortcut-row .shortcut-key,#modal .shortcut-row .shortcut-record{grid-column:2;width:108px;min-width:0;height:30px;min-height:30px!important;padding:0 6px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#modal .shortcut-row .shortcut-action,#modal .shortcut-row .shortcut-reset{width:30px;min-width:30px;height:30px;min-height:30px!important;padding:5px;display:grid;place-items:center}
+#modal .shortcut-row .shortcut-clear{grid-column:3}
+#modal .shortcut-row .shortcut-reset,#modal .shortcut-row .shortcut-cancel{grid-column:4}
+#modal .shortcut-row .shortcut-action svg,#modal .shortcut-row .shortcut-reset svg{width:16px;height:16px}
+#modal .shortcut-feedback{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#modal .shortcut-row .shortcut-record[aria-invalid=true]{border-color:var(--accent)}
+body.vault-resume-check > :not(#vault-gate){visibility:hidden!important}

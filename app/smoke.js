@@ -137,7 +137,7 @@
   listHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
   assert(Math.abs(document.querySelector('#sidebar').getBoundingClientRect().width-sideBefore)<1,'Resizing the list changed the sidebar');await setPref({list_width:null});
   settings('Mail Accounts');click('.account-buttons button[aria-label="Remove"]');assert(document.querySelector('.credential-cleanup input').checked,'Credential cleanup not selected by default');click('.modal-foot button[aria-label="Cancel"]');
-  stage='custom shortcut recording';click('.settings-tab[aria-label="Keyboard Shortcuts"]');assert(!document.querySelector('.shortcut-search'),'Shortcut search still present');const first=document.querySelector('.shortcut-key');first.click();const record=document.querySelector('.shortcut-record');record.dispatchEvent(new KeyboardEvent('keydown',{key:'n',code:'KeyN',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));for(let i=0;i<30&&document.querySelector('.shortcut-record');i++)await wait(100);assert((await window.mailAPI.state()).prefs.shortcuts.compose==='Meta+Shift+KeyN','Shortcut did not persist');await setPref({shortcuts:{}});document.querySelector('#modal').close();
+  stage='custom shortcut recording';click('.settings-tab[aria-label="Keyboard Shortcuts"]');assert(!document.querySelector('.shortcut-search'),'Shortcut search still present');const first=document.querySelector('.shortcut-key'),firstRow=first.closest('.shortcut-row'),normalHeight=firstRow.getBoundingClientRect().height,normalKey=first.getBoundingClientRect(),normalReset=firstRow.querySelector('.shortcut-reset').getBoundingClientRect();first.click();let record=document.querySelector('.shortcut-record');const recordingRow=record.closest('.shortcut-row'),captureRect=record.getBoundingClientRect(),clearRect=recordingRow.querySelector('.shortcut-clear').getBoundingClientRect(),cancelRect=recordingRow.querySelector('.shortcut-cancel').getBoundingClientRect();assert(Math.abs(recordingRow.getBoundingClientRect().height-normalHeight)<1&&Math.abs(captureRect.x-normalKey.x)<1&&Math.abs(captureRect.width-normalKey.width)<1&&Math.abs(cancelRect.x-normalReset.x)<1&&Math.abs(clearRect.y-captureRect.y)<1&&Math.abs(cancelRect.y-captureRect.y)<1,'Shortcut recording shifted the row layout');record.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));assert(!document.querySelector('.shortcut-record'),'Escape did not cancel recording');document.querySelector('.shortcut-key').click();record=document.querySelector('.shortcut-record');record.dispatchEvent(new KeyboardEvent('keydown',{key:'n',code:'KeyN',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));for(let i=0;i<30&&document.querySelector('.shortcut-record');i++)await wait(100);assert((await window.mailAPI.state()).prefs.shortcuts.compose==='Meta+Shift+KeyN','Shortcut did not persist');await setPref({shortcuts:{}});document.querySelector('#modal').close();
   click('.account-trigger');assert(!document.querySelector('.account-menu').hidden,'Account menu failed');assert(document.querySelectorAll('.account-option').length===2,'Account switch options missing');assert(document.querySelectorAll('.account-option.current-account[aria-current="true"]').length===1&&document.querySelector('.account-active-label')?.textContent==='Active','Active account styling missing');assert(!document.querySelector('.account-option>svg'),'Unexpected account tick icon');click('.account-menu .account-add');assert(document.querySelector('input[name="email"]'),'Add Account missing');document.querySelector('#modal').close();
   click('.sidebar-toggle');assert(document.querySelector('#sidebar').hidden,'Sidebar failed to hide');click('.sidebar-toggle');assert(!document.querySelector('#sidebar').hidden,'Sidebar failed to show');
   stage='multi-selection and delete safety';
@@ -336,6 +336,20 @@
   assert(lockingView&&!document.querySelector('dialog[open]'),'Automatic lock event did not close Settings');
   assert(!(await api.vault('lockState')).unlocked,'Automatic lock did not close the backend');
   blocked=false;try{await api.state();}catch{blocked=true;}assert(blocked,'Mailbox state available after automatic lock');
+  for(const settingsOpen of [false,true]){
+   stage=settingsOpen?'automatic lock minimized with Settings open':'automatic lock minimized main window';
+   lockingView=false;document.body.classList.remove('vault-locking','vault-resume-check');vaultState=await api.vault('unlock',{password:smokePassword});await enterMailbox();
+   await invoke('smoke_idle',{seconds:0});
+   assert(await setPref({vault_timeout:1,vault_screen_lock:false}),'Could not save minimized test preferences');
+   if(settingsOpen)settings('Credential Vault');assert(document.querySelector('#modal').open===settingsOpen,'Unexpected minimized test dialog state');
+   // Reconciliation is suppressed until the native command independently verifies that storage is locked.
+   await invoke('smoke_minimized_lock');
+   window.__mailaneMinimizedSmokeActive=true;
+   try{await reconcileVaultLock();for(let i=0;i<60&&!lockingView;i++)await wait(100);}finally{window.__mailaneMinimizedSmokeActive=false;}
+   assert(lockingView&&!document.querySelector('dialog[open]'),'Minimized lock did not clear the restored interface');
+   assert(!(await api.vault('lockState')).unlocked,'Restored window unexpectedly has an unlocked vault');
+   blocked=false;try{await api.state();}catch{blocked=true;}assert(blocked,'Mailbox state available after minimized automatic lock');
+  }
   await invoke('smoke_finish',{error:null});
  }catch(e){await invoke('smoke_finish',{error:stage+': '+String(e.message||e)+(e.stack?'\n'+e.stack:'')});}
 })();

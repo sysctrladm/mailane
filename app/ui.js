@@ -4,9 +4,10 @@ const $=id=>document.getElementById(id), api=window.mailAPI;
 document.addEventListener('pointerdown',()=>{document.documentElement.dataset.inputMode='pointer';},true);
 document.addEventListener('keydown',()=>{document.documentElement.dataset.inputMode='keyboard';},true);
 const paths={
+ shortcutClear:'M9 5h12v14H9l-7-7z M12 9l6 6 M18 9l-6 6',
  eye:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
  eyeOff:'M3 3l18 18 M10 5.2c.7-.1 1.3-.2 2-.2 6.5 0 10 7 10 7a18 18 0 0 1-3.1 3.8 M6.2 6.2C3.6 8.3 2 12 2 12s3.5 7 10 7c1.8 0 3.4-.5 4.8-1.3 M9.9 9.9a3 3 0 0 0 4.2 4.2',
- fingerprint:'M4 12a8 8 0 0 1 16 0 M7 14v-2a5 5 0 0 1 10 0v3 M10 12v3c0 3-1 5-3 7 M13 12v4c0 2 1 4 2 5 M4 15v2 M20 15v3',
+ fingerprint:'M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4 M14 13.12c0 2.38 0 6.38-1 8.88 M17.29 21.02c.12-.6.43-2.3.5-3.02 M2 12a10 10 0 0 1 18-6 M2 16h.01 M21.8 16c.2-2 .131-5.354 0-6 M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2 M8.65 22c.21-.66.45-1.32.57-2 M9 6.8a6 6 0 0 1 9 5.2v2',
 
  conversation:'M3 6v10a2 2 0 0 0 2 2h3 M3 12h5 M9 6h12 M12 12h9 M12 18h9',
  appearance:'M12 3v2 M12 19v2 M3 12h2 M19 12h2 M5.6 5.6 7 7 M17 17l1.4 1.4 M5.6 18.4 7 17 M17 7l1.4-1.4 M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
@@ -43,7 +44,7 @@ function directional(tag,cls,txt){const n=node(tag,cls,txt);n.dir='auto';return 
 function quoteDetails(content){const d=node('details','quoted-content');d.append(node('summary','','Quoted text'),content);return d;}
 function messageText(txt,collapse=true){if(!collapse)return directional('div','bodytext bidi-text',txt);const root=node('div','bodytext bidi-text');for(const part of splitPlainQuotes(txt)){const text=directional('div','plain-paragraph',part.text);root.append(part.quoted?quoteDetails(text):text);}return root;}
 function readActionIcon(unread){return unread?'mailCheck':'mail';}
-function icon(name){const n=document.createElementNS('http://www.w3.org/2000/svg','svg');n.setAttribute('viewBox','0 0 24 24');n.setAttribute('aria-hidden','true');if(name==='more')n.setAttribute('class','icon-more');if(name==='spinner')n.setAttribute('class','loading-spinner');const p=document.createElementNS(n.namespaceURI,'path');p.setAttribute('d',paths[name]||paths.mail);n.append(p);return n;}
+function icon(name){const n=document.createElementNS('http://www.w3.org/2000/svg','svg');n.setAttribute('viewBox','0 0 24 24');n.setAttribute('aria-hidden','true');if(name==='fingerprint')n.setAttribute('class','icon-fingerprint');if(name==='more')n.setAttribute('class','icon-more');if(name==='spinner')n.setAttribute('class','loading-spinner');const p=document.createElementNS(n.namespaceURI,'path');p.setAttribute('d',paths[name]||paths.mail);n.append(p);return n;}
 function button(label,ic,fn,cls='',only=false){const b=node('button',cls);b.type='button';if(only){b.classList.add('icon-only');b.title=label;}b.setAttribute('aria-label',label);if(ic)b.append(icon(ic));if(!only)b.append(document.createTextNode(label));b.addEventListener('click',fn);return b;}
 const empty=(ic,title,description,action)=>{const e=node('div','empty');e.append(icon(ic),node('strong','',title),node('p','',description));if(action)e.append(action);return e;};
 let vaultState={exists:false,unlocked:false};
@@ -326,14 +327,14 @@ function requestVaultLock(){
 // Native events are primary. Reconcile after focus/resume and periodically in case
 // a suspended WebView missed a lock notification. No JS timer controls the vault.
 async function reconcileVaultLock(){
- if(!api||!vaultState.unlocked||lockingView||lockStatusPending||window.__mailaneSmokeActive)return;
+ if(!api||!vaultState.unlocked||lockingView||lockStatusPending||(window.__mailaneSmokeActive&&!window.__mailaneMinimizedSmokeActive))return;
  lockStatusPending=true;
- try{const state=await api.vault('lockState');if(!state.unlocked)lockMailboxView();}catch(e){console.error('Could not verify vault lock state',e.message);}finally{lockStatusPending=false;}
+ try{const state=await api.vault('lockState');if(!state.unlocked)lockMailboxView();else if(!document.hidden)document.body.classList.remove('vault-resume-check');}catch(e){console.error('Could not verify vault lock state',e.message);}finally{lockStatusPending=false;}
 }
 function lockMailboxView(){
  if(lockingView)return;lockingView=true;vaultState={...vaultState,unlocked:false};
  // Invalidate all pending reader/list requests and hide the WebView immediately.
- ++loadId;++readId;rows=[];selected=null;conversation=null;accounts=[];accountId=null;folders=[];allowedImages.clear();document.body.classList.add('starting');document.body.classList.add('vault-locking');
+ ++loadId;++readId;rows=[];selected=null;conversation=null;accounts=[];accountId=null;folders=[];allowedImages.clear();document.body.classList.add('starting');document.body.classList.remove('vault-resume-check');document.body.classList.add('vault-locking');
  document.querySelectorAll('dialog[open]').forEach(d=>d.close());
  document.querySelectorAll('.app-popover').forEach(p=>p.remove());
  for(const name of ['messages','reader','sidebar','rail-controls','title-leading','title-actions','modal-content','toast'])$(name)?.replaceChildren();
@@ -383,7 +384,7 @@ async function requestQuit(confirm=(api&&!vaultState.unlocked?vaultState.confirm
  try{
  if(window.__TAURI__?.event?.listen){const listen=window.__TAURI__.event.listen;
  await listen('mail-vault-changed',e=>{const wasUnlocked=vaultState.unlocked;vaultState={...vaultState,unlocked:!!e.payload.unlocked};if(wasUnlocked&&!vaultState.unlocked&&(!window.__mailaneSmokeActive||e.payload.automatic))lockMailboxView();});
- window.addEventListener('focus',reconcileVaultLock);document.addEventListener('visibilitychange',()=>{if(!document.hidden)reconcileVaultLock();});setInterval(reconcileVaultLock,3000);
+ window.addEventListener('focus',reconcileVaultLock);document.addEventListener('visibilitychange',()=>{if(document.hidden){if(api&&vaultState.unlocked&&(!window.__mailaneSmokeActive||window.__mailaneMinimizedSmokeActive))document.body.classList.add('vault-resume-check');}else reconcileVaultLock();});setInterval(reconcileVaultLock,3000);
  await listen('mail-quit-requested',e=>requestQuit(e.payload!==false));
  await listen('mail-sync-start',e=>{if(!vaultState.unlocked)return;const p=e.payload;syncStates[JSON.stringify([p.accountId,p.folder])]='Syncing…';updateSyncStatus();});
  await listen('mail-sync-updated',e=>{if(vaultState.unlocked)syncEvent(e.payload);});

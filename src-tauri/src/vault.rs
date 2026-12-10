@@ -603,6 +603,7 @@ pub mod native {
             key: *mut u8,
         ) -> i32;
         fn mailane_lock_observe();
+        fn mailane_idle_monitor_active(active: i32);
         fn mailane_lock_pending() -> i32;
         fn mailane_idle_seconds(source: *mut i32) -> f64;
         fn mailane_continuous_seconds() -> f64;
@@ -662,6 +663,9 @@ pub mod native {
     }
     pub fn observe() {
         unsafe { mailane_lock_observe() }
+    }
+    pub fn idle_monitor_active(active: bool) {
+        unsafe { mailane_idle_monitor_active(i32::from(active)) }
     }
     pub fn pending() -> bool {
         unsafe { mailane_lock_pending() != 0 }

@@ -14,6 +14,22 @@ static double sleep_started = -1.0;
 static double sleep_idle = 0.0;
 static _Atomic(double) wake_idle = 0.0;
 
+// Keep only an enabled, unlocked security timer eligible to execute during
+// App Nap. This activity allows idle system sleep and never wakes the Mac.
+static id idle_monitor_activity = nil;
+void mailane_idle_monitor_active(int active) { @autoreleasepool {
+    NSProcessInfo *process = [NSProcessInfo processInfo];
+    @synchronized (process) {
+        if (active && !idle_monitor_activity) {
+            idle_monitor_activity = [process beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
+                reason:@"Mailane automatic vault locking"];
+        } else if (!active && idle_monitor_activity) {
+            [process endActivity:idle_monitor_activity];
+            idle_monitor_activity = nil;
+        }
+    }
+} }
+
 double mailane_continuous_seconds(void) {
     mach_timebase_info_data_t info;
     mach_timebase_info(&info);
