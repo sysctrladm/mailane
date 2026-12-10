@@ -93,6 +93,16 @@ This build creates a fresh `~/Library/Application Support/com.mailane.desktop/v3
 
 Mailane uses Rust, Tauri 2, native WebKit, SQLCipher, a password-encrypted Local Vault and the locally bundled Tiptap editor. GitHub Actions builds the universal application and runs dependency audits, strict Rust formatting and lint checks, regression tests, DMG verification and native smoke tests on Intel and Apple Silicon. See the [CI workflow](.github/workflows/macos.yml) for build details. Development takes place on `develop`; public releases are published from `main` only after release approval and successful validation.
 
+### Preparing development patches
+
+Patch authors must use the same Rust formatter as CI before exporting a patch. On the patch-authoring machine, install the pinned toolchain once:
+
+```sh
+rustup toolchain install 1.95.0 --profile minimal --component rustfmt
+```
+
+Stage or intent-to-add any new source files, then use `bash build/export-patch.sh <base-commit> /absolute/path/to/mailane-update.patch` instead of exporting a raw Git diff. The exporter formats the Rust sources, checks formatting again and checks the diff for whitespace errors. It refuses to write a patch if any check fails or Rust tooling is unavailable. Review the formatted changes before distribution. The receiving machine does not need Rust to apply the patch. CI still rejects unformatted commits and enforces the existing lint, test and security gates.
+
 If you encounter a problem, open an [issue](https://github.com/sysctrladm/mailane/issues) with your Mailane version, macOS version, processor type, steps to reproduce and expected behavior. You can export a diagnostic report from Settings → Diagnostics. Review reports before sharing and never include passwords, app-specific passwords, encryption keys or private email content.
 
 ## Developer

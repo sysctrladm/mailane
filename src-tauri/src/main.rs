@@ -1432,7 +1432,11 @@ async fn vault_request(app: tauri::AppHandle, op: String, mut data: Value) -> Re
         let elapsed = started.elapsed().as_millis();
         let _ = tauri::async_runtime::spawn_blocking(move || {
             diagnostics.record(
-                if event == "lock" { "vaultLock" } else { "vault" },
+                if event == "lock" {
+                    "vaultLock"
+                } else {
+                    "vault"
+                },
                 outcome,
                 elapsed,
             )
