@@ -299,14 +299,22 @@
   assert(lockIcon&&settingsIcon&&lockIcon.getBoundingClientRect().height>0,'Rail lock icon missing or hidden');
   assert(lockIcon.nextElementSibling?.classList.contains('rail-lock-divider')&&lockIcon.nextElementSibling.nextElementSibling===settingsIcon,'Lock icon must sit directly above Settings');
   assert(lockIcon.getBoundingClientRect().bottom<settingsIcon.getBoundingClientRect().top&&lockIcon.title.includes('⌘ ⇧ L'),'Rail lock position or tooltip incorrect');
+  settings('Credential Vault');const timeout=[...document.querySelectorAll('#modal select')].find(select=>[...select.options].some(option=>option.textContent==='After 1 Minute'));assert(timeout,'One-minute vault timeout option missing');
+  assert(timeout.value==='0','New profile auto-lock default is not Never');
+  await setPref({theme:'dark'});assert(readGateTheme()==='dark','Saved dark appearance not cached for the unlock screen');
+  settings('Keyboard Shortcuts');const lockRow=[...document.querySelectorAll('.shortcut-row')].find(row=>row.firstElementChild?.textContent==='Lock Vault');assert(lockRow?.querySelector('.shortcut-key'),'Lock Vault not in ordinary shortcut editor');
+  lockRow.querySelector('.shortcut-key').click();const lockRecord=document.querySelector('.shortcut-record');lockRecord.dispatchEvent(new KeyboardEvent('keydown',{key:'B',code:'KeyB',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));await preferenceTail;
+  assert((await api.state()).prefs.shortcuts.lockVault==='Meta+Shift+KeyB','Custom vault lock shortcut was not persisted');assert(document.querySelector('#rail .rail-lock').title.includes('⌘ ⇧ B'),'Vault lock tooltip did not update');
   settings('Credential Vault');click('#modal [aria-label="Change Master Password"]');
   const focused=document.querySelector('.settings-vault-dialog[open] input[type=password]');assert(focused,'Vault overlay input missing');
-  focused.dispatchEvent(new KeyboardEvent('keydown',{key:'L',code:'KeyL',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));
+  focused.dispatchEvent(new KeyboardEvent('keydown',{key:'L',code:'KeyL',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));assert(vaultState.unlocked,'Old default unexpectedly locked the vault');
+  focused.dispatchEvent(new KeyboardEvent('keydown',{key:'B',code:'KeyB',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));
   for(let i=0;i<60&&(!lockingView||lockRequest);i++)await wait(100);
   assert(lockingView&&!document.querySelector('dialog[open]')&&document.body.classList.contains('starting'),'Lock shortcut failed to close protected dialogs');
   assert(!(await api.vault('lockState')).unlocked,'Shortcut did not lock backend');
   blocked=false;try{await api.state();}catch{blocked=true;}assert(blocked,'Mailbox state available after shortcut lock');
   // Smoke mode suppresses WebView reload; simulate the clean reload boundary here.
+  prefs.theme=readGateTheme();showMailboxGate();assert(document.documentElement.dataset.theme==='dark','Locked screen did not restore dark appearance');
   lockingView=false;document.body.classList.remove('vault-locking');vaultState=await api.vault('unlock',{password:smokePassword});await enterMailbox();
   assert(vaultState.unlocked,'Unable to reopen after shortcut lock');click('#rail .rail-lock');
   for(let i=0;i<60&&(!lockingView||lockRequest);i++)await wait(100);

@@ -801,7 +801,7 @@ impl Store {
                 prefs.auto_mark_read = b;
             }
             if let Some(n) = v["vault_timeout"].as_u64() {
-                if [0, 5, 15, 30, 60, 240].contains(&n) {
+                if [0, 1, 5, 15, 30, 60, 240].contains(&n) {
                     prefs.vault_timeout = n;
                 }
             }
@@ -1830,6 +1830,9 @@ mod tests {
     }
     #[test]
     fn vault_lock_policy_handles_idle_wake_disabled_and_pending_auth() {
+        assert!(!should_lock_vault(false, true, true, 1, 59.0, 60.0));
+        assert!(!should_lock_vault(false, true, true, 1, 60.0, 59.0));
+        assert!(should_lock_vault(false, true, true, 1, 60.0, 60.0));
         assert!(!should_lock_vault(false, true, true, 5, 299.0, 900.0));
         assert!(!should_lock_vault(false, true, true, 5, 900.0, 299.0));
         assert!(should_lock_vault(false, true, true, 5, 300.0, 300.0));
@@ -1966,6 +1969,9 @@ mod tests {
                     false,
                 )
                 .unwrap();
+            let prefs = json!({"vault_timeout":1});
+            assert!(store.request("prefs", prefs, false).is_ok());
+            assert_eq!(store.data.prefs.vault_timeout, 1);
             let generation = store.unlocked_generation().unwrap();
             store.lock_storage();
             assert!(store.require_generation(generation).is_err());
@@ -1999,6 +2005,7 @@ mod tests {
             assert!(!store.data.prefs.confirm_quit);
             assert_eq!(store.data.prefs.reader_position, "bottom");
             assert_eq!(store.data.prefs.list_height, Some(260));
+            assert_eq!(store.data.prefs.vault_timeout, 1);
             assert_eq!(store.vault.get("a").unwrap().as_str(), "mail-secret");
             store
                 .request(

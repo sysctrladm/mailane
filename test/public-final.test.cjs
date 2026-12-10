@@ -12,11 +12,11 @@ test('folder refresh safely handles external deletion, rename and obsolete accou
  ctx.vaultState.unlocked=false;assert.equal(ctx.applyFolderSnapshot('a',[{path:'private'}]),false);assert.equal(ctx.folders.length,0);
 });
 test('preference saves are serialized, and older failures cannot roll back newer preferences',async()=>{
- const requests=[],errors=[],ctx={prefs:{theme:'system',sidebar:true},vaultState:{unlocked:true},theme:()=>{},render:()=>{},toast:e=>errors.push(e),api:{prefs:p=>new Promise((resolve,reject)=>requests.push({p,resolve,reject}))}};
+ const requests=[],errors=[],themes=[],ctx={saveGateTheme:t=>themes.push(t),prefs:{theme:'system',sidebar:true},vaultState:{unlocked:true},theme:()=>{},render:()=>{},toast:e=>errors.push(e),api:{prefs:p=>new Promise((resolve,reject)=>requests.push({p,resolve,reject}))}};
  vm.createContext(ctx);vm.runInContext(section(read('app/ui.js'),'let preferenceTail=',"matchMedia('(prefers-color-scheme: dark)').addEventListener('change',theme);"),ctx);
  const first=ctx.setPref({theme:'light'}),second=ctx.setPref({theme:'dark'});await new Promise(r=>setImmediate(r));assert.equal(requests.length,1);assert.equal(ctx.prefs.theme,'dark');requests[0].reject(Error('first failed'));assert.equal(await first,false);await new Promise(r=>setImmediate(r));assert.equal(requests.length,2);assert.equal(ctx.prefs.theme,'dark');requests[1].resolve({theme:'dark'});assert.equal(await second,true);
  const third=ctx.setPref({theme:'light'});await new Promise(r=>setImmediate(r));requests[2].reject(Error('third failed'));assert.equal(await third,false);assert.equal(ctx.prefs.theme,'dark');
- ctx.vaultState.unlocked=false;assert.equal(await ctx.setPref({sidebar:false}),false);assert.equal(requests.length,3);assert.equal(ctx.prefs.sidebar,true);assert.equal(errors.length,3);
+ ctx.vaultState.unlocked=false;assert.equal(await ctx.setPref({sidebar:false}),false);assert.equal(requests.length,3);assert.equal(ctx.prefs.sidebar,true);assert.equal(errors.length,3);assert.deepEqual(themes,['dark']);
 });
 test('old vault sessions cannot export files or apply credential backups after re-unlock',()=>{
  const main=read('src-tauri/src/main.rs'),save=section(main,'async fn save_attachment(','// Only the file explicitly'),vault=section(main,'async fn vault_request(','async fn diagnostics_request('),pick=section(main,'async fn pick_inline_image(','fn quit_confirmed(');

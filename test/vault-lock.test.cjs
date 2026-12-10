@@ -1,25 +1,37 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const {vaultLockShortcut,vaultLockMatch,shortcutDefs,shortcutValue,shortcutValid,shortcutMatch}=require('../app/shortcuts.js');
+const {vaultLockShortcut,vaultLockMatch,shortcutDefs,shortcutValue,shortcutValid,shortcutMatch,shortcutConflict}=require('../app/shortcuts.js');
 const ui=fs.readFileSync('app/ui.js','utf8'),settings=fs.readFileSync('app/settings.js','utf8'),css=fs.readFileSync('app/style.css','utf8');
 const rust=fs.readFileSync('src-tauri/src/main.rs','utf8'),native=fs.readFileSync('src-tauri/src/vault_native.m','utf8');
 const event={code:'KeyL',key:'L',metaKey:true,shiftKey:true};
-test('reserved lock shortcut cannot trigger a message or composer shortcut, even with old preferences',()=>{
- assert.equal(vaultLockShortcut,'Meta+Shift+KeyL');assert.ok(vaultLockMatch(event));assert.ok(!vaultLockMatch({...event,isComposing:true}));
- assert.ok(!shortcutValid(vaultLockShortcut,'compose'));
+const lockDef=shortcutDefs.find(d=>d[1]==='lockVault');
+test('lock shortcut is editable, resettable and checked across mail and composer contexts',()=>{
+ assert.equal(vaultLockShortcut,'Meta+Shift+KeyL');assert.equal(lockDef[0],'general');assert.ok(vaultLockMatch(event,{}));assert.ok(!vaultLockMatch({...event,isComposing:true},{}));
+ assert.ok(shortcutValid(vaultLockShortcut,'lockVault'));assert.ok(shortcutValid('Meta+Shift+KeyB','lockVault'));
+ assert.equal(shortcutConflict('compose',vaultLockShortcut,{})[1],'lockVault');
+ assert.equal(shortcutConflict('send',vaultLockShortcut,{})[1],'lockVault');
+ assert.equal(shortcutConflict('lockVault','Meta+KeyB',{})[1],'bold');
+ assert.equal(shortcutConflict('lockVault','Meta+KeyN',{})[1],'compose');
+ const assigned={shortcuts:{lockVault:'Meta+Shift+KeyB'}};
+ assert.ok(!vaultLockMatch(event,assigned));assert.ok(vaultLockMatch({...event,code:'KeyB'},assigned));
+ assert.equal(shortcutConflict('bold','Meta+Shift+KeyB',assigned)[1],'lockVault');
+ assert.ok(!vaultLockMatch(event,{shortcuts:{lockVault:''}}));
+ assert.ok(vaultLockMatch(event,{...assigned,custom_shortcuts:false}));
+ assert.ok(vaultLockMatch(event,{shortcuts:{}}));
+ assert.equal(shortcutMatch(event,{},'mail'),undefined);
  const old={shortcuts:{star:vaultLockShortcut,send:vaultLockShortcut}};
- for(const context of ['mail','composer'])assert.equal(shortcutMatch(event,old,context),undefined);
- const star=shortcutDefs.find(d=>d[1]==='star');assert.equal(shortcutValue(star,old),'Meta+Shift+KeyT');
- assert.equal(shortcutValue(star,{shortcuts:{...old.shortcuts,compose:'Meta+Shift+KeyT'}}),'');
- assert.equal(shortcutMatch({...event,code:'KeyT',key:'T'},{},'mail')[1],'star');
- assert.equal(shortcutMatch({...event,code:'KeyT',key:'T'},{shortcuts:{compose:'Meta+Shift+KeyT'}},'mail')[1],'compose');
+ assert.equal(shortcutValue(lockDef,old),'');assert.equal(shortcutMatch(event,old,'mail')[1],'star');assert.equal(shortcutMatch(event,old,'composer')[1],'send');
+ const star=shortcutDefs.find(d=>d[1]==='star');assert.equal(shortcutValue(star,{}),'Meta+Shift+KeyT');
  assert.equal(shortcutValue(star,{shortcuts:{compose:'Meta+Shift+KeyT'}}),'');
+ const editor=fs.readFileSync('app/settings-shortcuts.js','utf8');assert.doesNotMatch(editor,/Always Available|shortcut-fixed|shortcut is reserved/);assert.match(editor,/shortcutDefs.filter/);
 });
-test('security shortcut is evaluated before modal, input, composer and bulk guards',()=>{
- const start=ui.indexOf("document.addEventListener('keydown',e=>{\n // Lock is a security action");assert.ok(start>=0);
+test('assigned lock shortcut bypasses modal and editing guards but never interrupts shortcut recording',()=>{
+ const start=ui.indexOf("document.addEventListener('keydown',e=>{\n // Recording must get the keys first");assert.ok(start>=0);
  const code=ui.slice(start,ui.indexOf('const modalOpen=',start));let calls=0,handler;
- vm.runInNewContext(code+'},true);',{api:{},vaultState:{unlocked:true},vaultLockMatch,requestVaultLock:()=>{calls++;return Promise.resolve(true);},toast(){},document:{addEventListener(_,h,capture){assert.equal(capture,true);handler=h;},querySelector(){throw Error('modal guard reached');}}});
- let prevented=0,stopped=0;const focused={...event,target:{closest(){throw Error('editing guard reached');}},preventDefault(){prevented++;},stopImmediatePropagation(){stopped++;}};
+ const prefs={shortcuts:{lockVault:'Meta+Shift+KeyB'}};
+ vm.runInNewContext(code+'},true);',{api:{},prefs,vaultState:{unlocked:true},vaultLockMatch,requestVaultLock:()=>{calls++;return Promise.resolve(true);},toast(){},document:{addEventListener(_,h,capture){assert.equal(capture,true);handler=h;},querySelector(){return true;}}});
+ let prevented=0,stopped=0;const focused={...event,code:'KeyB',target:{closest(){return null;}},preventDefault(){prevented++;},stopImmediatePropagation(){stopped++;}};
+ handler({...focused,target:{closest(){return true;}}});handler({...focused,defaultPrevented:true});handler({...focused,code:'KeyL'});assert.equal(calls,0);
  handler(focused);handler({...focused,repeat:true});assert.equal(calls,1);assert.equal(prevented,2);assert.equal(stopped,2);
 });
 function fixture(vault){let locks=0;const ctx=vm.createContext({api:{vault},vaultState:{unlocked:true},window:{},console:{error(){}},lockMailboxView(){locks++;ctx.vaultState.unlocked=false;}});
@@ -50,4 +62,26 @@ test('idle timeout defaults to Never without changing existing choices or screen
  for(const [prefs,expected] of [[{},0],[{vault_timeout:0},0],[{vault_timeout:15},15]])assert.equal(vm.runInNewContext(fallback[1],{prefs}),expected);
  assert.match(rust,/fn vault_timeout\(\) -> u64 \{\s*0\s*\}/);assert.match(rust,/vault_timeout: vault_timeout\(\)/);
  assert.match(settings,/screen\.checked=prefs\.vault_screen_lock!==false/);
+});
+
+test('one-minute test choice is supported by both settings and backend',()=>{
+ assert.match(settings,/\[1,'After 1 Minute'\]/);
+ assert.match(rust,/\[0, 1, 5, 15, 30, 60, 240\]\.contains\(&n\)/);
+ assert.match(rust,/should_lock_vault\(false, true, true, 1, 60\.0, 60\.0\)/);
+});
+test('only the appearance setting survives locked startup, and system mode follows macOS',()=>{
+ const start=ui.indexOf("const gateThemeKey="),end=ui.indexOf('let preferenceTail=',start);assert.ok(start>=0&&end>start);
+ const code=ui.slice(start,end),saved=new Map(),storage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)};
+ function boot(systemDark,localStorage=storage){const ctx={api:{},prefs:{theme:'system'},localStorage,document:{documentElement:{dataset:{}}},matchMedia:()=>({matches:systemDark})};vm.createContext(ctx);vm.runInContext(code,ctx);return ctx;}
+ const first=boot(false);assert.equal(first.document.documentElement.dataset.theme,'light');first.saveGateTheme('dark');assert.deepEqual([...saved],[['mailane-gate-theme','dark']]);
+ const reloaded=boot(false);assert.equal(reloaded.document.documentElement.dataset.theme,'dark');reloaded.saveGateTheme('light');assert.equal(boot(true).document.documentElement.dataset.theme,'light');
+ reloaded.saveGateTheme('system');assert.equal(boot(true).document.documentElement.dataset.theme,'dark');assert.equal(boot(false).document.documentElement.dataset.theme,'light');
+ reloaded.saveGateTheme('secret');assert.equal(saved.get('mailane-gate-theme'),'system');saved.set('mailane-gate-theme','invalid');assert.equal(boot(true).prefs.theme,'system');
+ assert.equal(boot(true,{getItem(){throw Error('disabled');}}).document.documentElement.dataset.theme,'dark');
+ assert.match(ui,/saveGateTheme\(prefs.theme\);theme\(\);preferenceSaved=/);
+});
+test('preferred Option A fingerprint has the complete 32-unit path and an independent viewBox',()=>{
+ const path='M4 13a12 12 0 0 1 24 0 M4 17v4 M8 23c2-3 0-6 0-10a8 8 0 0 1 16 0c0 5 0 10-3 14 M12 27c4-5 0-9 0-14a4 4 0 0 1 8 0c0 6-1 12-4 16 M16 13c1 5 0 9-2 12 M28 17l-1 6';
+ assert.ok(ui.includes("fingerprint:'"+path+"'"));assert.ok(ui.includes("name==='fingerprint'?'0 0 32 32':'0 0 24 24'"));
+ assert.match(css,/\.vault-touch-inline svg\{width:24px;height:24px;stroke-width:1.65\}/);
 });

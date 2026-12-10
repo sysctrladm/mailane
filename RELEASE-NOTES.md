@@ -2,7 +2,7 @@
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-- New Lock Vault icon above Settings and reserved ⌘ ⇧ L shortcut, available in Settings and other Mailane dialogs. Default Todo shortcut is now ⌘ ⇧ T.
+- New Lock Vault icon above Settings and customizable ⌘ ⇧ L default shortcut, available in Settings and other Mailane dialogs. Default Todo shortcut is now ⌘ ⇧ T. Lock Vault uses the normal shortcut editor and conflict checks. The unlock screen remembers the selected appearance, and the preferred fingerprint design is restored. A one-minute idle timeout is available for testing; Never remains the default.
 - Native physical-idle detection, sleep-aware timing and lock-state reconciliation when returning to the app. Automatic idle locking defaults to Never for new profiles; existing choices and the separate Mac-lock protection are retained.
 - Universal application for Apple Silicon and Intel.
 - Password-protected Local Vault and SQLCipher-encrypted local mail, drafts and delivery recovery. Optional device-bound Touch ID unlocking where supported; no Keychain credential-storage mode.

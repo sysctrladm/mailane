@@ -56,7 +56,7 @@ No Rust, Node.js or other development tools are required to install and use the 
 
 - SQLCipher-encrypted local database for cached messages, account metadata, drafts and delivery recovery records.
 - A randomly generated database encryption secret and account passwords protected by the encrypted Local Vault.
-- Lock the vault from the padlock above Settings or press **Cmd + Shift + L**, including inside Mailane Settings. The default Todo shortcut is **Cmd + Shift + T**. The idle timeout uses Mac-wide physical inactivity, not time spent outside Mailane. It defaults to Never for new profiles; existing choices are preserved. Lock When Mac Is Locked remains a separate setting, enabled by default.
+- Lock the vault from the padlock above Settings or press **Cmd + Shift + L** (the customizable default), including inside Mailane Settings. The default Todo shortcut is **Cmd + Shift + T**. The idle timeout uses Mac-wide physical inactivity, not time spent outside Mailane. It defaults to Never for new profiles; existing choices are preserved. A one-minute option is available for testing. The unlock screen remembers the last successfully saved appearance; only the theme is cached in WebView storage. Lock When Mac Is Locked remains a separate setting, enabled by default.
 - Master-password unlocking with Argon2id and authenticated XChaCha20-Poly1305 vault encryption. Optional Touch ID uses a device-bound Secure Enclave key; account passwords and the database key remain inside the Local Vault. No Keychain credential-storage mode.
 - Secure IMAP and SMTP connections using TLS; bounded network requests and message parsing.
 - Remote images blocked by default. Supported external images can be loaded individually with explicit consent and restricted HTTPS fetching.
