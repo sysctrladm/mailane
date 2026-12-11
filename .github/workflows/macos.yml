@@ -1,10 +1,11 @@
 name: Build macOS
-run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane v0.6.3 - Public release' }}
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || 'Mailane manual macOS build' }}
 on:
   push:
-    branches: [main, develop, 'mailane-*-review', 'mailane-review']
-  pull_request:
     branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'RELEASE-NOTES.md'
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,14 +32,14 @@ jobs:
           # Cargo detects manifest changes, including removed dependencies and
           # feature changes that require lockfile updates. Never rewrite here.
           python3 build/check-lock-readiness.py >> "$GITHUB_OUTPUT"
-      - name: Permit one-time resolution only on held develop pushes
+      - name: Permit one-time resolution only on manually requested held develop builds
         if: steps.check.outputs.ready != 'true'
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          test "$EVENT" = push
+          test "$EVENT" = workflow_dispatch
           test "$REF" = refs/heads/develop
           test -f build/RELEASE-HOLD
       - name: Resolve and validate Rust lockfile (runner only)
@@ -54,7 +55,7 @@ jobs:
       - name: Explain required lockfile commit
         if: steps.check.outputs.ready != 'true'
         run: |
-          echo 'Download resolved-rust-lockfile, replace src-tauri/Cargo.lock, commit and push to develop. No Rust installation is needed locally.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Download resolved-rust-lockfile, replace src-tauri/Cargo.lock, commit and push to develop, then manually run Build macOS on develop again. No Rust installation is needed locally.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Native build and audit intentionally skipped until the resolved lockfile is committed.' >> "$GITHUB_STEP_SUMMARY"
   dependency-audit:
     needs: resolve-lockfile

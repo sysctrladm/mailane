@@ -100,7 +100,7 @@ class LockReadinessTests(unittest.TestCase):
     def test_resolution_and_build_remain_gated(self):
         workflow = (ROOT / '.github/workflows/macos.yml').read_text()
         resolve = workflow.split('  resolve-lockfile:\n', 1)[1].split('  dependency-audit:\n', 1)[0]
-        for gate in ('test "$EVENT" = push', 'test "$REF" = refs/heads/develop',
+        for gate in ('test "$EVENT" = workflow_dispatch', 'test "$REF" = refs/heads/develop',
                      'test -f build/RELEASE-HOLD', 'python3 build/check-lock-readiness.py',
                      'if: steps.check.outputs.ready != \'true\''):
             self.assertIn(gate, resolve)

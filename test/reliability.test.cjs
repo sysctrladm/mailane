@@ -25,9 +25,10 @@ test('conversation retains freshly loaded body and current list flags',()=>{
  assert.equal(members[0].body,'fresh');assert.equal(members[0].unread,false);assert.equal(members[0].star,true);
 });
 
-test('develop pushes run CI but public release remains main-only',()=>{
+test('automatic builds run only on main, skip documentation-only pushes, and keep manual builds and release gates',()=>{
  const workflow=fs.readFileSync('.github/workflows/macos.yml','utf8');
- assert.match(workflow,/push:\s*branches: \[main, develop,/);
+ const triggers=workflow.split('on:\n')[1].split('permissions:\n')[0];
+ assert.equal(triggers,"  push:\n    branches: [main]\n    paths-ignore:\n      - 'README.md'\n      - 'RELEASE-NOTES.md'\n  workflow_dispatch:\n");
  const release=workflow.split('  release:\n')[1];
  assert.ok(release);assert.match(release,/release_ready == 'true' && github.ref == 'refs\/heads\/main'/);
  assert.match(workflow,/cargo \+1\.95\.0 audit --file src-tauri\/Cargo\.lock/);
