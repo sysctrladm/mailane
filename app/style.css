@@ -438,8 +438,10 @@ html[data-input-mode=pointer] .message:focus .sender,html[data-input-mode=arrow]
 
 /* A password-protected startup screen; no mailbox content is rendered while locked. */
 #vault-gate{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:100;padding:24px;overflow:auto}
-.vault-gate-card{width:min(360px,100%);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px;display:grid;gap:14px;text-align:center}
+.vault-gate-card{width:min(360px,100%);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px;display:grid;gap:12px;text-align:center}
 .vault-gate-card>svg{width:34px;height:34px;justify-self:center}.vault-gate-card h1{font-size:20px;margin:0}.vault-gate-card p{margin:0}.vault-gate-card .vault-form{text-align:left;display:grid;gap:12px}.vault-gate-card .primary{width:100%}.vault-gate-card .error{color:var(--danger,#a54646)}
+/* Keep the alert in the accessibility tree without an empty grid row. */
+.vault-gate-card .error:empty{position:absolute;width:1px;height:1px;min-height:0;overflow:hidden;clip-path:inset(50%)}
 .quit-dialog{width:min(380px,calc(100vw - 32px));padding:0;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink)}.quit-dialog .modal-body{padding:18px}.quit-dialog .modal-foot{justify-content:flex-end}
 
 /* Shared password fields: a single outer focus border and inline actions. */

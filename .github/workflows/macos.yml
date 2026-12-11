@@ -240,7 +240,11 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "$GITHUB_REF_NAME" = "v$VERSION"; fi
           mkdir -p release
           DMG="release/Mailane-$VERSION-universal.dmg"
-          "$RUNNER_TEMP/mailane-dmg/bin/dmgbuild" -s build/dmg-settings.py -D app="$PWD/$APP" -D background="$PWD/build/dmg-background.png" Mailane "$DMG"
+          # Finder chooses the appropriate representation for standard and Retina displays.
+          BACKGROUND="$RUNNER_TEMP/mailane-dmg-background.tiff"
+          tiffutil -cathidpicheck build/dmg-background.png build/dmg-background@2x.png -out "$BACKGROUND"
+          test -s "$BACKGROUND"
+          "$RUNNER_TEMP/mailane-dmg/bin/dmgbuild" -s build/dmg-settings.py -D app="$PWD/$APP" -D background="$BACKGROUND" Mailane "$DMG"
           # LZMA-compressed ULMO is supported by macOS 10.15+, below our
           # macOS 15 minimum. Keep UDZO if conversion fails or is not smaller.
           SMALL="${DMG%.dmg}-compact.dmg"

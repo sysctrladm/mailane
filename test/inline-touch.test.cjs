@@ -6,3 +6,12 @@ test('startup gate supports password and explicitly enabled biometric unlock',()
  test('General is the default even when settings is called with an event',()=>{assert.match(ui,/function settings\(tab='General'\)\{if\(typeof tab!=='string'\)tab='General'/);});
 test('locked mailbox clears rendered state and reloads the WebView',()=>{const lock=ui.slice(ui.indexOf('function lockMailboxView('),ui.indexOf('function showMailboxGate('));assert.match(lock,/rows=\[\];selected=null;conversation=null;accounts=\[\]/);assert.match(lock,/location.reload\(\)/);assert.match(lock,/classList.add\('starting'\)/);});
 test('navigation footer controls have the same height and bottom inset',()=>{assert.match(ui,/button\('Settings','settings',settings,'rail-button rail-settings',true\)/);assert.match(css,/#rail,#sidebar\{padding-bottom:6px\}/);assert.match(css,/#rail \.rail-settings,#sidebar \.sync-status\{height:32px;min-height:32px;flex:0 0 32px;align-items:center\}/);});
+
+test('compact gate has short copy and a layout-neutral empty alert',()=>{
+ const gate=ui.slice(ui.indexOf('function showMailboxGate()'),ui.indexOf('function showMailboxStartupError('));
+ assert.ok(gate.includes('Enter your master password to unlock Mailane.'));
+ assert.ok(gate.includes('Encrypted credentials. Keep your password safe.'));
+ assert.match(gate,/error.setAttribute\('role','alert'\)/);
+ assert.match(css,/\.vault-gate-card \.error:empty\{position:absolute;width:1px;height:1px;min-height:0;overflow:hidden;clip-path:inset\(50%\)\}/);
+ assert.match(gate,/Use at least 12 characters/);
+});

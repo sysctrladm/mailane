@@ -344,10 +344,10 @@ function lockMailboxView(){
 function showMailboxGate(){
  document.body.classList.add('starting');theme();const gate=$('vault-gate');gate.hidden=false;gate.replaceChildren();
  const card=node('div','vault-gate-card'),logo=icon('lock'),title=node('h1','',vaultState.exists?'Unlock Mailane':'Set Up Mailane'),form=node('form','vault-form'),error=node('p','error');error.setAttribute('role','alert');
- const create=!vaultState.exists;card.append(logo,title,node('p','notice',create?'Create a master password to protect your emails and credentials. Use at least 12 characters.':'Enter your master password to access your encrypted mailbox.'),form,error);
+ const create=!vaultState.exists;card.append(logo,title,node('p','notice',create?'Create a master password to protect your emails and credentials. Use at least 12 characters.':'Enter your master password to unlock Mailane.'),form,error);
  const password=technicalInput(field(form,'masterPassword','Master Password','','password'));password.required=true;password.maxLength=1024;password.autocomplete=create?'new-password':'current-password';if(create)password.minLength=12;
  const confirmPassword=create?technicalInput(field(form,'confirmPassword','Confirm Master Password','','password')):null;if(confirmPassword){confirmPassword.required=true;confirmPassword.maxLength=1024;confirmPassword.autocomplete='new-password';}
- const submit=node('button','primary',create?'Create Vault':'Unlock');submit.type='submit';form.append(submit);card.append(node('p','notice','Your mailbox is encrypted. Keep your master password safe.'));gate.append(card);
+ const submit=node('button','primary',create?'Create Vault':'Unlock');submit.type='submit';form.append(submit);card.append(node('p','notice','Encrypted credentials. Keep your password safe.'));gate.append(card);
  const touch=!create&&vaultState.touchEnabled&&vaultState.touchAvailable?button('Unlock with Touch ID','fingerprint',()=>attempt('unlockTouch',{}),'vault-touch-inline',true):null;
  if(touch)password.parentElement.append(touch);
  let pending=false;

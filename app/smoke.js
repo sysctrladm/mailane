@@ -315,6 +315,11 @@
   blocked=false;try{await api.state();}catch{blocked=true;}assert(blocked,'Mailbox state available after shortcut lock');
   // Smoke mode suppresses WebView reload; simulate the clean reload boundary here.
   prefs.theme=readGateTheme();showMailboxGate();assert(document.documentElement.dataset.theme==='dark','Locked screen did not restore dark appearance');
+  const lockedCard=document.querySelector('#vault-gate .vault-gate-card'),lockedNotices=[...lockedCard.querySelectorAll(':scope > .notice')];
+  assert(lockedNotices.map(n=>n.textContent).join('|')==='Enter your master password to unlock Mailane.|Encrypted credentials. Keep your password safe.','Compact unlock text incorrect');
+  for(const n of lockedNotices){const range=document.createRange();range.selectNodeContents(n);assert(range.getClientRects().length===1,'Unlock text wraps at normal width');}
+  const lockedError=lockedCard.querySelector('.error');assert(getComputedStyle(lockedError).position==='absolute'&&lockedError.getBoundingClientRect().height<=1,'Empty error reserves unlock card space');
+  lockedError.textContent='Test error';assert(getComputedStyle(lockedError).position!=='absolute'&&lockedError.getBoundingClientRect().height>1,'Unlock error is hidden');lockedError.textContent='';
   lockingView=false;document.body.classList.remove('vault-locking');vaultState=await api.vault('unlock',{password:smokePassword});await enterMailbox();
   assert(vaultState.unlocked,'Unable to reopen after shortcut lock');click('#rail .rail-lock');
   for(let i=0;i<60&&(!lockingView||lockRequest);i++)await wait(100);
