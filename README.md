@@ -15,6 +15,15 @@
 
 Mailane brings everyday email into a clean, compact desktop interface. Built with Rust, Tauri and macOS WebKit, it uses the system web engine instead of bundling Chromium or Electron. Your mail connects directly to your email provider, without a Mailane cloud service.
 
+## What’s new in v0.6.1
+
+- Manual vault locking from the sidebar or a customizable keyboard shortcut.
+- Application-specific automatic locking, including when minimized while you use other apps.
+- A theme-aware unlock screen with inline password visibility and optional Touch ID.
+- Compact shortcut recording controls and more useful privacy-filtered local diagnostics.
+
+See [release notes](RELEASE-NOTES.md) for details.
+
 ## Download and install
 
 | | Requirements |
@@ -24,14 +33,14 @@ Mailane brings everyday email into a clean, compact desktop interface. Built wit
 | Installer | Universal DMG |
 | Mail account | IMAP and SMTP with supported password or app-specific password authentication |
 
-1. Visit [GitHub Releases](https://github.com/sysctrladm/mailane/releases) and download the latest published universal DMG, for example `Mailane-0.6.0-universal.dmg`.
+1. Visit [GitHub Releases](https://github.com/sysctrladm/mailane/releases) and download the latest published universal DMG, for example `Mailane-0.6.1-universal.dmg`.
 2. Open the disk image and drag **Mailane** into **Applications**.
-3. Launch Mailane and create a strong master password. Keep it safe: there is no password recovery.
+3. Launch Mailane. On a new profile, create a strong master password; existing profiles use their current password. Keep it safe: there is no password recovery.
 4. Add your email account and let Mailane synchronize your mailbox. Enter your provider's server settings and an app-specific password if required.
 
 Public builds are ad-hoc signed and are not Apple-notarized. macOS may block the first launch or show a security warning. Only if you trust the download from the official repository, use the app-specific **Open Anyway** option in Privacy & Security, when offered after attempting to open Mailane. Do not disable Gatekeeper or bypass a malware warning.
 
-No Rust, Node.js or other development tools are required to install and use the app. If no public DMG is listed yet, a stable release has not been published.
+No Rust, Node.js or other development tools are required to install and use the app. If the DMG is not listed, wait for the public release to finish validation. Development artifacts are not public releases.
 
 ## Features
 
@@ -56,11 +65,18 @@ No Rust, Node.js or other development tools are required to install and use the 
 
 - SQLCipher-encrypted local database for cached messages, account metadata, drafts and delivery recovery records.
 - A randomly generated database encryption secret and account passwords protected by the encrypted Local Vault.
-- Lock the vault from the padlock above Settings or press **Cmd + Shift + L** (the customizable default), including inside Mailane Settings. The default Todo shortcut is **Cmd + Shift + T**. The idle timeout measures inactivity within Mailane, including time spent using other apps. A native AppKit local input monitor renews a sleep-inclusive monotonic clock only for Mailane input; an expired session cannot be renewed by returning to the app. An enabled idle timeout keeps the native monitor eligible to run while minimized without preventing Mac sleep; the activity ends on locking or selecting Never. Enable diagnostic logging to inspect `vaultTimerPolicy` and `vaultIdleSample` entries (application visibility, idle seconds, session seconds, timeout, remaining time and lock decision; monitor delays, event dispatch and unlock-screen rendering are also recorded). It defaults to Never for new profiles; existing choices are preserved. A one-minute option is available for testing. The unlock screen remembers the last successfully saved appearance; only the theme is cached in WebView storage. Lock When Mac Is Locked remains a separate setting, enabled by default.
+- Manual and automatic vault locking, with independent macOS screen-lock and sleep protection. The idle timer measures activity within Mailane, not activity across the Mac.
+- Theme-aware unlock screen and optional Touch ID inside the password field.
 - Master-password unlocking with Argon2id and authenticated XChaCha20-Poly1305 vault encryption. Optional Touch ID uses a device-bound Secure Enclave key; account passwords and the database key remain inside the Local Vault. No Keychain credential-storage mode.
 - Secure IMAP and SMTP connections using TLS; bounded network requests and message parsing.
 - Remote images blocked by default. Supported external images can be loaded individually with explicit consent and restricted HTTPS fetching.
 - Local diagnostic logs and optional manual report export. No telemetry or automatic log uploads.
+
+## Vault locking
+
+Click the padlock above Settings or use **⌘ Shift L** to lock Mailane immediately. The shortcut is customizable in Settings → Keyboard Shortcuts; the default Todo shortcut is **⌘ Shift T**.
+
+In Settings → Credential Vault, choose **Automatically Lock** to lock after inactivity within Mailane. Working in another app does not reset this timer, even when Mailane is minimized or Settings is open. The timer resets on interaction with Mailane, not on background mail synchronization. A one-minute interval is available alongside longer intervals. The default is **Never** on new profiles; previously saved choices are retained. **Lock When Mac Is Locked** is a separate setting, enabled by default, that also protects the vault on sleep or session switching.
 
 ## Email provider compatibility
 
@@ -85,13 +101,13 @@ Loading remote images can disclose your IP address and that you opened an email.
 - SMTP acceptance does not guarantee final delivery. If submission status is uncertain, check with your provider before attempting to resend.
 - No automatic application updates. Download newer versions from GitHub Releases.
 
-### Upgrading from a development build
+### Upgrading and backups
 
-This build creates a fresh `~/Library/Application Support/com.mailane.desktop/v3` profile. The previous `v2` directory and any old Keychain entries are left untouched. Reconfigure accounts and sync from the server. Unsynchronized drafts and local-only data do not transfer. Keep the old profile and original encryption key if you need to recover it. For a full new-profile backup, quit Mailane and copy the entire v3 directory, including `credentials.vault`, `mailane.sqlite3` and any accompanying journal files, to a private backup location. Keep the matching master password separately. To restore, quit Mailane, move the current v3 directory aside without deleting it, and copy the complete matching backup into its place. Do not mix individual database and vault files from different backups. A credential-only vault export is not a mailbox backup. If the password is lost there is no recovery backdoor.
+Existing v3 profiles are retained when updating from compatible v0.6.x builds. Earlier v2 development profiles are not automatically migrated: Mailane uses `~/Library/Application Support/com.mailane.desktop/v3` and leaves the old v2 directory and any old Keychain entries untouched. If upgrading from v2, reconfigure accounts and sync from the server. Unsynchronized drafts and local-only data do not transfer from v2. Keep the old profile and original encryption key if you need to recover it. For a full v3 profile backup, quit Mailane and copy the entire v3 directory, including `credentials.vault`, `mailane.sqlite3` and any accompanying journal files, to a private backup location. Keep the matching master password separately. To restore, quit Mailane, move the current v3 directory aside without deleting it, and copy the complete matching backup into its place. Do not mix individual database and vault files from different backups. A credential-only vault export is not a mailbox backup. If the password is lost there is no recovery backdoor.
 
 ## Development and reporting issues
 
-Mailane uses Rust, Tauri 2, native WebKit, SQLCipher, a password-encrypted Local Vault and the locally bundled Tiptap editor. GitHub Actions builds the universal application and runs dependency audits, strict Rust formatting and lint checks, regression tests, DMG verification and native smoke tests on Intel and Apple Silicon. See the [CI workflow](.github/workflows/macos.yml) for build details. Development takes place on `develop`; public releases are published from `main` only after release approval and successful validation.
+Mailane uses Rust, Tauri 2, native WebKit, SQLCipher, a password-encrypted Local Vault and the locally bundled Tiptap editor. GitHub Actions builds the universal application and runs dependency audits, strict Rust formatting and lint checks, regression tests, DMG verification and native smoke tests on Intel and Apple Silicon (macOS 15 and 26). Newer macOS versions are not part of that runner matrix. See the [CI workflow](.github/workflows/macos.yml) for build details. Development takes place on `develop`; public releases are published from `main` only after release approval and successful validation. The release includes the universal DMG; checksums are generated and checked internally.
 
 ### Preparing development patches
 
@@ -103,7 +119,9 @@ rustup toolchain install 1.95.0 --profile minimal --component rustfmt
 
 Stage or intent-to-add any new source files, then use `bash build/export-patch.sh <base-commit> /absolute/path/to/mailane-update.patch` instead of exporting a raw Git diff. The exporter formats the Rust sources, checks formatting again and checks the diff for whitespace errors. It refuses to write a patch if any check fails or Rust tooling is unavailable. Review the formatted changes before distribution. The receiving machine does not need Rust to apply the patch. CI still rejects unformatted commits and enforces the existing lint, test and security gates.
 
-If you encounter a problem, open an [issue](https://github.com/sysctrladm/mailane/issues) with your Mailane version, macOS version, processor type, steps to reproduce and expected behavior. You can export a diagnostic report from Settings → Diagnostics. Review reports before sharing and never include passwords, app-specific passwords, encryption keys or private email content.
+### Reporting a problem
+
+If you encounter a problem, open an [issue](https://github.com/sysctrladm/mailane/issues) with your Mailane version, macOS version, processor type, steps to reproduce and expected behavior. Enable diagnostic logging in Settings → Diagnostics, reproduce the problem, then export a report. For auto-lock issues, include the configured timeout, whether Mailane was minimized, and whether you were using another application. Logs record timer configuration, inactivity, monitor delays, backend lock decisions, notification dispatch and unlock-screen rendering, without logging keystrokes or message bodies. Review reports before sharing and never include passwords, app-specific passwords, encryption keys or private email content.
 
 ## Developer
 

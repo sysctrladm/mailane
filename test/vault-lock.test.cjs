@@ -80,11 +80,11 @@ test('only the appearance setting survives locked startup, and system mode follo
  assert.equal(boot(true,{getItem(){throw Error('disabled');}}).document.documentElement.dataset.theme,'dark');
  assert.match(ui,/saveGateTheme\(prefs.theme\);theme\(\);preferenceSaved=/);
 });
-test('new screenshot-inspired fingerprint geometry and thin strokes are preserved',()=>{
- const path='M2.6 9.5C4.2 4.5 9.9 1.1 15.6 3.1 M17.3 4.1C20.3 6.2 22 9.6 22 13 M2.3 11.6v3.2 M4.3 17.9C6 16.8 5.2 14.2 5.4 11.8C5.7 7.2 9.1 5.1 13 5.3C19.2 5.5 21.3 12.4 19.2 19.4 M6.8 19.7C9.2 17.5 8.3 14.8 8.3 12.2C8.3 9.1 10.1 7.8 12.4 7.9C16.9 8 18.4 14.8 16.1 21.2 M9.2 21C11 19 11.8 16.4 11 13C10.7 10.9 13.6 10.6 14 12.7C14.8 16.3 13.9 19.1 12 22 M20.9 15.4c-.1 1.5-.5 3-1 4.1';
+test('release fingerprint uses the compact interrupted-ridge geometry and thin strokes',()=>{
+ const path='M2.4 9.2C4.3 3.6 10.4 .2 16 3.1 M17.8 4.3C20.4 6.4 21.8 9.4 22 12.5 M2.1 11.2C2 12.7 2.1 14 2.5 15 M4.1 17.5C6 15.8 5.2 13.6 5.3 11.5C5.5 6.7 9.1 4.4 13 4.6C18.3 4.8 20.9 11 20 15.6L19.4 18.4 M6 19.2C6.9 18.5 7.4 17.7 7.7 16.8 M7.6 14.9C6.8 10.8 8.4 7.4 12.1 7.1C13.1 7 14.2 7.3 15.1 7.7 M16.5 9C19 12.1 17.8 18.6 15.7 20.7 M8.2 20.6C10.4 18.4 10.4 15.8 9.8 12.9C9.1 9.5 12.5 8.7 14.1 10.5C16.2 13.1 15.7 18.3 13.1 21.5 M10.5 21.4C11.5 20.4 12.1 19.2 12.5 18 M12.9 16.4C13.1 14.8 12.7 13 12.3 12';
  assert.ok(ui.includes("fingerprint:'"+path+"'"));assert.ok(ui.includes("n.setAttribute('viewBox','0 0 24 24')"));
- assert.match(css,/\.vault-touch-inline svg\{width:24px;height:24px;stroke-width:1\.15\}/);
- assert.match(css,/svg\.icon-fingerprint\{stroke-width:1\.15;stroke-linecap:round;stroke-linejoin:round\}/);
+ assert.match(css,/\.vault-touch-inline svg\{width:24px;height:24px;stroke-width:1\.0\}/);
+ assert.match(css,/svg\.icon-fingerprint\{stroke-width:1\.0;stroke-linecap:round;stroke-linejoin:round\}/);
 });
 test('idle source is local AppKit input only; background traffic never renews the clock',()=>{
  assert.match(native,/NSEvent addLocalMonitorForEventsMatchingMask/);assert.doesNotMatch(native,/addGlobalMonitorForEventsMatchingMask|IOHIDSystem|CGEventSourceSecondsSinceLastEventType/);
