@@ -69,6 +69,11 @@ pub fn open(c: &mut Connection) -> Res<Data> {
             let mut data = Data::default();
             if let Some(p) = meta(&tx, "prefs")? {
                 data.prefs = parse(&p)?;
+                // Migrate the retired test interval without disabling auto-lock.
+                if data.prefs.vault_timeout == 1 {
+                    data.prefs.vault_timeout = 5;
+                    put(&tx, "prefs", &encode(&data.prefs)?)?;
+                }
             }
             for (_, raw) in pairs(&tx, "SELECT id,data FROM accounts ORDER BY position")? {
                 data.accounts.push(parse(&raw)?);
@@ -269,6 +274,22 @@ mod tests {
         assert!(data.accounts.is_empty());
         assert_eq!(meta(&c, "schema").unwrap().as_deref(), Some("1"));
         assert!(!open(&mut c).unwrap().prefs.group_conversations);
+    }
+    #[test]
+    fn retired_idle_interval_migrates_without_changing_other_choices() {
+        let mut c = Connection::open_in_memory().unwrap();
+        let mut data = open(&mut c).unwrap();
+        let choices = [(0, 0), (1, 5), (5, 5), (15, 15), (30, 30), (60, 60), (240, 240)];
+        for (old, expected) in choices {
+            data.prefs.vault_timeout = old;
+            data.prefs.vault_screen_lock = false;
+            persist_preferences(&c, &data.prefs).unwrap();
+            let reopened = open(&mut c).unwrap();
+            assert_eq!(reopened.prefs.vault_timeout, expected);
+            assert!(!reopened.prefs.vault_screen_lock);
+            let persisted: crate::Prefs = parse(&meta(&c, "prefs").unwrap().unwrap()).unwrap();
+            assert_eq!(persisted.vault_timeout, expected);
+        }
     }
     #[test]
     fn settings_and_messages_persist_across_reopening() {

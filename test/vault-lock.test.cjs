@@ -58,16 +58,19 @@ test('native monitor uses sleep-inclusive application inactivity and publishes l
  assert.match(rust,/if op == "lockState" \{\s*return Ok\(json!\(\{"unlocked":s\.db\.is_some\(\) && s\.vault\.unlocked\(\)\}\)\);/);
 });
 test('idle timeout defaults to Never without changing existing choices or screen lock',()=>{
- const fallback=settings.match(/timeout\.value=String\((prefs\.vault_timeout\?\?0)\)/);assert.ok(fallback);
- for(const [prefs,expected] of [[{},0],[{vault_timeout:0},0],[{vault_timeout:15},15]])assert.equal(vm.runInNewContext(fallback[1],{prefs}),expected);
+ const fallback=settings.match(/timeout\.value=String\((prefs\.vault_timeout===1\?5:\(prefs\.vault_timeout\?\?0\))\)/);assert.ok(fallback);
+ for(const [prefs,expected] of [[{},0],[{vault_timeout:0},0],[{vault_timeout:1},5],[{vault_timeout:15},15]])assert.equal(vm.runInNewContext(fallback[1],{prefs}),expected);
  assert.match(rust,/fn vault_timeout\(\) -> u64 \{\s*0\s*\}/);assert.match(rust,/vault_timeout: vault_timeout\(\)/);
  assert.match(settings,/screen\.checked=prefs\.vault_screen_lock!==false/);
 });
 
-test('one-minute test choice is supported by both settings and backend',()=>{
- assert.match(settings,/\[1,'After 1 Minute'\]/);
- assert.match(rust,/\[0, 1, 5, 15, 30, 60, 240\]\.contains\(&n\)/);
+test('one-minute timeout is removed from normal use but retained for isolated native tests',()=>{
+ assert.doesNotMatch(settings,/\[1,'After 1 Minute'\]/);
+ assert.match(settings,/\[\[5,'After 5 Minutes'\],\[15,'After 15 Minutes'\],\[30,'After 30 Minutes'\],\[60,'After 1 Hour'\],\[240,'After 4 Hours'\],\[0,'Never'\]\]/);
+ assert.match(rust,/\[0, 5, 15, 30, 60, 240\]\.contains\(&n\) \|\| \(smoke && n == 1\)/);
  assert.match(rust,/should_lock_vault\(false, true, true, 1, 60\.0, 60\.0\)/);
+ const storage=fs.readFileSync('src-tauri/src/storage.rs','utf8');
+ assert.match(storage,/if data\.prefs\.vault_timeout == 1 \{\s*data\.prefs\.vault_timeout = 5;\s*put\(&tx, "prefs", &encode\(&data\.prefs\)\?\)\?;/);
 });
 test('only the appearance setting survives locked startup, and system mode follows macOS',()=>{
  const start=ui.indexOf("const gateThemeKey="),end=ui.indexOf('let preferenceTail=',start);assert.ok(start>=0&&end>start);

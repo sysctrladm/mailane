@@ -112,7 +112,7 @@ class SecurityLockTests(unittest.TestCase):
         self.assertTrue(any('Legacy IMAP' in e for e in errors))
 
     def test_npm_prereleases_and_unpublished_sources_rejected(self):
-        root = {'version': '0.6.4'}
+        root = {'version': '0.6.5'}
         package = {'version': '1.2.3', 'resolved': 'https://registry.npmjs.org/example/-/example-1.2.3.tgz'}
         lock = {'packages': {'': root, 'node_modules/example': package}}
         self.assertEqual(policy.verify_npm(lock), [])

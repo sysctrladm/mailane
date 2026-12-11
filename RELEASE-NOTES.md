@@ -1,8 +1,14 @@
-# Mailane v0.6.4
+# Mailane v0.6.5
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
 ## What’s new
+
+- **Automatic locking:** removes the one-minute option from production settings. Automatic locking starts at five minutes; existing one-minute preferences migrate to five minutes without disabling protection. Never remains the default for new profiles. Other intervals, manual locking, screen-lock and sleep protection remain unchanged.
+
+- **Release efficiency:** routine releases run native smoke tests on macOS 15 Apple Silicon (on the build runner) and Intel (one additional runner). Full macOS 15/26 testing remains available on demand. All existing dependency audits, lint, unit tests, packaging and release integrity checks remain mandatory.
+
+## Preserved improvements from v0.6.4
 
 - **IMAP migration:** replaces the alpha client with the released `async-imap 0.12.0` and `imap-proto 0.17.0`; retains the existing bounded native TLS transport and UID-specific mutations.
 - **Stable dependency policy:** CI rejects prerelease Rust and npm lockfile entries, including indirect dependencies, while retaining vulnerability, unsoundness and yanked-release checks.
@@ -21,7 +27,7 @@ Mailane is a lightweight, privacy-conscious email client for macOS, built with R
 ## Included improvements from v0.6.1
 
 - **Vault locking:** lock immediately from the padlock above Settings or with the customizable ⌘ Shift L shortcut. The default Todo shortcut is now ⌘ Shift T.
-- **Application-specific inactivity:** automatic locking measures inactivity within Mailane, including when minimized while working in other apps. Mail synchronization does not reset the timer. Existing timeout choices are retained; Never is the default for new profiles. A one-minute interval is available. The separate screen-lock and sleep protection remains enabled by default.
+- **Application-specific inactivity:** automatic locking measures inactivity within Mailane, including when minimized while working in other apps. Mail synchronization does not reset the timer. Existing timeout choices are retained, except the retired one-minute interval, which migrates to five minutes. Never is the default for new profiles. The separate screen-lock and sleep protection remains enabled by default.
 - **Unlock screen:** remembers the selected light, dark or system appearance. Optional Touch ID has a compact, thin-line fingerprint icon inside the password field.
 - **Keyboard shortcuts:** recording, clearing, cancelling and resetting use compact single-line controls, with normal conflict checks and customizable vault locking.
 - **Diagnostics:** improved local reports identify timer configuration, inactivity, monitor delays, lock decisions and notification/rendering failures. No telemetry or automatic log uploads.

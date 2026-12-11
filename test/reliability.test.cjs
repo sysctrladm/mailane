@@ -28,7 +28,7 @@ test('conversation retains freshly loaded body and current list flags',()=>{
 test('automatic builds run only on main, skip documentation-only pushes, and keep manual builds and release gates',()=>{
  const workflow=fs.readFileSync('.github/workflows/macos.yml','utf8');
  const triggers=workflow.split('on:\n')[1].split('permissions:\n')[0];
- assert.equal(triggers,"  push:\n    branches: [main]\n    paths-ignore:\n      - 'README.md'\n      - 'RELEASE-NOTES.md'\n  workflow_dispatch:\n");
+ assert.equal(triggers,"  push:\n    branches: [main]\n    paths-ignore:\n      - 'README.md'\n      - 'RELEASE-NOTES.md'\n  workflow_dispatch:\n    inputs:\n      full_compatibility:\n        description: Also test macOS 26 on Apple Silicon and Intel\n        type: boolean\n        default: false\n");
  const release=workflow.split('  release:\n')[1];
  assert.ok(release);assert.match(release,/release_ready == 'true' && github.ref == 'refs\/heads\/main'/);
  assert.match(workflow,/cargo \+1\.95\.0 audit --file src-tauri\/Cargo\.lock/);

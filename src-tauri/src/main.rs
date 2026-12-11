@@ -840,8 +840,11 @@ impl Store {
                 prefs.auto_mark_read = b;
             }
             if let Some(n) = v["vault_timeout"].as_u64() {
-                if [0, 1, 5, 15, 30, 60, 240].contains(&n) {
+                // Keep the short interval only for isolated native smoke tests.
+                if [0, 5, 15, 30, 60, 240].contains(&n) || (smoke && n == 1) {
                     prefs.vault_timeout = n;
+                } else if n == 1 {
+                    return Err("The minimum automatic lock interval is five minutes".into());
                 }
             }
             if let Some(b) = v["vault_screen_lock"].as_bool() {
@@ -2136,9 +2139,12 @@ mod tests {
                     false,
                 )
                 .unwrap();
-            let prefs = json!({"vault_timeout":1});
+            let prefs = json!({"vault_timeout":5});
             assert!(store.request("prefs", prefs, false).is_ok());
-            assert_eq!(store.data.prefs.vault_timeout, 1);
+            assert!(store
+                .request("prefs", json!({"vault_timeout":1}), false)
+                .is_err());
+            assert_eq!(store.data.prefs.vault_timeout, 5);
             let generation = store.unlocked_generation().unwrap();
             store.lock_storage();
             assert!(store.require_generation(generation).is_err());
@@ -2172,7 +2178,7 @@ mod tests {
             assert!(!store.data.prefs.confirm_quit);
             assert_eq!(store.data.prefs.reader_position, "bottom");
             assert_eq!(store.data.prefs.list_height, Some(260));
-            assert_eq!(store.data.prefs.vault_timeout, 1);
+            assert_eq!(store.data.prefs.vault_timeout, 5);
             assert_eq!(store.vault.get("a").unwrap().as_str(), "mail-secret");
             store
                 .request(

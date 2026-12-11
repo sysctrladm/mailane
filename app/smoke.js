@@ -299,7 +299,8 @@
   assert(lockIcon&&settingsIcon&&lockIcon.getBoundingClientRect().height>0,'Rail lock icon missing or hidden');
   assert(lockIcon.nextElementSibling?.classList.contains('rail-lock-divider')&&lockIcon.nextElementSibling.nextElementSibling===settingsIcon,'Lock icon must sit directly above Settings');
   assert(lockIcon.getBoundingClientRect().bottom<settingsIcon.getBoundingClientRect().top&&lockIcon.title.includes('⌘ ⇧ L'),'Rail lock position or tooltip incorrect');
-  settings('Credential Vault');const timeout=[...document.querySelectorAll('#modal select')].find(select=>[...select.options].some(option=>option.textContent==='After 1 Minute'));assert(timeout,'One-minute vault timeout option missing');
+  settings('Credential Vault');const timeout=[...document.querySelectorAll('#modal select')].find(select=>[...select.options].some(option=>option.textContent==='After 5 Minutes'));assert(timeout,'Five-minute vault timeout option missing');
+  assert([...timeout.options].map(option=>option.value).join(',')==='5,15,30,60,240,0','Unexpected automatic lock options');
   assert(timeout.value==='0','New profile auto-lock default is not Never');
   await setPref({theme:'dark'});assert(readGateTheme()==='dark','Saved dark appearance not cached for the unlock screen');
   settings('Keyboard Shortcuts');const lockRow=[...document.querySelectorAll('.shortcut-row')].find(row=>row.firstElementChild?.textContent==='Lock Vault');assert(lockRow?.querySelector('.shortcut-key'),'Lock Vault not in ordinary shortcut editor');

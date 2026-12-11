@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/sysctrladm/mailane/releases/latest"><img alt="Version 0.6.4" src="https://img.shields.io/badge/version-0.6.4-24292f?style=flat-square"></a>
+  <a href="https://github.com/sysctrladm/mailane/releases/latest"><img alt="Version 0.6.5" src="https://img.shields.io/badge/version-0.6.5-24292f?style=flat-square"></a>
   <img alt="macOS 15+" src="https://img.shields.io/badge/macOS-15%2B-24292f?style=flat-square">
   <img alt="Apple Silicon and Intel" src="https://img.shields.io/badge/architecture-Universal-24292f?style=flat-square">
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-2e7d65?style=flat-square">
@@ -65,7 +65,7 @@ No additional software or development tools are required. If no DMG is listed ye
 - Cached messages, account metadata, local drafts and recovery records are encrypted at rest using SQLCipher. The database key and account credentials are protected by the master-password-encrypted Local Vault (Argon2id and XChaCha20-Poly1305).
 - Optional Touch ID uses a device-bound Secure Enclave key where supported. The master password remains the fallback; there is no separate Keychain credential-storage mode.
 - Lock immediately using the padlock above Settings or the default **⌘ ⇧ L** shortcut. The default Todo shortcut is **⌘ ⇧ T**; both can be customized.
-- Automatic locking is configurable in **Settings → Credential Vault**. It defaults to **Never** on new profiles, preserves saved choices, and offers a one-minute interval. Interaction in other apps and background mail sync do not reset it. Screen-lock and sleep protection is a separate setting, enabled by default.
+- Automatic locking is configurable in **Settings → Credential Vault**. It defaults to **Never** on new profiles, preserves saved choices (the retired one-minute interval migrates to five minutes), and offers intervals starting at five minutes. Interaction in other apps and background mail sync do not reset it. Screen-lock and sleep protection is a separate setting, enabled by default.
 - IMAP and SMTP use TLS. Remote images are blocked by default and require explicit permission. Loading them can reveal your IP address and that you opened an email.
 - Diagnostics are local and can be exported manually. No telemetry or automatic log uploads.
 
@@ -102,7 +102,7 @@ Mailane can connect to Gmail, iCloud Mail, Yahoo Mail, Fastmail and custom IMAP/
 
 Found a problem? Open a [GitHub issue](https://github.com/sysctrladm/mailane/issues) with your Mailane version, macOS version, processor type, and steps to reproduce it. Export a diagnostic report from **Settings → Diagnostics** if relevant. For locking issues, include the timeout and whether the app was minimized. Review the report before sharing; never include passwords, encryption keys or private email content.
 
-Builds are produced by [GitHub Actions](.github/workflows/macos.yml), with native smoke tests on macOS 15 and 26 for Intel and Apple Silicon. Newer macOS versions are not part of that runner matrix.
+Builds are produced by [GitHub Actions](.github/workflows/macos.yml). Routine releases test the packaged universal DMG on macOS 15 for Apple Silicon and Intel. Run the workflow manually with `full_compatibility` enabled to also test both architectures on macOS 26. Newer macOS versions are not part of the runner matrix.
 
 ---
 

@@ -7,6 +7,11 @@ on:
       - 'README.md'
       - 'RELEASE-NOTES.md'
   workflow_dispatch:
+    inputs:
+      full_compatibility:
+        description: Also test macOS 26 on Apple Silicon and Intel
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -251,7 +256,6 @@ jobs:
           codesign --verify --deep --strict "$APP"
           # Ensure there is no Electron or Chromium framework in the bundle.
           test -z "$(find "$APP" \( -iname '*electron*' -o -iname '*chromium*' \) -print -quit)"
-          "$BIN" --smoke-test
           VERSION=$(node -p 'require("./package.json").version')
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "$GITHUB_REF_NAME" = "v$VERSION"; fi
           mkdir -p release
@@ -279,6 +283,12 @@ jobs:
           test -f "$MOUNT/.DS_Store"
           codesign --verify --deep --strict "$MOUNT/Mailane.app"
           lipo "$MOUNT/Mailane.app/Contents/MacOS/$EXEC" -verify_arch arm64 x86_64
+          # Reuse the build runner for the native Apple Silicon test of the final DMG.
+          test "$(uname -m)" = arm64
+          OS_VERSION=$(sw_vers -productVersion)
+          test "${OS_VERSION%%.*}" = 15
+          echo "Testing packaged DMG on $OS_VERSION (arm64)" >> "$GITHUB_STEP_SUMMARY"
+          "$MOUNT/Mailane.app/Contents/MacOS/$EXEC" --smoke-test
           hdiutil detach "$MOUNT"
           BYTES=$(stat -f%z "$DMG")
           MB=$(awk -v n="$BYTES" 'BEGIN{printf "%.2f",n/1000000}')
@@ -307,20 +317,9 @@ jobs:
     needs: build
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            arch: arm64
-            major: '15'
-          - runner: macos-15-intel
-            arch: x86_64
-            major: '15'
-          - runner: macos-26
-            arch: arm64
-            major: '26'
-          - runner: macos-26-intel
-            arch: x86_64
-            major: '26'
+      # The build job already tests the actual DMG on macOS 15 ARM64.
+      # An explicit manual request adds both macOS 26 native tests.
+      matrix: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.full_compatibility && '{"include":[{"runner":"macos-15-intel","arch":"x86_64","major":"15"},{"runner":"macos-26","arch":"arm64","major":"26"},{"runner":"macos-26-intel","arch":"x86_64","major":"26"}]}' || '{"include":[{"runner":"macos-15-intel","arch":"x86_64","major":"15"}]}') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
