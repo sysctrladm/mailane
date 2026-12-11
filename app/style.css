@@ -453,8 +453,8 @@ html[data-input-mode=pointer] .message:focus .sender,html[data-input-mode=arrow]
 .vault-password-control button.icon-only:hover,.vault-password-control button.icon-only:focus-visible{background:var(--selected);color:var(--ink)}
 .vault-password-control .vault-touch-inline.icon-only{flex-basis:40px;width:40px;margin-left:2px}
 .vault-touch-inline::before{content:'';position:absolute;left:0;top:5px;bottom:5px;width:1px;background:var(--line)}
-.vault-touch-inline svg{width:24px;height:24px;stroke-width:2}
-svg.icon-fingerprint{stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.vault-touch-inline svg{width:24px;height:24px;stroke-width:1.15}
+svg.icon-fingerprint{stroke-width:1.15;stroke-linecap:round;stroke-linejoin:round}
 
 /* Vault action remains visible above Settings, even in the compact navigation rail. */
 #rail .rail-lock{width:32px;height:32px;min-height:32px;flex:0 0 32px;margin:0;color:var(--soft)}

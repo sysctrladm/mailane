@@ -324,7 +324,7 @@
   settings('Credential Vault');assert(document.querySelector('#modal').open,'Settings not open for idle test');
   assert(await setPref({vault_timeout:1,vault_screen_lock:false}),'Could not save one-minute timeout');
   assert((await api.state()).prefs.vault_timeout===1,'One-minute timeout not persisted');
-  // Simulate physical inactivity only; use the actual 60-second monotonic session clock.
+  // Simulate application inactivity only; use the actual 60-second monotonic session clock.
   const started=performance.now();await invoke('smoke_idle',{seconds:59});
   await wait(3000);assert(!lockingView&&vaultState.unlocked,'Fresh session locked before timeout');
   // Keep the idle sample below the threshold even after the session is old enough.

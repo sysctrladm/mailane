@@ -1,18 +1,21 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
-#import <CoreGraphics/CoreGraphics.h>
-#import <IOKit/IOKitLib.h>
 #include <mach/mach_time.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <math.h>
+#include <pthread.h>
+#include "vault_idle.h"
 static atomic_bool pending = false;
 static atomic_bool shutting_down = false;
-// The sleep markers are written only by main-queue workspace observers.
-static double sleep_started = -1.0;
-static double sleep_idle = 0.0;
-static _Atomic(double) wake_idle = 0.0;
+// Only local AppKit events can renew this clock. No global input hook or
+// Accessibility/Input Monitoring permission is needed.
+static pthread_mutex_t idle_mutex = PTHREAD_MUTEX_INITIALIZER;
+static MailaneIdleClock app_idle = {0};
+static atomic_bool app_active = false;
+static atomic_bool app_minimized = false;
+static id local_input_monitor = nil;
 
 // Keep only an enabled, unlocked security timer eligible to execute during
 // App Nap. This activity allows idle system sleep and never wakes the Mac.
@@ -35,72 +38,48 @@ double mailane_continuous_seconds(void) {
     mach_timebase_info(&info);
     return (double)mach_continuous_time() * (double)info.numer / (double)info.denom / 1e9;
 }
-// Source IDs: 0 = unavailable, 1 = IOHIDSystem, 2 = CoreGraphics, 3 = wake.
-// HIDIdleTime is nanoseconds since physical input, independent of WebView focus,
-// sync traffic and synthetic application events. Read a fresh registry snapshot.
-static double hid_idle(void) {
-    CFMutableDictionaryRef matching = IOServiceMatching("IOHIDSystem");
-    if (!matching) return -1.0;
-    io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, matching);
-    if (!service) return -1.0;
-    CFTypeRef value = IORegistryEntryCreateCFProperty(service, CFSTR("HIDIdleTime"), kCFAllocatorDefault, 0);
-    IOObjectRelease(service);
-    int64_t nanos = -1;
-    if (value) {
-        if (CFGetTypeID(value) == CFNumberGetTypeID()) {
-            if (!CFNumberGetValue((CFNumberRef)value, kCFNumberSInt64Type, &nanos)) nanos = -1;
-        }
-        CFRelease(value);
-    }
-    return nanos >= 0 ? (double)nanos / 1e9 : -1.0;
+// Called at unlock or when the timeout preference actually changes, not on sync.
+void mailane_idle_configure(uint64_t minutes) {
+    pthread_mutex_lock(&idle_mutex);
+    mailane_idle_reset(&app_idle, mailane_continuous_seconds(), (double)minutes * 60.0);
+    pthread_mutex_unlock(&idle_mutex);
 }
-static double graphics_idle(void) {
-    // Query actual input types rather than all CG events (which may include
-    // non-input activity). The most recent valid input determines inactivity.
-    const CGEventType types[] = {kCGEventKeyDown, kCGEventKeyUp, kCGEventFlagsChanged,
-        kCGEventMouseMoved, kCGEventLeftMouseDown, kCGEventLeftMouseUp,
-        kCGEventRightMouseDown, kCGEventRightMouseUp, kCGEventOtherMouseDown,
-        kCGEventOtherMouseUp, kCGEventLeftMouseDragged, kCGEventRightMouseDragged,
-        kCGEventOtherMouseDragged, kCGEventScrollWheel};
-    double idle = INFINITY;
-    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
-        double sample = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, types[i]);
-        if (isfinite(sample) && sample >= 0.0) idle = fmin(idle, sample);
-    }
-    return isfinite(idle) ? idle : -1.0;
-}
-static double physical_idle(int *source) {
-    double idle = hid_idle();
-    if (idle >= 0.0) { *source = 1; return idle; }
-    idle = graphics_idle();
-    *source = idle >= 0.0 ? 2 : 0;
-    return idle;
-}
+void mailane_input_observe(void) { @autoreleasepool {
+    if (local_input_monitor) return;
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    atomic_store(&app_active, [NSApp isActive]);
+    [center addObserverForName:NSApplicationDidBecomeActiveNotification object:NSApp queue:nil usingBlock:^(NSNotification *n){(void)n;atomic_store(&app_active,true);}];
+    [center addObserverForName:NSApplicationDidResignActiveNotification object:NSApp queue:nil usingBlock:^(NSNotification *n){(void)n;atomic_store(&app_active,false);}];
+    [center addObserverForName:NSWindowDidMiniaturizeNotification object:nil queue:nil usingBlock:^(NSNotification *n){(void)n;atomic_store(&app_minimized,true);}];
+    [center addObserverForName:NSWindowDidDeminiaturizeNotification object:nil queue:nil usingBlock:^(NSNotification *n){(void)n;atomic_store(&app_minimized,false);}];
+    NSEventMask mask = NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged |
+        NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskRightMouseDown |
+        NSEventMaskRightMouseUp | NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp |
+        NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged | NSEventMaskRightMouseDragged |
+        NSEventMaskOtherMouseDragged | NSEventMaskScrollWheel | NSEventMaskGesture |
+        NSEventMaskMagnify | NSEventMaskRotate | NSEventMaskSwipe;
+    local_input_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *event) {
+        // Ignore pointer movement outside our windows and inertial scrolling.
+        if (event.type == NSEventTypeMouseMoved && (![NSApp isActive] || !event.window)) return event;
+        if (event.type == NSEventTypeScrollWheel && event.momentumPhase != NSEventPhaseNone) return event;
+        pthread_mutex_lock(&idle_mutex);
+        mailane_idle_input(&app_idle, mailane_continuous_seconds());
+        pthread_mutex_unlock(&idle_mutex);
+        return event;
+    }];
+} }
 void mailane_lock_observe(void) { @autoreleasepool {
     [[[NSWorkspace sharedWorkspace] notificationCenter] addObserverForName:NSWorkspaceWillPowerOffNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){(void)n;atomic_store(&shutting_down,true);}];
     [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"com.apple.screenIsLocked" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){(void)n;atomic_store(&pending,true);}];
-    [[[NSWorkspace sharedWorkspace] notificationCenter] addObserverForName:NSWorkspaceWillSleepNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){
-        (void)n;
-        sleep_started = mailane_continuous_seconds();
-        int source = 0;
-        sleep_idle = physical_idle(&source);
-        atomic_store(&pending,true);
-    }];
-    [[[NSWorkspace sharedWorkspace] notificationCenter] addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){
-        (void)n;
-        if (sleep_started >= 0.0) {
-            // Wake input may reset HID idle before the Rust monitor runs.
-            atomic_store(&wake_idle, fmax(0.0, sleep_idle) + fmax(0.0, mailane_continuous_seconds() - sleep_started));
-            sleep_started = -1.0;
-        }
-    }];
+    [[[NSWorkspace sharedWorkspace] notificationCenter] addObserverForName:NSWorkspaceWillSleepNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){(void)n;atomic_store(&pending,true);}];
     [[[NSWorkspace sharedWorkspace] notificationCenter] addObserverForName:NSWorkspaceSessionDidResignActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){(void)n;atomic_store(&pending,true);}];
 } }
 int mailane_lock_pending(void) { return atomic_exchange(&pending,false); }
 double mailane_idle_seconds(int *source) {
-    double idle = physical_idle(source);
-    double wake = atomic_exchange(&wake_idle,0.0);
-    if (wake > 0.0 && wake > idle) { *source = 3; return wake; }
+    pthread_mutex_lock(&idle_mutex);
+    double idle = mailane_idle_elapsed(&app_idle, mailane_continuous_seconds());
+    pthread_mutex_unlock(&idle_mutex);
+    *source = atomic_load(&app_minimized) ? 8 : (atomic_load(&app_active) ? 5 : 7);
     return idle;
 }
 int mailane_shutdown_pending(void) { return atomic_load(&shutting_down); }

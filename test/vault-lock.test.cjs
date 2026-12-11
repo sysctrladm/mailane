@@ -52,8 +52,8 @@ test('all manual entry points converge on one action and rail remains visible',(
  assert.match(settings,/if\(op==='lock'\)return requestVaultLock\(\)/);assert.match(css,/#rail \.rail-button:not\(:last-child\):not\(\.rail-lock\)/);
  assert.match(ui,/document\.querySelectorAll\('dialog\[open\]'\)\.forEach\(d=>d\.close\(\)\)/);assert.match(ui,/location\.reload\(\)/);
 });
-test('native monitor uses sleep-inclusive physical inactivity and publishes lock before badge updates',()=>{
- assert.match(native,/mach_continuous_time\(\)/);assert.match(native,/kCGEventSourceStateHIDSystemState/);assert.match(native,/NSWorkspaceDidWakeNotification/);assert.match(native,/atomic_exchange\(&wake_idle,0\.0\)/);
+test('native monitor uses sleep-inclusive application inactivity and publishes lock before badge updates',()=>{
+ assert.match(native,/mach_continuous_time\(\)/);assert.match(native,/addLocalMonitorForEventsMatchingMask/);assert.match(native,/NSWorkspaceWillSleepNotification/);assert.match(native,/atomic_exchange\(&pending,false\)/);
  const monitor=rust.slice(rust.indexOf('fn start_vault_monitor('),rust.indexOf('async fn vault_request('));assert.ok(monitor.indexOf('app.emit(')<monitor.indexOf('sync::badge('));assert.match(monitor,/s\.enforce_vault_lock_sample\(\)/);
  assert.match(rust,/if op == "lockState" \{\s*return Ok\(json!\(\{"unlocked":s\.db\.is_some\(\) && s\.vault\.unlocked\(\)\}\)\);/);
 });
@@ -80,17 +80,20 @@ test('only the appearance setting survives locked startup, and system mode follo
  assert.equal(boot(true,{getItem(){throw Error('disabled');}}).document.documentElement.dataset.theme,'dark');
  assert.match(ui,/saveGateTheme\(prefs.theme\);theme\(\);preferenceSaved=/);
 });
-test('uploaded fingerprint SVG geometry and stroke width 2 are preserved',()=>{
- const path='M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4 M14 13.12c0 2.38 0 6.38-1 8.88 M17.29 21.02c.12-.6.43-2.3.5-3.02 M2 12a10 10 0 0 1 18-6 M2 16h.01 M21.8 16c.2-2 .131-5.354 0-6 M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2 M8.65 22c.21-.66.45-1.32.57-2 M9 6.8a6 6 0 0 1 9 5.2v2';
+test('new screenshot-inspired fingerprint geometry and thin strokes are preserved',()=>{
+ const path='M2.6 9.5C4.2 4.5 9.9 1.1 15.6 3.1 M17.3 4.1C20.3 6.2 22 9.6 22 13 M2.3 11.6v3.2 M4.3 17.9C6 16.8 5.2 14.2 5.4 11.8C5.7 7.2 9.1 5.1 13 5.3C19.2 5.5 21.3 12.4 19.2 19.4 M6.8 19.7C9.2 17.5 8.3 14.8 8.3 12.2C8.3 9.1 10.1 7.8 12.4 7.9C16.9 8 18.4 14.8 16.1 21.2 M9.2 21C11 19 11.8 16.4 11 13C10.7 10.9 13.6 10.6 14 12.7C14.8 16.3 13.9 19.1 12 22 M20.9 15.4c-.1 1.5-.5 3-1 4.1';
  assert.ok(ui.includes("fingerprint:'"+path+"'"));assert.ok(ui.includes("n.setAttribute('viewBox','0 0 24 24')"));
- assert.match(css,/\.vault-touch-inline svg\{width:24px;height:24px;stroke-width:2\}/);
- assert.match(css,/svg\.icon-fingerprint\{stroke-width:2;stroke-linecap:round;stroke-linejoin:round\}/);
+ assert.match(css,/\.vault-touch-inline svg\{width:24px;height:24px;stroke-width:1\.15\}/);
+ assert.match(css,/svg\.icon-fingerprint\{stroke-width:1\.15;stroke-linecap:round;stroke-linejoin:round\}/);
 });
-test('native idle source uses IOHIDSystem with explicit input-event fallback',()=>{
- assert.match(native,/IOServiceMatching\("IOHIDSystem"\)/);assert.match(native,/CFSTR\("HIDIdleTime"\)/);
- assert.match(native,/nanos \/ 1e9/);assert.match(native,/if \(idle >= 0\.0\) \{ \*source = 1; return idle; \}/);
- assert.match(native,/kCGEventKeyDown/);assert.match(native,/kCGEventScrollWheel/);assert.doesNotMatch(native,/kCGAnyInputEventType/);
- assert.match(native,/IOObjectRelease\(service\)/);assert.match(native,/CFRelease\(value\)/);
+test('idle source is local AppKit input only; background traffic never renews the clock',()=>{
+ assert.match(native,/NSEvent addLocalMonitorForEventsMatchingMask/);assert.doesNotMatch(native,/addGlobalMonitorForEventsMatchingMask|IOHIDSystem|CGEventSourceSecondsSinceLastEventType/);
+ assert.match(native,/NSEventMaskKeyDown/);assert.match(native,/NSEventMaskScrollWheel/);assert.match(native,/mailane_idle_input\(&app_idle, mailane_continuous_seconds\(\)\)/);
+ assert.match(rust,/if self.data.prefs.vault_timeout != prefs.vault_timeout/);
+ assert.match(rust,/self.apply_idle_preferences\(&next.prefs\)/);
+ assert.match(rust,/self.apply_idle_preferences\(&prefs\);\s*self.data.prefs = prefs/);
+ assert.match(settings,/Based on inactivity in Mailane, even while using other apps/);
+ assert.match(rust,/vault::native::observe_input\(\)/);
 });
 test('native smoke exercises the autonomous monitor and only smoke mode can inject idle',()=>{
  const smoke=fs.readFileSync('app/smoke.js','utf8');
@@ -104,14 +107,15 @@ test('native smoke exercises the autonomous monitor and only smoke mode can inje
 test('native activity is scoped to an enabled unlocked timer and permits idle system sleep',()=>{
  assert.match(native,/beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep/);
  assert.match(native,/endActivity:idle_monitor_activity/);assert.match(native,/idle_monitor_activity = nil/);
- assert.equal((rust.match(/vault::native::idle_monitor_active\(self\.data\.prefs\.vault_timeout > 0\)/g)||[]).length,2);
+ assert.match(rust,/vault::native::idle_monitor_active\(self\.data\.prefs\.vault_timeout > 0\)/);
+ assert.match(rust,/vault::native::idle_monitor_active\(prefs.vault_timeout > 0\)/);
  const lock=rust.slice(rust.indexOf('fn lock_storage('),rust.indexOf('fn enforce_vault_lock('));assert.match(lock,/idle_monitor_active\(false\)/);
 });
 test('minimized smoke requires backend lock before restore, independently of status reconciliation',()=>{
  const smoke=fs.readFileSync('app/smoke.js','utf8');const cmd=rust.slice(rust.indexOf('async fn smoke_minimized_lock('),rust.indexOf('fn smoke_finish('));
  assert.match(cmd,/if !app\.state::<Backend>\(\)\.smoke/);assert.match(cmd,/window\.minimize\(\)/);assert.match(cmd,/window\.is_minimized\(\)/);
  assert.match(cmd,/store\.db\.is_none\(\) && !store\.vault\.unlocked\(\)/);assert.doesNotMatch(cmd,/enforce_vault_lock|vault_request|lock_storage/);
- assert.ok(cmd.indexOf('store.db.is_none()')<cmd.indexOf('window.unminimize()'));
+ assert.ok(cmd.indexOf('store.db.is_none()')<cmd.indexOf('window.unminimize()'));assert.match(cmd,/store.smoke_idle = None/);assert.doesNotMatch(cmd,/store.smoke_idle = Some/);
  assert.match(smoke,/for\(const settingsOpen of \[false,true\]\)/);assert.match(smoke,/await invoke\('smoke_minimized_lock'\);\s*window\.__mailaneMinimizedSmokeActive=true/);
 });
 test('returning from a hidden window keeps protected UI concealed until state is reconciled',async()=>{
@@ -125,4 +129,12 @@ test('shortcut editor uses fixed aligned columns and compact icon actions withou
  assert.match(editor,/shortcut-action shortcut-clear',true/);assert.match(editor,/shortcut-action shortcut-cancel',true/);
  assert.match(editor,/e\.key==='Escape'\)\{stop\(\);return;\}/);assert.match(editor,/aria-invalid/);assert.doesNotMatch(editor,/row\.append\(error|node\('div','error'\)/);
  assert.match(css,/grid-template-columns:minmax\(0,1fr\) 108px 30px 30px/);assert.match(css,/\.shortcut-row \.shortcut-reset,#modal \.shortcut-row \.shortcut-cancel\{grid-column:4\}/);
+});
+
+test('security diagnostics distinguish timer, monitor delays, native dispatch and gate rendering',()=>{
+ const d=fs.readFileSync('src-tauri/src/diagnostics.rs','utf8');
+ for(const event of ['vaultMonitorBusy','vaultMonitorGap','vaultLockEvent','vaultUiGate','vaultReconcileFailed']){assert.ok(d.includes('"'+event+'"'));assert.ok(rust.includes('"'+event+'"'));}
+ assert.match(d,/vaultTimerPolicy/);assert.match(rust,/record_vault_policy/);assert.match(d,/remaining_seconds=/);assert.match(d,/source=\{source\}/);assert.match(d,/app_minimized/);
+ assert.match(ui,/api.diagnostics\('record','vaultUiGate'\)/);
+ assert.match(ui,/api.diagnostics\('record','vaultReconcileFailed'\)/);
 });

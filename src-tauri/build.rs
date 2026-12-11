@@ -83,6 +83,7 @@ fn main() {
         }
         println!("cargo:rustc-link-lib=objc");
         println!("cargo:rerun-if-changed=src/vault_native.m");
+        println!("cargo:rerun-if-changed=src/vault_idle.h");
     }
     tauri_build::build();
 }

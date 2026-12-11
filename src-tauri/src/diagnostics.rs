@@ -15,6 +15,12 @@ const EVENTS: &[&str] = &[
     "vaultLock",
     "vaultAutoLock",
     "vaultIdleSample",
+    "vaultTimerPolicy",
+    "vaultMonitorBusy",
+    "vaultMonitorGap",
+    "vaultLockEvent",
+    "vaultUiGate",
+    "vaultReconcileFailed",
     "startup",
     "state",
     "prefs",
@@ -80,7 +86,7 @@ fn category(error: &str) -> &'static str {
         "already_running"
     } else if e.contains("timeout") || e.contains("timed out") {
         "timeout"
-    } else if e.contains("keychain") || e.contains("credential") {
+    } else if e.contains("keychain") || e.contains("credential") || e.contains("password") {
         "credentials"
     } else if e.contains("auth") || e.contains("login") {
         "authentication"
@@ -198,12 +204,47 @@ impl Diagnostics {
             2 => "coregraphics",
             3 => "wake",
             4 => "smoke",
+            5 => "app_active",
+            6 => "screen_sleep_session",
+            7 => "app_background",
+            8 => "app_minimized",
             _ => "unavailable",
         };
+        let remaining = (timeout as f64 * 60.0 - idle).max(0.0);
         let details = format!(
-            " source={source} idle_seconds={idle:.1} session_seconds={elapsed:.1} timeout_minutes={timeout} lock={lock}"
+            " source={source} idle_seconds={idle:.1} session_seconds={elapsed:.1} timeout_minutes={timeout} lock={lock} remaining_seconds={remaining:.1}"
         );
         self.record_with_details("vaultIdleSample", Ok(()), 0, &details);
+    }
+    pub fn record_vault_policy(&self, prefs: &Prefs) {
+        let details = format!(
+            " mode=application timeout_minutes={} screen_lock={}",
+            prefs.vault_timeout, prefs.vault_screen_lock
+        );
+        self.record_with_details("vaultTimerPolicy", Ok(()), 0, &details);
+    }
+    pub fn record_vault_operation(&self, op: &str, outcome: Result<(), &str>, ms: u128) {
+        let allowed = [
+            "create",
+            "unlock",
+            "unlockTouch",
+            "enableTouch",
+            "disableTouch",
+            "lock",
+            "changePassword",
+            "export",
+            "import",
+            "purgeOrphans",
+        ];
+        let operation = allowed.iter().find(|&&name| name == op).copied();
+        let operation = operation.unwrap_or("unknown");
+        let event = if operation == "lock" {
+            "vaultLock"
+        } else {
+            "vault"
+        };
+        let details = format!(" operation={operation}");
+        self.record_with_details(event, outcome, ms, &details);
     }
     pub fn record(&self, event: &str, outcome: Result<(), &str>, ms: u128) {
         self.record_with_details(event, outcome, ms, "");
@@ -441,6 +482,12 @@ impl Diagnostics {
                         "vaultLock",
                         "vaultAutoLock",
                         "vaultIdleSample",
+                        "vaultTimerPolicy",
+                        "vaultMonitorBusy",
+                        "vaultMonitorGap",
+                        "vaultLockEvent",
+                        "vaultUiGate",
+                        "vaultReconcileFailed",
                         "vault_unlock",
                         "vault_enrollment",
                         "vault_backup",
@@ -487,7 +534,7 @@ impl Diagnostics {
             )
             .map_err(err)?;
             fs::write(temp.join("system-info.json"),serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"macOS":system,"architecture":std::env::consts::ARCH}).to_string()).map_err(err)?;
-            fs::write(temp.join("diagnostics-summary.txt"),"Mailane structured diagnostics. Times are UTC Unix seconds. No request payloads or raw error strings are collected.\n").map_err(err)?;
+            fs::write(temp.join("diagnostics-summary.txt"),"Mailane structured diagnostics. Times are UTC Unix seconds. No request payloads or raw error strings are collected. vaultTimerPolicy records timer configuration. vaultIdleSample shows the app inactivity clock, remaining time and lock decision; vaultAutoLock confirms backend closure, vaultLockEvent reports event dispatch, and vaultUiGate reports unlock screen rendering. vaultMonitorBusy and vaultMonitorGap identify delayed checks.\n").map_err(err)?;
             let archive = temp.join("report.zip");
             let status = std::process::Command::new("/usr/bin/zip")
                 .current_dir(&temp)
@@ -532,10 +579,21 @@ mod tests {
             15,
         );
         d.record("secret@example.com", Ok(()), 0);
-        d.record_idle(60.0, 1, 61.0, 1, true);
+        d.record_idle(60.0, 8, 61.0, 1, true);
+        d.record_vault_policy(&p);
+        d.record_vault_operation("unlock", Err("password failed secret@example.com"), 12);
+        d.record_vault_operation("secret@example.com", Ok(()), 0);
+        d.record("vaultLockEvent", Ok(()), 0);
+        d.record("vaultUiGate", Ok(()), 0);
         let log = d.read().unwrap();
-        assert!(log.contains("source=iohid idle_seconds=60.0"));
+        assert!(log.contains("source=app_minimized idle_seconds=60.0"));
         assert!(log.contains("session_seconds=61.0 timeout_minutes=1 lock=true"));
+        assert!(log.contains("remaining_seconds=0.0"));
+        assert!(log.contains("mode=application timeout_minutes=0 screen_lock=true"));
+        assert!(log.contains("operation=unlock"));
+        assert!(log.contains("operation=unknown"));
+        assert!(log.contains("vaultLockEvent ok"));
+        assert!(log.contains("vaultUiGate ok"));
         assert!(log.contains("send authentication"));
         assert!(!log.contains("secret") && !log.contains("hunter2"));
         d.clear().unwrap();

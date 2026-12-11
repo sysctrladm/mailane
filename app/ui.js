@@ -7,7 +7,7 @@ const paths={
  shortcutClear:'M9 5h12v14H9l-7-7z M12 9l6 6 M18 9l-6 6',
  eye:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
  eyeOff:'M3 3l18 18 M10 5.2c.7-.1 1.3-.2 2-.2 6.5 0 10 7 10 7a18 18 0 0 1-3.1 3.8 M6.2 6.2C3.6 8.3 2 12 2 12s3.5 7 10 7c1.8 0 3.4-.5 4.8-1.3 M9.9 9.9a3 3 0 0 0 4.2 4.2',
- fingerprint:'M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4 M14 13.12c0 2.38 0 6.38-1 8.88 M17.29 21.02c.12-.6.43-2.3.5-3.02 M2 12a10 10 0 0 1 18-6 M2 16h.01 M21.8 16c.2-2 .131-5.354 0-6 M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2 M8.65 22c.21-.66.45-1.32.57-2 M9 6.8a6 6 0 0 1 9 5.2v2',
+ fingerprint:'M2.6 9.5C4.2 4.5 9.9 1.1 15.6 3.1 M17.3 4.1C20.3 6.2 22 9.6 22 13 M2.3 11.6v3.2 M4.3 17.9C6 16.8 5.2 14.2 5.4 11.8C5.7 7.2 9.1 5.1 13 5.3C19.2 5.5 21.3 12.4 19.2 19.4 M6.8 19.7C9.2 17.5 8.3 14.8 8.3 12.2C8.3 9.1 10.1 7.8 12.4 7.9C16.9 8 18.4 14.8 16.1 21.2 M9.2 21C11 19 11.8 16.4 11 13C10.7 10.9 13.6 10.6 14 12.7C14.8 16.3 13.9 19.1 12 22 M20.9 15.4c-.1 1.5-.5 3-1 4.1',
 
  conversation:'M3 6v10a2 2 0 0 0 2 2h3 M3 12h5 M9 6h12 M12 12h9 M12 18h9',
  appearance:'M12 3v2 M12 19v2 M3 12h2 M19 12h2 M5.6 5.6 7 7 M17 17l1.4 1.4 M5.6 18.4 7 17 M17 7l1.4-1.4 M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
@@ -329,7 +329,7 @@ function requestVaultLock(){
 async function reconcileVaultLock(){
  if(!api||!vaultState.unlocked||lockingView||lockStatusPending||(window.__mailaneSmokeActive&&!window.__mailaneMinimizedSmokeActive))return;
  lockStatusPending=true;
- try{const state=await api.vault('lockState');if(!state.unlocked)lockMailboxView();else if(!document.hidden)document.body.classList.remove('vault-resume-check');}catch(e){console.error('Could not verify vault lock state',e.message);}finally{lockStatusPending=false;}
+ try{const state=await api.vault('lockState');if(!state.unlocked)lockMailboxView();else if(!document.hidden)document.body.classList.remove('vault-resume-check');}catch(e){console.error('Could not verify vault lock state',e.message);if(api.diagnostics)api.diagnostics('record','vaultReconcileFailed').catch(()=>{});}finally{lockStatusPending=false;}
 }
 function lockMailboxView(){
  if(lockingView)return;lockingView=true;vaultState={...vaultState,unlocked:false};
@@ -362,6 +362,7 @@ function showMailboxGate(){
  }
  form.onsubmit=e=>{e.preventDefault();if(pending)return;if(create&&password.value!==confirmPassword.value){error.textContent='Passwords do not match.';return;}attempt(create?'create':'unlock',{password:password.value});};
  password.focus();
+ if(api?.diagnostics)api.diagnostics('record','vaultUiGate').catch(()=>{});
 }
 function showMailboxStartupError(error){
  document.body.classList.add('starting');const gate=$('vault-gate');gate.hidden=false;
