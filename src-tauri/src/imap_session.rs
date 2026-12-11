@@ -128,15 +128,13 @@ impl FetchedMessage {
                     section,
                     index: None,
                     data: Some(data),
-                } => {
-                    match section {
-                        Some(SectionPath::Full(MessageSection::Header)) => {
-                            message.header = Some(data.to_vec());
-                        }
-                        None => message.body = Some(data.to_vec()),
-                        _ => {}
+                } => match section {
+                    Some(SectionPath::Full(MessageSection::Header)) => {
+                        message.header = Some(data.to_vec());
                     }
-                }
+                    None => message.body = Some(data.to_vec()),
+                    _ => {}
+                },
                 AttributeValue::Rfc822Header(Some(data)) => message.header = Some(data.to_vec()),
                 AttributeValue::Rfc822(Some(data)) => message.body = Some(data.to_vec()),
                 _ => {}
@@ -193,7 +191,9 @@ impl<T: Read + Write + Unpin + Send> Session<T> {
                     inner,
                     usable: true,
                 })
-                .map_err(|_| "IMAP login failed; check your app password and server settings".into())
+                .map_err(|_| {
+                    "IMAP login failed; check your app password and server settings".into()
+                })
         })
     }
 
@@ -232,9 +232,9 @@ impl<T: Read + Write + Unpin + Send> Session<T> {
                         self.usable = true;
                         return match status {
                             Status::Ok => Ok(()),
-                            Status::No => Err(async_imap::error::Error::No(
-                                "IMAP command refused".into(),
-                            )),
+                            Status::No => {
+                                Err(async_imap::error::Error::No("IMAP command refused".into()))
+                            }
                             Status::Bad => Err(async_imap::error::Error::Bad(
                                 "IMAP command rejected".into(),
                             )),
@@ -361,7 +361,11 @@ impl<T: Read + Write + Unpin + Send> Session<T> {
         Ok(messages)
     }
 
-    pub(crate) fn uid_store(&mut self, set: impl AsRef<str>, query: impl AsRef<str>) -> ImapResult<()> {
+    pub(crate) fn uid_store(
+        &mut self,
+        set: impl AsRef<str>,
+        query: impl AsRef<str>,
+    ) -> ImapResult<()> {
         self.checked_command(
             &format!("UID STORE {} {}", set.as_ref(), query.as_ref()),
             |_| {},
@@ -372,7 +376,11 @@ impl<T: Read + Write + Unpin + Send> Session<T> {
         self.checked_command(&format!("UID EXPUNGE {}", set.as_ref()), |_| {})
     }
 
-    pub(crate) fn uid_mv(&mut self, set: impl AsRef<str>, folder: impl AsRef<str>) -> ImapResult<()> {
+    pub(crate) fn uid_mv(
+        &mut self,
+        set: impl AsRef<str>,
+        folder: impl AsRef<str>,
+    ) -> ImapResult<()> {
         self.ensure_usable()?;
         block_on(self.inner.uid_mv(set, folder))
     }
