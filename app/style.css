@@ -451,9 +451,9 @@ html[data-input-mode=pointer] .message:focus .sender,html[data-input-mode=arrow]
 .field .vault-password-control input[data-password-field],.field .vault-password-control input[data-password-field]:focus{flex:1;min-width:0;width:0;height:100%;min-height:0;padding:0 10px;border:0;border-radius:0;outline:none;box-shadow:none;background:transparent;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;direction:ltr;text-align:left;letter-spacing:normal}
 .vault-password-control button.icon-only{position:relative;flex:0 0 34px;width:34px;height:32px;min-height:0;padding:0;border:0;border-radius:5px;color:var(--soft);background:transparent;outline:none;box-shadow:none}
 .vault-password-control button.icon-only:hover,.vault-password-control button.icon-only:focus-visible{background:var(--selected);color:var(--ink)}
-.vault-password-control .vault-touch-inline.icon-only{flex-basis:40px;width:40px;margin-left:2px}
+.vault-password-control .vault-touch-inline.icon-only{flex-basis:36px;width:36px;margin-left:2px}
 .vault-touch-inline::before{content:'';position:absolute;left:0;top:5px;bottom:5px;width:1px;background:var(--line)}
-.vault-touch-inline svg{width:24px;height:24px;stroke-width:1.0}
+.vault-touch-inline svg{width:20px;height:20px;flex:none;stroke-width:1.0}
 svg.icon-fingerprint{stroke-width:1.0;stroke-linecap:round;stroke-linejoin:round}
 
 /* Vault action remains visible above Settings, even in the compact navigation rail. */

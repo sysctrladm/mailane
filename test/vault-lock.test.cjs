@@ -80,10 +80,12 @@ test('only the appearance setting survives locked startup, and system mode follo
  assert.equal(boot(true,{getItem(){throw Error('disabled');}}).document.documentElement.dataset.theme,'dark');
  assert.match(ui,/saveGateTheme\(prefs.theme\);theme\(\);preferenceSaved=/);
 });
-test('release fingerprint uses the compact interrupted-ridge geometry and thin strokes',()=>{
+test('release fingerprint retains the approved geometry, compact optical size and separator',()=>{
  const path='M2.4 9.2C4.3 3.6 10.4 .2 16 3.1 M17.8 4.3C20.4 6.4 21.8 9.4 22 12.5 M2.1 11.2C2 12.7 2.1 14 2.5 15 M4.1 17.5C6 15.8 5.2 13.6 5.3 11.5C5.5 6.7 9.1 4.4 13 4.6C18.3 4.8 20.9 11 20 15.6L19.4 18.4 M6 19.2C6.9 18.5 7.4 17.7 7.7 16.8 M7.6 14.9C6.8 10.8 8.4 7.4 12.1 7.1C13.1 7 14.2 7.3 15.1 7.7 M16.5 9C19 12.1 17.8 18.6 15.7 20.7 M8.2 20.6C10.4 18.4 10.4 15.8 9.8 12.9C9.1 9.5 12.5 8.7 14.1 10.5C16.2 13.1 15.7 18.3 13.1 21.5 M10.5 21.4C11.5 20.4 12.1 19.2 12.5 18 M12.9 16.4C13.1 14.8 12.7 13 12.3 12';
  assert.ok(ui.includes("fingerprint:'"+path+"'"));assert.ok(ui.includes("n.setAttribute('viewBox','0 0 24 24')"));
- assert.match(css,/\.vault-touch-inline svg\{width:24px;height:24px;stroke-width:1\.0\}/);
+ assert.match(css,/\.vault-touch-inline svg\{width:20px;height:20px;flex:none;stroke-width:1\.0\}/);
+ assert.match(css,/\.vault-password-control \.vault-touch-inline\.icon-only\{flex-basis:36px;width:36px;margin-left:2px\}/);
+ assert.match(css,/\.vault-touch-inline::before\{content:'';position:absolute;left:0;top:5px;bottom:5px;width:1px;background:var\(--line\)\}/);
  assert.match(css,/svg\.icon-fingerprint\{stroke-width:1\.0;stroke-linecap:round;stroke-linejoin:round\}/);
 });
 test('idle source is local AppKit input only; background traffic never renews the clock',()=>{
