@@ -1,0 +1,1 @@
+v0.6.4 IMAP migration: require committed stable lockfile, all strict CI gates, and real-server validation before publishing.

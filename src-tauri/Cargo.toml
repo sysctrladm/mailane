@@ -1,6 +1,6 @@
 [package]
 name = "mailane"
-version = "0.6.3"
+version = "0.6.4"
 edition = "2021"
 
 [build-dependencies]
@@ -18,21 +18,22 @@ tauri-plugin-notification = "=2.8.1"
 tauri = { version = "2", features = [] }
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "1"
-# The older IMAP client transitively uses the unsound lexical-core 0.7.x.
-# This prerelease is pinned; validate real servers before public release.
-imap = { version = "=3.0.0-alpha.15", default-features = false }
-imap-proto = "=0.16.7"
+# Stable IMAP client and parser; keep the existing bounded TLS transport.
+async-imap = { version = "=0.12.0", default-features = false, features = ["runtime-tokio"] }
+imap-proto = "=0.17.0"
+futures-executor = "0.3"
+chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
 native-tls = "0.2"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-native-tls"] }
 mailparse = "0.16"
-tokio = { version = "1", features = ["macros", "rt", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "time", "io-util"] }
 reqwest = { version = "=0.13.5", default-features = false, features = ["blocking", "native-tls"] }
 rusqlite = { version = "=0.43.0", features = ["bundled-sqlcipher-vendored-openssl"] }
 uuid = { version = "1", features = ["v4"] }
 
 [profile.release]
 opt-level = "z"
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 8
 strip = true
 panic = "abort"

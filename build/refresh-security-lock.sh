@@ -14,7 +14,7 @@ cargo +1.95.0 metadata --format-version 1 --manifest-path src-tauri/Cargo.toml >
 status=$(python3 build/check-security-lock.py --lock-status src-tauri/Cargo.lock)
 if [[ "$status" == ready=false ]]; then
   cargo +1.95.0 update --manifest-path src-tauri/Cargo.toml \
-    -p rusqlite -p imap -p serde -p serde_core -p serde_derive -p reqwest -p lettre
+    -p rusqlite -p async-imap -p imap-proto -p serde -p serde_core -p serde_derive -p reqwest -p lettre
 fi
 cargo +1.95.0 metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml > "$metadata"
 python3 build/check-security-lock.py < "$metadata"

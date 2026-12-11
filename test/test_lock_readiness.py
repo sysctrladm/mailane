@@ -19,20 +19,21 @@ class LockReadinessTests(unittest.TestCase):
         self.lock = self.root / 'src-tauri/Cargo.lock'
         self.lock.parent.mkdir()
         versions = {'rusqlite': '0.43.0', 'reqwest': '0.13.5',
-                    'libsqlite3-sys': '0.40.0', 'imap': '3.0.0-alpha.15',
-                    'imap-proto': '0.16.7', 'serde': '1.0.228',
+                    'libsqlite3-sys': '0.40.0', 'async-imap': '0.12.0',
+                    'imap-proto': '0.17.0', 'serde': '1.0.228',
                     'serde_core': '1.0.228', 'serde_derive': '1.0.228',
                     'sqlcipher-src': '420.0.0', 'mailane': '0.6.0',
                     'lettre': '0.11.0', 'tokio': '1.0.0'}
         self.lock.write_text('version = 4\n' + ''.join(
             f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n' +
-            ('dependencies = ["reqwest", "tokio", "security-framework"]\n' if name == 'mailane' else '')
+            ('dependencies = ["reqwest", "tokio", "async-imap", "imap-proto", "futures-executor", "chrono", "security-framework"]\n' if name == 'mailane' else '')
             for name, version in versions.items()))
         self.metadata = {'packages': [{'name': n, 'version': v, 'id': n} for n, v in versions.items()],
                          'resolve': {'nodes': [
                              {'id': 'rusqlite', 'features': ['bundled-sqlcipher-vendored-openssl']},
                              {'id': 'reqwest', 'features': ['blocking', 'native-tls']},
                              {'id': 'lettre', 'features': ['tokio1-native-tls']},
+                             {'id': 'async-imap', 'features': ['runtime-tokio']},
                          ]}}
 
     def cargo(self, code=0, stderr='', stdout=None):
@@ -100,8 +101,8 @@ class LockReadinessTests(unittest.TestCase):
     def test_resolution_and_build_remain_gated(self):
         workflow = (ROOT / '.github/workflows/macos.yml').read_text()
         resolve = workflow.split('  resolve-lockfile:\n', 1)[1].split('  dependency-audit:\n', 1)[0]
-        for gate in ('test "$EVENT" = workflow_dispatch', 'test "$REF" = refs/heads/develop',
-                     'test -f build/RELEASE-HOLD', 'python3 build/check-lock-readiness.py',
+        for gate in ('[[ "$EVENT" == push || "$EVENT" == workflow_dispatch ]]', 'test "$REF" = refs/heads/main',
+                     'test -f build/RELEASE-HOLD', 'test -f build/LOCKFILE-RESOLUTION', 'python3 build/check-lock-readiness.py',
                      'if: steps.check.outputs.ready != \'true\''):
             self.assertIn(gate, resolve)
         self.assertIn('needs: [resolve-lockfile, dependency-audit]', workflow)

@@ -3,6 +3,7 @@ mod delivery;
 mod diagnostics;
 mod drafts;
 mod headers;
+mod imap_session;
 mod mail;
 mod network;
 mod remote_image;

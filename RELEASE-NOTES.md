@@ -1,8 +1,14 @@
-# Mailane v0.6.3
+# Mailane v0.6.4
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
 ## What’s new
+
+- **IMAP migration:** replaces the alpha client with the released `async-imap 0.12.0` and `imap-proto 0.17.0`; retains the existing bounded native TLS transport and UID-specific mutations.
+- **Stable dependency policy:** CI rejects prerelease Rust and npm lockfile entries, including indirect dependencies, while retaining vulnerability, unsoundness and yanked-release checks.
+- **Build efficiency:** caches registry work during preflight and uses parallel code generation with thin LTO; reports universal executable and installer sizes as before.
+
+## Preserved improvements from v0.6.3
 
 - **Installer:** refreshed drag-and-drop DMG design with a silver gradient, clear installation guidance and standard/Retina background artwork.
 - **Unlock screen:** shorter single-line instructions at normal card width, with no empty error row below the button. The footer reads “Encrypted credentials. Keep your password safe.”

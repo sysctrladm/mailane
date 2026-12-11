@@ -23,7 +23,19 @@ jobs:
         with:
           persist-credentials: false
       - name: Prepare pinned Rust toolchain for lockfile preflight
-        run: rustup toolchain install 1.95.0 --profile minimal
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup default 1.95.0
+      - name: Cache registry for lockfile preflight
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          key: lock-preflight-rust-1.95.0
+          cache-targets: false
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Reject prerelease JavaScript dependencies
+        run: python3 build/check-security-lock.py --npm-lock package-lock.json
       - name: Check committed dependency graph
         id: check
         shell: bash
@@ -32,16 +44,17 @@ jobs:
           # Cargo detects manifest changes, including removed dependencies and
           # feature changes that require lockfile updates. Never rewrite here.
           python3 build/check-lock-readiness.py >> "$GITHUB_OUTPUT"
-      - name: Permit one-time resolution only on manually requested held develop builds
+      - name: Permit one-time resolution only on explicitly held main migrations
         if: steps.check.outputs.ready != 'true'
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          test "$EVENT" = workflow_dispatch
-          test "$REF" = refs/heads/develop
+          [[ "$EVENT" == push || "$EVENT" == workflow_dispatch ]]
+          test "$REF" = refs/heads/main
           test -f build/RELEASE-HOLD
+          test -f build/LOCKFILE-RESOLUTION
       - name: Resolve and validate Rust lockfile (runner only)
         if: steps.check.outputs.ready != 'true'
         run: bash build/refresh-security-lock.sh
@@ -55,7 +68,7 @@ jobs:
       - name: Explain required lockfile commit
         if: steps.check.outputs.ready != 'true'
         run: |
-          echo 'Download resolved-rust-lockfile, replace src-tauri/Cargo.lock, commit and push to develop, then manually run Build macOS on develop again. No Rust installation is needed locally.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Download resolved-rust-lockfile, replace src-tauri/Cargo.lock, remove build/LOCKFILE-RESOLUTION, commit and push to main for the native candidate build. Keep RELEASE-HOLD until real-server validation passes. No Rust installation is needed locally.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Native build and audit intentionally skipped until the resolved lockfile is committed.' >> "$GITHUB_STEP_SUMMARY"
   dependency-audit:
     needs: resolve-lockfile
@@ -74,7 +87,7 @@ jobs:
           workspaces: src-tauri -> target
           key: rustsec-audit-0.22.1-rust-1.95.0
           cache-bin: true
-          cache-on-failure: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+          cache-on-failure: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Install pinned RustSec auditor
         run: |
@@ -123,15 +136,16 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
-          key: macos-universal-min15-rust-1.95.0
-          # Preserve completed dependency work if a development test fails.
-          cache-on-failure: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+          key: macos-universal-min15-rust-1.95.0-thin-lto
+          # Preserve completed dependency work if a main test fails.
+          cache-on-failure: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Install build tools (runner only)
         run: |
           # Refuse missing or incompatible lockfiles instead of silently resolving new versions.
           test -f package-lock.json
           test -f src-tauri/Cargo.lock
+          python3 build/check-security-lock.py --npm-lock package-lock.json
           npm ci --no-audit --no-fund
           npm run build:editor
           set -euo pipefail
@@ -213,6 +227,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/mailane-dmg"
           "$RUNNER_TEMP/mailane-dmg/bin/pip" install "dmgbuild==1.6.7"
+          "$RUNNER_TEMP/mailane-dmg/bin/pip" list --format=json | python3 build/check-security-lock.py --python-versions
       - name: Verify and package
         shell: bash
         run: |

@@ -1,19 +1,18 @@
+use crate::imap_session::{BlockingIo, Session};
 use crate::{err, Account, MessageRef, Res};
-use imap::types::Flag;
-use imap_proto::types::NameAttribute;
+use async_imap::types::{Flag, NameAttribute};
 use lettre::{
     message::{header::ContentType, Mailbox},
     transport::smtp::authentication::Credentials,
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
 };
 use mailparse::{MailAddr, MailHeaderMap, ParsedMail};
-use native_tls::{TlsConnector, TlsStream};
+use native_tls::TlsConnector;
 use serde_json::{json, Value};
 use std::{
     net::{TcpStream, ToSocketAddrs},
     time::Duration,
 };
-type Session = imap::Session<crate::network::Bounded<TlsStream<TcpStream>>>;
 
 fn connect(a: &Account, password: &str) -> Res<Session> {
     crate::network::check()?;
@@ -49,11 +48,11 @@ fn connect(a: &Account, password: &str) -> Res<Session> {
     let stream = tls
         .connect(&a.imap_host, stream)
         .map_err(|_| "IMAP TLS handshake failed (check server name and certificate)".to_string())?;
-    let mut client = imap::Client::new(crate::network::Bounded::new(stream));
-    client.read_greeting().map_err(err)?;
-    client
-        .login(&a.username, password)
-        .map_err(|_| "IMAP login failed; check your app password and server settings".into())
+    Session::login(
+        BlockingIo(crate::network::Bounded::new(stream)),
+        &a.username,
+        password,
+    )
 }
 fn with_session<T>(a: &Account, password: &str, f: impl FnOnce(&mut Session) -> Res<T>) -> Res<T> {
     let mut s = match connect(a, password) {
@@ -136,7 +135,7 @@ pub fn verify(a: &Account, p: &str) -> Res<()> {
         let result = (|| -> Res<()> {
             // No LOGOUT roundtrip is required for a connection probe; dropping closes the socket.
             let mut session=connect(&a,&p).map_err(|e|format!("IMAP: {e}"))?;
-            session.list(Some(""),Some("*")).map_err(|e|format!("IMAP folder check failed: {}",err(e)))?;
+            session.list().map_err(|e|format!("IMAP folder check failed: {}",err(e)))?;
             drop(session);
             crate::network::detach();
             if started.elapsed() >= VERIFY_TIMEOUT { return Err("IMAP test timed out. No account was saved.".into()); }
@@ -195,7 +194,7 @@ fn role(path: &str, attrs: &[NameAttribute<'_>]) -> String {
     .into()
 }
 fn folder_snapshot(s: &mut Session) -> Res<(Vec<Value>, Vec<String>)> {
-    let names = s.list(Some(""), Some("*")).map_err(err)?;
+    let names = s.list().map_err(err)?;
     let paths = names.iter().map(|n| n.name().to_owned()).collect();
     let visible = names.iter().filter(|n| !n.attributes().contains(&NameAttribute::NoSelect)).map(|n| {
         let path=n.name(); let name=n.delimiter().and_then(|d|path.rsplit(d).next()).unwrap_or(path);
@@ -1100,7 +1099,7 @@ fn action_session(
         {
             return Err("Permanent deletion is only available inside Trash".into());
         }
-        if !s.capabilities().map_err(err)?.has_str("UIDPLUS") {
+        if !s.supports_uidplus().map_err(err)? {
             return Err("Server does not support safe UID-specific deletion".into());
         }
         select_ref(s, m)?;
@@ -1457,9 +1456,7 @@ pub fn save_sent(a: &Account, p: &str, id: &str, raw: &[u8]) -> Res<String> {
                 return Err("Sent-copy search incomplete; will retry later".into());
             }
         }
-        s.append(dest, raw)
-            .flag(Flag::Seen)
-            .finish()
+        s.append_seen(dest, raw)
             .map(|_| dest.to_owned())
             .map_err(err)
     })
