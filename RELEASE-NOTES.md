@@ -1,8 +1,13 @@
-# Mailane v0.6.1
+# Mailane v0.6.2
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
 ## What’s new
+
+- **Touch ID appearance:** the approved fingerprint design is rendered at 20 × 20 CSS pixels in a 36px inline button, with subtle separation from password visibility.
+- **Public documentation:** refreshed README with a product-focused overview, compatibility, installation and security guidance.
+
+## Included improvements from v0.6.1
 
 - **Vault locking:** lock immediately from the padlock above Settings or with the customizable ⌘ Shift L shortcut. The default Todo shortcut is now ⌘ Shift T.
 - **Application-specific inactivity:** automatic locking measures inactivity within Mailane, including when minimized while working in other apps. Mail synchronization does not reset the timer. Existing timeout choices are retained; Never is the default for new profiles. A one-minute interval is available. The separate screen-lock and sleep protection remains enabled by default.

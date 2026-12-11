@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/sysctrladm/mailane/releases/latest"><img alt="Version 0.6.1" src="https://img.shields.io/badge/version-0.6.1-24292f?style=flat-square"></a>
+  <a href="https://github.com/sysctrladm/mailane/releases/latest"><img alt="Version 0.6.2" src="https://img.shields.io/badge/version-0.6.2-24292f?style=flat-square"></a>
   <img alt="macOS 15+" src="https://img.shields.io/badge/macOS-15%2B-24292f?style=flat-square">
   <img alt="Apple Silicon and Intel" src="https://img.shields.io/badge/architecture-Universal-24292f?style=flat-square">
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-2e7d65?style=flat-square">
@@ -43,8 +43,9 @@ Built with Rust, Tauri and native WebKit, without bundling Chromium or Electron.
 | **Credential Vault** | Password-protected local storage, optional Touch ID, manual locking and application-specific automatic locking. |
 | **Privacy** | Encrypted local mailbox, remote images blocked by default and privacy-filtered local diagnostics. |
 
-## What's new in v0.6.1
+## What's new in v0.6.2
 
+- Refined Touch ID fingerprint icon: compact, thin-line design with a 20px SVG and consistent password-field alignment.
 - Automatic locking based on inactivity **within Mailane**, including when minimized while you use other apps.
 - Manual vault locking from the sidebar or a customizable keyboard shortcut.
 - Theme-aware unlock screen with inline password visibility and optional Touch ID.

@@ -29,3 +29,19 @@ test('draft release and API error fail closed',t=>{const f=fixture(t);assert.not
 test('release hold independently prevents publishing and tagging',t=>{const f=fixture(t);fs.mkdirSync(path.join(f.work,'build'));fs.writeFileSync(path.join(f.work,'build','RELEASE-HOLD'),'Pending migration');const r=f.publish();assert.notEqual(r.status,0);assert.match(r.stdout,/blocked by build\/RELEASE-HOLD/);assert.equal(f.called(),'');assert.equal(f.tag(),'');});
 
 test('missing or wrong-version public release notes prevent tagging and publishing',t=>{const f=fixture(t),notes=path.join(f.work,'RELEASE-NOTES.md');fs.writeFileSync(notes,'# Mailane v0.0.0\n');assert.notEqual(f.publish().status,0);assert.equal(f.tag(),'');fs.unlinkSync(notes);assert.notEqual(f.publish().status,0);assert.equal(f.called(),'');assert.equal(f.tag(),'');});
+
+test('release metadata, public documentation and approved fingerprint dimensions agree',()=>{
+ const pkg=JSON.parse(fs.readFileSync('package.json','utf8')),lock=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+ const conf=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8'));
+ const manifest=fs.readFileSync('src-tauri/Cargo.toml','utf8'),cargoLock=fs.readFileSync('src-tauri/Cargo.lock','utf8');
+ const version=pkg.version;
+ assert.equal(lock.version,version);assert.equal(lock.packages[''].version,version);assert.equal(conf.version,version);
+ assert.equal(manifest.match(/^version = "([^"]+)"$/m)?.[1],version);
+ assert.equal(cargoLock.match(/^name = "mailane"\nversion = "([^"]+)"$/m)?.[1],version);
+ assert.equal(fs.readFileSync('RELEASE-NOTES.md','utf8').split('\n')[0],'# Mailane v'+version);
+ assert.ok(fs.readFileSync('README.md','utf8').includes('alt="Version '+version+'"'));
+ assert.ok(fs.readFileSync('app/settings.js','utf8').includes("'Version "+version+"'"));
+ const css=fs.readFileSync('app/style.css','utf8');
+ assert.match(css,/\.vault-touch-inline svg\{width:20px;height:20px;flex:none;stroke-width:1\.0\}/);
+ assert.match(css,/\.vault-touch-inline\.icon-only\{[^}]*flex-basis:36px;width:36px/);
+});
