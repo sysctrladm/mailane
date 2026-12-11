@@ -1,1 +1,0 @@
-One-time main-only Cargo resolution for the async-imap migration. Commit the verified runner lockfile and remove this marker before the native build.
