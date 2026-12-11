@@ -43,15 +43,6 @@ Built with Rust, Tauri and native WebKit, without bundling Chromium or Electron.
 | **Credential Vault** | Password-protected local storage, optional Touch ID, manual locking and application-specific automatic locking. |
 | **Privacy** | Encrypted local mailbox, remote images blocked by default and privacy-filtered local diagnostics. |
 
-## What's new in v0.6.3
-
-- Redesigned drag-and-drop installer with a silver gradient, clear installation guidance and Retina artwork.
-- Compact unlock screen with shorter single-line instructions and reduced spacing when no authentication error is present.
-- Preserves the approved 20px Touch ID fingerprint, theme-aware unlock screen and inline password visibility.
-- Retains application-specific automatic locking (including while minimized), customizable vault shortcut and improved local diagnostics introduced in earlier releases.
-
-[Read the full release notes →](RELEASE-NOTES.md)
-
 ## Download & installation
 
 | Requirement | Details |
