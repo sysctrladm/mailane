@@ -18,10 +18,10 @@ def entitlements(profile, now=None):
     if len(teams) != 1 or not teams[0].isalnum():
         raise ValueError('Expected one Apple Team ID')
     team = teams[0]
-    app_id = team + '.com.mailane.desktop'
+    app_id = team + '.ir.rootprompt.mailane'
     allowed = profile['Entitlements']
     if allowed.get('com.apple.application-identifier') != app_id:
-        raise ValueError('Use an explicit macOS profile for com.mailane.desktop')
+        raise ValueError('Use an explicit macOS profile for ir.rootprompt.mailane')
     if allowed.get('com.apple.developer.team-identifier', team) != team:
         raise ValueError('Profile Team ID mismatch')
     if allowed.get('get-task-allow') or allowed.get('com.apple.security.get-task-allow') or profile.get('ProvisionedDevices'):

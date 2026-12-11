@@ -31,3 +31,7 @@ Use the exact commit and DMG produced by CI. Record OS version, architecture, bu
 
 - On macOS 27.2 Apple Silicon, repeat the five-minute test with the main window minimized and with Settings open before minimizing. Restore only after at least 305 seconds without interacting with Mailane, while actively using another application; verify the unlock screen appears and no protected data flashes on restore. Check Never and lock-screen/sleep behavior again. Verify Activity Monitor shows no persistent Mailane App Nap exemption when the timeout is Never or the vault is locked.
 - Verify recording any shortcut keeps the row and neighboring rows aligned in both themes. Clear and cancel are 30-pixel icon buttons; Escape cancels, valid input saves immediately, invalid/conflicting input leaves recording active and shows feedback in the existing instruction line without expanding the row.
+
+## Bundle identifier upgrade (v0.6.5)
+
+Quit v0.6.4 and back up the complete encrypted v3 directory before installing v0.6.5. Verify the app bundle identifier is `ir.rootprompt.mailane`; the existing profile, master password, cached mail, drafts and settings must still work without moving the data directory. Verify Touch ID; if the OS no longer authorizes the existing enrollment, unlock with the master password and re-enroll. Check notifications and grant the new app identity permission if requested. Verify the old and new builds cannot simultaneously open the shared profile.

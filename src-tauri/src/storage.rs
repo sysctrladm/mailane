@@ -279,7 +279,15 @@ mod tests {
     fn retired_idle_interval_migrates_without_changing_other_choices() {
         let mut c = Connection::open_in_memory().unwrap();
         let mut data = open(&mut c).unwrap();
-        let choices = [(0, 0), (1, 5), (5, 5), (15, 15), (30, 30), (60, 60), (240, 240)];
+        let choices = [
+            (0, 0),
+            (1, 5),
+            (5, 5),
+            (15, 15),
+            (30, 30),
+            (60, 60),
+            (240, 240),
+        ];
         for (old, expected) in choices {
             data.prefs.vault_timeout = old;
             data.prefs.vault_screen_lock = false;

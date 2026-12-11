@@ -76,6 +76,8 @@ No additional software or development tools are required. If no DMG is listed ye
 
 Existing compatible v3 profiles are retained when updating from v0.6.x. Earlier v2 development profiles are not automatically migrated; reconfigure accounts and sync from the server. Keep old data and its encryption key if you need to recover unsynchronized drafts or other local-only data.
 
+The macOS bundle identifier is `ir.rootprompt.mailane` starting with v0.6.5. The encrypted profile deliberately remains in its original directory to preserve upgrades and the shared instance lock. macOS may request notification permission again; if Touch ID no longer unlocks after updating, use the master password and re-enable Touch ID.
+
 To back up, quit Mailane and copy the complete `~/Library/Application Support/com.mailane.desktop/v3` directory (including `credentials.vault`, `mailane.sqlite3` and accompanying journal files) to a private location. Keep the matching master password separately. To restore, quit Mailane, move the current v3 directory aside without deleting it, and copy the matching complete backup into place. Do not mix database and vault files from different backups. Credential-only vault exports are not full mailbox backups.
 
 Changing the master password preserves the mailbox encryption key and disables biometric enrollment; disabling Touch ID rotates the vault wrapping key without changing the mailbox key. Old backups retain their original protection. Losing the vault or password may make cached mail and drafts unrecoverable.

@@ -8,6 +8,8 @@ Mailane is a lightweight, privacy-conscious email client for macOS, built with R
 
 - **Release efficiency:** routine releases run native smoke tests on macOS 15 Apple Silicon (on the build runner) and Intel (one additional runner). Full macOS 15/26 testing remains available on demand. All existing dependency audits, lint, unit tests, packaging and release integrity checks remain mandatory.
 
+- **App identity:** changes the macOS bundle identifier to `ir.rootprompt.mailane`. Existing encrypted v3 profiles retain their original storage directory; no data migration or reset is required. macOS may request notification permission again; use the master password and re-enable Touch ID if needed.
+
 ## Preserved improvements from v0.6.4
 
 - **IMAP migration:** replaces the alpha client with the released `async-imap 0.12.0` and `imap-proto 0.17.0`; retains the existing bounded native TLS transport and UID-specific mutations.

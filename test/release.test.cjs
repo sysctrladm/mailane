@@ -45,3 +45,13 @@ test('release metadata, public documentation and approved fingerprint dimensions
  assert.match(css,/\.vault-touch-inline svg\{width:20px;height:20px;flex:none;stroke-width:1\.0\}/);
  assert.match(css,/\.vault-touch-inline\.icon-only\{[^}]*flex-basis:36px;width:36px/);
 });
+
+test('new bundle identity retains the original encrypted profile directory',()=>{
+ const config=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8'));
+ assert.equal(config.identifier,'ir.rootprompt.mailane');
+ const main=fs.readFileSync('src-tauri/src/main.rs','utf8');
+ assert.match(main,/let support = app\.path\(\)\.data_dir\(\)\?;\s*support\.join\("com\.mailane\.desktop"\)\.join\("v3"\)/);
+ assert.doesNotMatch(main,/app\.path\(\)\.app_data_dir\(\)/);
+ const workflow=fs.readFileSync('.github/workflows/macos.yml','utf8');
+ assert.equal((workflow.match(/Print CFBundleIdentifier[^\n]*ir\.rootprompt\.mailane/g)||[]).length,2);
+});

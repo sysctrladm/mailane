@@ -239,6 +239,7 @@ jobs:
           set -euo pipefail
           APP=src-tauri/target/universal-apple-darwin/release/bundle/macos/Mailane.app
           test -d "$APP"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Contents/Info.plist")" = 'ir.rootprompt.mailane'
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Contents/Info.plist")
           BIN="$APP/Contents/MacOS/$EXEC"
           lipo "$BIN" -verify_arch arm64 x86_64
@@ -345,6 +346,7 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$DMG"
           APP="$MOUNT/Mailane.app"
           codesign --verify --deep --strict "$APP"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Contents/Info.plist")" = 'ir.rootprompt.mailane'
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Contents/Info.plist")
           "$APP/Contents/MacOS/$EXEC" --smoke-test
   release:

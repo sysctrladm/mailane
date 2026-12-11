@@ -1876,7 +1876,9 @@ fn main() {
             let dir = if smoke {
                 std::env::temp_dir().join(format!("mailane-smoke-{}", uuid::Uuid::new_v4()))
             } else {
-                app.path().app_data_dir()?.join("v3")
+                // Keep the encrypted profile and instance lock across bundle-ID changes.
+                let support = app.path().data_dir()?;
+                support.join("com.mailane.desktop").join("v3")
             };
             let mut store = Store::locked(dir.clone()).map_err(std::io::Error::other)?;
             if smoke {
