@@ -1,11 +1,13 @@
-# Mailane v0.6.2
+# Mailane v0.6.3
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
 ## What’s new
 
 - **Installer:** refreshed drag-and-drop DMG design with a silver gradient, clear installation guidance and standard/Retina background artwork.
-- **Unlock screen:** shorter single-line instructions at normal card width, with no empty error row below the button.
+- **Unlock screen:** shorter single-line instructions at normal card width, with no empty error row below the button. The footer reads “Encrypted credentials. Keep your password safe.”
+
+## Preserved improvements from v0.6.2
 
 - **Touch ID appearance:** the approved fingerprint design is rendered at 20 × 20 CSS pixels in a 36px inline button, with subtle separation from password visibility.
 - **Public documentation:** refreshed README with a product-focused overview, compatibility, installation and security guidance.

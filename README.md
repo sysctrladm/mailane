@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/sysctrladm/mailane/releases/latest"><img alt="Version 0.6.2" src="https://img.shields.io/badge/version-0.6.2-24292f?style=flat-square"></a>
+  <a href="https://github.com/sysctrladm/mailane/releases/latest"><img alt="Version 0.6.3" src="https://img.shields.io/badge/version-0.6.3-24292f?style=flat-square"></a>
   <img alt="macOS 15+" src="https://img.shields.io/badge/macOS-15%2B-24292f?style=flat-square">
   <img alt="Apple Silicon and Intel" src="https://img.shields.io/badge/architecture-Universal-24292f?style=flat-square">
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-2e7d65?style=flat-square">
@@ -43,13 +43,12 @@ Built with Rust, Tauri and native WebKit, without bundling Chromium or Electron.
 | **Credential Vault** | Password-protected local storage, optional Touch ID, manual locking and application-specific automatic locking. |
 | **Privacy** | Encrypted local mailbox, remote images blocked by default and privacy-filtered local diagnostics. |
 
-## What's new in v0.6.2
+## What's new in v0.6.3
 
-- Refined Touch ID fingerprint icon: compact, thin-line design with a 20px SVG and consistent password-field alignment.
-- Automatic locking based on inactivity **within Mailane**, including when minimized while you use other apps.
-- Manual vault locking from the sidebar or a customizable keyboard shortcut.
-- Theme-aware unlock screen with inline password visibility and optional Touch ID.
-- Compact shortcut editor and improved diagnostic reports.
+- Redesigned drag-and-drop installer with a silver gradient, clear installation guidance and Retina artwork.
+- Compact unlock screen with shorter single-line instructions and reduced spacing when no authentication error is present.
+- Preserves the approved 20px Touch ID fingerprint, theme-aware unlock screen and inline password visibility.
+- Retains application-specific automatic locking (including while minimized), customizable vault shortcut and improved local diagnostics introduced in earlier releases.
 
 [Read the full release notes →](RELEASE-NOTES.md)
 
@@ -63,7 +62,7 @@ Built with Rust, Tauri and native WebKit, without bundling Chromium or Electron.
 | Email account | IMAP/SMTP with supported password or app-specific password authentication |
 
 1. Download the latest published universal DMG from [GitHub Releases](https://github.com/sysctrladm/mailane/releases).
-2. Open the DMG and drag **Mailane** into **Applications**.
+2. Open the DMG and drag **Mailane** into **Applications**, following the installer’s on-screen guide.
 3. Launch Mailane, create a master password for a new profile, and add your mail account. Existing compatible profiles use their current password.
 
 No additional software or development tools are required. If no DMG is listed yet, the public release is not available.
