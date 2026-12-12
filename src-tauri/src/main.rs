@@ -69,6 +69,8 @@ struct Prefs {
     group_conversations: bool,
     #[serde(default = "vault_timeout")]
     vault_timeout: u64,
+    #[serde(default = "default_vault_interval")]
+    vault_last_timeout: u64,
     #[serde(default = "sidebar_default")]
     vault_screen_lock: bool,
     #[serde(default)]
@@ -125,6 +127,11 @@ fn default_body_mib() -> u64 {
 fn vault_timeout() -> u64 {
     0
 }
+fn default_vault_interval() -> u64 {
+    5
+}
+const VAULT_INTERVALS: [u64; 5] = [5, 15, 30, 60, 240];
+
 fn default_log_level() -> String {
     "debug".into()
 }
@@ -148,6 +155,7 @@ impl Default for Prefs {
             auto_mark_read: true,
             group_conversations: false,
             vault_timeout: vault_timeout(),
+            vault_last_timeout: default_vault_interval(),
             vault_screen_lock: true,
             debug_logging: false,
             log_level: default_log_level(),
@@ -841,7 +849,13 @@ impl Store {
             }
             if let Some(n) = v["vault_timeout"].as_u64() {
                 // Keep the short interval only for isolated native smoke tests.
-                if [0, 5, 15, 30, 60, 240].contains(&n) || (smoke && n == 1) {
+                if n == 0 || VAULT_INTERVALS.contains(&n) || (smoke && n == 1) {
+                    // The active timeout is authoritative; zero disables only the idle timer.
+                    if VAULT_INTERVALS.contains(&n) {
+                        prefs.vault_last_timeout = n;
+                    } else if VAULT_INTERVALS.contains(&prefs.vault_timeout) {
+                        prefs.vault_last_timeout = prefs.vault_timeout;
+                    }
                     prefs.vault_timeout = n;
                 } else if n == 1 {
                     return Err("The minimum automatic lock interval is five minutes".into());
@@ -1978,14 +1992,17 @@ fn main() {
 mod tests {
     use super::*;
     #[test]
-    fn vault_idle_timeout_defaults_to_never_and_preserves_saved_choice() {
+    fn vault_idle_timeout_defaults_to_disabled_and_preserves_saved_choice() {
         let prefs = Prefs::default();
         assert_eq!(prefs.vault_timeout, 0);
+        assert_eq!(prefs.vault_last_timeout, 5);
         assert!(prefs.vault_screen_lock);
         let mut saved = serde_json::to_value(&prefs).unwrap();
         saved.as_object_mut().unwrap().remove("vault_timeout");
+        saved.as_object_mut().unwrap().remove("vault_last_timeout");
         let missing: Prefs = serde_json::from_value(saved.clone()).unwrap();
         assert_eq!(missing.vault_timeout, 0);
+        assert_eq!(missing.vault_last_timeout, 5);
         saved["vault_timeout"] = json!(15);
         let explicit: Prefs = serde_json::from_value(saved).unwrap();
         assert_eq!(explicit.vault_timeout, 15);
@@ -2141,6 +2158,14 @@ mod tests {
                     false,
                 )
                 .unwrap();
+            store
+                .request("prefs", json!({"vault_timeout":15}), false)
+                .unwrap();
+            store
+                .request("prefs", json!({"vault_timeout":0}), false)
+                .unwrap();
+            assert_eq!(store.data.prefs.vault_timeout, 0);
+            assert_eq!(store.data.prefs.vault_last_timeout, 15);
             let prefs = json!({"vault_timeout":5});
             assert!(store.request("prefs", prefs, false).is_ok());
             assert!(store
@@ -2181,6 +2206,7 @@ mod tests {
             assert_eq!(store.data.prefs.reader_position, "bottom");
             assert_eq!(store.data.prefs.list_height, Some(260));
             assert_eq!(store.data.prefs.vault_timeout, 5);
+            assert_eq!(store.data.prefs.vault_last_timeout, 5);
             assert_eq!(store.vault.get("a").unwrap().as_str(), "mail-secret");
             store
                 .request(

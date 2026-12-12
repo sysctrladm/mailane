@@ -52,6 +52,7 @@ html[data-theme=dark] #rail .logo{filter:invert(1)}
 #modal input[type=checkbox]:checked{background:var(--black);border-color:var(--black)}
 #modal input[type=checkbox]:checked::before{transform:translateX(14px);background:var(--card)}
 #modal input[type=checkbox]:disabled{opacity:.5;cursor:default}
+#modal .vault-settings select:disabled{opacity:.5;cursor:default}
 .account-footer{flex:none;padding:12px 22px 15px;border-top:1px solid var(--line);background:var(--card)}
 .account-footer .modal-foot{margin:0}
 .connection-feedback[hidden]{display:none}

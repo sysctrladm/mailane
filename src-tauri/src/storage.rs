@@ -70,8 +70,19 @@ pub fn open(c: &mut Connection) -> Res<Data> {
             if let Some(p) = meta(&tx, "prefs")? {
                 data.prefs = parse(&p)?;
                 // Migrate the retired test interval without disabling auto-lock.
+                let old_timeout = data.prefs.vault_timeout;
+                let old_last = data.prefs.vault_last_timeout;
                 if data.prefs.vault_timeout == 1 {
                     data.prefs.vault_timeout = 5;
+                }
+                if crate::VAULT_INTERVALS.contains(&data.prefs.vault_timeout) {
+                    data.prefs.vault_last_timeout = data.prefs.vault_timeout;
+                } else if !crate::VAULT_INTERVALS.contains(&data.prefs.vault_last_timeout) {
+                    data.prefs.vault_last_timeout = crate::default_vault_interval();
+                }
+                if old_timeout != data.prefs.vault_timeout
+                    || old_last != data.prefs.vault_last_timeout
+                {
                     put(&tx, "prefs", &encode(&data.prefs)?)?;
                 }
             }
@@ -294,10 +305,17 @@ mod tests {
             persist_preferences(&c, &data.prefs).unwrap();
             let reopened = open(&mut c).unwrap();
             assert_eq!(reopened.prefs.vault_timeout, expected);
+            assert_eq!(reopened.prefs.vault_last_timeout, expected.max(5));
             assert!(!reopened.prefs.vault_screen_lock);
             let persisted: crate::Prefs = parse(&meta(&c, "prefs").unwrap().unwrap()).unwrap();
             assert_eq!(persisted.vault_timeout, expected);
         }
+        data.prefs.vault_timeout = 0;
+        data.prefs.vault_last_timeout = 30;
+        persist_preferences(&c, &data.prefs).unwrap();
+        let disabled = open(&mut c).unwrap();
+        assert_eq!(disabled.prefs.vault_timeout, 0);
+        assert_eq!(disabled.prefs.vault_last_timeout, 30);
     }
     #[test]
     fn settings_and_messages_persist_across_reopening() {

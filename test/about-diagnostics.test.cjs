@@ -13,7 +13,7 @@ function aboutFixture(openLink){
 test('About uses bundled identity, exact developer credit and neutral website styling',()=>{
  const {nodes}=aboutFixture();
  assert.equal(nodes.find(n=>n.cls==='about-logo').src,'logo.svg');
- assert.equal(nodes.find(n=>n.cls==='about-version').text,'Version 0.6.5');
+ assert.equal(nodes.find(n=>n.cls==='about-version').text,'Version 0.6.6');
  assert.ok(nodes.some(n=>n.text==='Mohammad Naeim'));
  assert.equal(nodes.find(n=>n.cls==='about-copyright').text,'© 2026 RootPrompt');
  const website=nodes.find(n=>n.cls==='about-website');assert.equal(website.tag,'a');assert.equal(website.text,'rootprompt.ir');assert.equal(website.href,'https://rootprompt.ir/');
