@@ -33,3 +33,7 @@ test('bottom layout clamps preferred height while preserving room for both panel
  }
  assert.equal(stackedListHeight(740,null).list,311);
 });
+test('starred ordering preserves tie-breakers and parses each timestamp only once',()=>{
+ const {sortStarredRows}=require('../app/mail-list.js');const rows=[{...m(1,'Z'),date:'invalid'},{...m(1,'A'),date:'invalid'},{...m(2,'A'),date:'invalid'},{...m(3),date:'2025-01-01'}];
+ const original=Date.parse;let count=0;Date.parse=(...args)=>{count++;return original(...args);};try{assert.deepEqual(sortStarredRows(rows),[rows[3],rows[2],rows[1],rows[0]]);assert.equal(count,rows.length);}finally{Date.parse=original;}
+});

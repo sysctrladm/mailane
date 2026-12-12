@@ -15,7 +15,8 @@ function compose(m,mode=m?'reply':'new',draft=null){if(!accounts.length){account
  if(original){original.body=m.body||safeTree(m.html).textContent;original.html=m.html||'';}
  let deliveryPending=!!draft?.deliveryPending,working=false;
  const snapshot=()=>{if(editor.engine.getHTML().length>1_900_000)throw Error('Message formatting exceeds the draft size limit. Remove some inline images.');return {draftId,accountId:s.value,mode,original,to:to.value,cc:f.elements.cc.value,bcc:f.elements.bcc.value,subject:subject.value,html:editor.html(),preview:editor.text().slice(0,220),files:files.map(x=>({...x})),includeSignature,includeQuote:includeQuote.checked,deliveryPending};};
- const writer=draftWriter({snapshot,save:data=>api.draftSave(data),remove:()=>api.draftDelete(s.value,draftId),existing:!!draft,report:(state,e)=>{saveStatus.textContent=state==='waiting'?'Unsaved Changes…':state==='saving'?'Saving Draft…':state==='saved'?'Draft Saved Locally':'Draft not saved: '+e.message;saveStatus.classList.toggle('danger',state==='error');}});
+ const persistence=draftPersistence(api,draftId,draft?.accountId??null);
+ const writer=draftWriter({snapshot,...persistence,existing:!!draft,report:(state,e)=>{saveStatus.textContent=state==='waiting'?'Unsaved Changes…':state==='saving'?'Saving Draft…':state==='saved'?'Draft Saved Locally':'Draft not saved: '+e.message;saveStatus.classList.toggle('danger',state==='error');}});
  for(const input of [to,f.elements.cc,f.elements.bcc,subject,editor.ed])input.addEventListener('input',()=>writer.touch());
  updateFiles();
  const forwardControl=node('div','forward-attachment-actions');

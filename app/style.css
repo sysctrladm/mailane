@@ -55,6 +55,7 @@ html[data-theme=dark] #rail .logo{filter:invert(1)}
 #modal .vault-settings select:disabled{opacity:.5;cursor:default}
 .account-footer{flex:none;padding:12px 22px 15px;border-top:1px solid var(--line);background:var(--card)}
 .account-footer .modal-foot{margin:0}
+.account-test-save{width:132px;flex:none;justify-content:center;gap:6px}.account-test-save svg{width:15px;height:15px;flex:none}.account-test-save.is-testing:disabled{opacity:.75;cursor:progress}
 .connection-feedback[hidden]{display:none}
 .connection-feedback{margin-bottom:10px}
 .connection-progress{color:var(--soft);font-size:12px;line-height:1.5}

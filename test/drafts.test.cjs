@@ -21,3 +21,21 @@ test('replaced composer is cleaned without affecting new connected form',()=>{
  dialog.dispatchEvent(new Event('close'));assert.equal(a,1);assert.equal(b,0);
  stop();dialog.open=false;dialog.dispatchEvent(new Event('close'));assert.equal(b,0);
 });
+
+test('unchanged saved draft does not write again; concurrent flushes coalesce to latest revision',async()=>{
+ let body='old',finish,started,snapshots=0;const writes=[],blocked=new Promise(r=>finish=r),first=new Promise(r=>started=r);
+ const w=draftWriter({snapshot:()=>{snapshots++;return body;},save:async value=>{writes.push(value);if(writes.length===1){started();await blocked;}},remove:async()=>{},report:()=>{},existing:true});
+ await w.flush();assert.equal(snapshots,0);body='first';w.touch();const a=w.flush();await first;
+ for(let i=0;i<30;i++){body='edit '+i;w.touch();assert.equal(w.flush(),a);}
+ assert.equal(snapshots,1);finish();await a;assert.deepEqual(writes,['first','edit 29']);await w.flush();assert.equal(snapshots,2);w.stop();
+});
+test('discard cancels queued edits and uses the last persisted sender account',async()=>{
+ const {draftPersistence}=require('../app/drafts.js');let account='a',body='original',release,started;const ops=[],first=new Promise(r=>started=r),blocked=new Promise(r=>release=r);
+ const persistence=draftPersistence({draftSave:async d=>{ops.push(['save',d.accountId]);started();await blocked;},draftDelete:async(a,id)=>ops.push(['delete',a,id])},'id','a');
+ const w=draftWriter({snapshot:()=>({accountId:account,body}),...persistence,report:()=>{},existing:true});
+ account='b';w.touch();const saving=w.flush();await first;account='c';w.touch();w.flush();const discarded=w.discard();release();await saving;await discarded;assert.deepEqual(ops,[['save','b'],['delete','b','id']]);
+ const saved=draftPersistence({draftSave:async()=>{},draftDelete:async(a,id)=>ops.push(['delete',a,id])},'another','a');await saved.remove();assert.deepEqual(ops.at(-1),['delete','a','another']);
+});
+test('failed move leaves deletion scoped to the prior saved account',async()=>{
+ const {draftPersistence}=require('../app/drafts.js');const deleted=[];const p=draftPersistence({draftSave:async()=>{throw Error('failed');},draftDelete:async(...a)=>deleted.push(a)},'id','old');await assert.rejects(p.save({accountId:'new'}),/failed/);await p.remove();assert.deepEqual(deleted,[['old','id']]);
+});

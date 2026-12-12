@@ -1,8 +1,15 @@
-# Mailane v0.6.6
+# Mailane v0.6.7
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
 ## What’s new
+
+- **Account connection feedback:** Add and Edit Mail Account show the existing synchronization spinner beside “Testing…” while IMAP and SMTP are being verified. The button keeps its width and returns to “Test and Save” on completion or failure. Reduced-motion preferences are respected.
+
+- **Security and reliability review:** stale account, folder, draft and summary responses cannot restore cleared mailbox state after a lock or superseded navigation. Attachment export stops when the vault is locked.
+- **Draft safety and performance:** autosave coalesces queued edits, skips unchanged revisions and deletes drafts using the last saved sender account. Todo sorting parses each timestamp once.
+
+## Preserved improvements from v0.6.6
 
 - **Automatic Lock switch:** defaults to disabled on new profiles. Lock After starts at five minutes, is unavailable while disabled, and remembers the chosen interval when turned off. Existing enabled settings remain enabled. Manual locking and separate screen-lock and sleep protection are unchanged.
 
