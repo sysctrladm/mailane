@@ -569,14 +569,12 @@ html[data-theme=dark]{--message-selected:#263f5d;--message-selection-border:#466
 .reader-body{padding:16px 18px}.reader-body .reader-person{margin-bottom:8px;gap:9px;align-items:flex-start}
 .reader-body .reader-person .avatar{width:28px;height:28px;font-size:11px}
 .reader-body h2.message-title{margin:10px 0 10px}
-.reader-tools .reader-direction{margin-inline-start:auto;max-width:85px;min-height:28px;font:inherit;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
-.reader-tools.labelled-tools button{width:auto;min-width:32px;padding-inline:7px;white-space:nowrap}
-.reader-tools.labelled-tools .reader-action-group{flex-wrap:wrap}
 .reader-tools{flex-wrap:wrap}
-.quick-filter{min-width:0;max-width:110px;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:3px;min-height:27px}
-.listhead .select-all.icon-only{width:28px;min-width:28px;padding:4px;min-height:27px}
 .attachment-marker{display:inline-flex;color:var(--muted);flex:none}.attachment-marker svg{width:12px;height:12px}
 .message-context-menu{position:fixed;z-index:50;min-width:205px;max-height:calc(100vh - 16px);overflow:auto;padding:5px}
 .message-context-menu .bulk-menu-item{display:flex;width:100%;text-align:start;justify-content:flex-start}
-.bodytext[data-reading-direction=rtl],.bodytext[data-reading-direction=rtl] .plain-paragraph{text-align:right;unicode-bidi:isolate}
-.bodytext[data-reading-direction=ltr],.bodytext[data-reading-direction=ltr] .plain-paragraph{text-align:left;unicode-bidi:isolate}
+
+/* The list is a programmatic focus fallback, not a visible control. Keep row focus. */
+#messages:focus,#messages:focus-visible{outline:none;box-shadow:none}
+.notification-sound-controls{display:flex;align-items:center;gap:6px;flex:none}
+.notification-sound-controls .notification-play{width:32px;min-width:32px;height:32px;min-height:32px;padding:5px}

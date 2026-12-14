@@ -4,7 +4,7 @@ const ui=fs.readFileSync('app/ui.js','utf8');
 const defer=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 function install(ctx,start,end){vm.createContext(ctx);vm.runInContext(ui.slice(ui.indexOf(start),ui.indexOf(end)),ctx);return ctx;}
 test('older summary results cannot replace newer data or repopulate a locked mailbox',async()=>{
- const a=defer(),b=defer(),c=defer(),queue=[a,b,c];const ctx=install({api:{syncSummary:()=>queue.shift().promise},isDemo:()=>false,vaultState:{unlocked:true},summaryRevision:0,summaries:{}},'async function refreshSummaries()','function updateCache(');
+ const a=defer(),b=defer(),c=defer(),queue=[a,b,c];const ctx=install({api:{syncSummary:()=>queue.shift().promise},isDemo:()=>false,vaultState:{unlocked:true},summaryRevision:0,summaries:{},updateTodoCount(){}},'async function refreshSummaries()','function updateCache(');
  const first=ctx.refreshSummaries(),second=ctx.refreshSummaries();b.resolve({newer:true});await second;a.resolve({older:true});await first;assert.deepEqual(ctx.summaries,{newer:true});const third=ctx.refreshSummaries();ctx.vaultState.unlocked=false;ctx.summaries={};c.resolve({private:true});await third;assert.deepEqual(ctx.summaries,{});
 });
 test('superseded draft open and lock cannot open a stale composer',async()=>{

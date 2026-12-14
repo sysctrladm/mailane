@@ -47,17 +47,92 @@ pub fn track_new(old: &Value, fresh: &mut Value, unseen: &HashSet<u64>) -> Vec<u
     fresh["newCount"] = json!(pending.len());
     arrived
 }
+// Counts use the full FLAGGED search from synchronized folders, not the
+// limited message list. Legacy caches give a lower bound until refreshed.
+fn todo_summary(data: &crate::Data, account: &str) -> (usize, bool) {
+    let mut count = 0;
+    let mut known = HashSet::new();
+    let mut complete = true;
+    for (k, cache) in &data.cache {
+        let Ok(parts) = serde_json::from_str::<Vec<String>>(k) else {
+            continue;
+        };
+        if parts.len() != 2 || parts[0] != account {
+            continue;
+        }
+        if let Some(uids) = cache["todoUids"].as_array() {
+            count += uids.len();
+            if cache["syncedAt"].as_u64().is_some() {
+                known.insert(parts[1].clone());
+            } else {
+                complete = false;
+            }
+        } else {
+            complete = false;
+            count += cache["rows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|row| row["star"].as_bool() == Some(true))
+                .count();
+        }
+    }
+    complete &= known.contains("INBOX")
+        && data
+            .folder_lists
+            .get(account)
+            .and_then(Value::as_array)
+            .is_some_and(|folders| folders.iter().all(|f| known.contains(text(f, "path"))));
+    (count, complete)
+}
 pub fn summaries(store: &Store) -> Value {
     let mut out = serde_json::Map::new();
     for a in &store.data.accounts {
-        if let Some(c) = store.data.cache.get(&bucket(&a.id, "INBOX")) {
-            out.insert(
-                a.id.clone(),
-                json!({"unread":c["unread"],"newCount":c["newCount"],"syncedAt":c["syncedAt"]}),
-            );
-        }
+        let empty = Value::Null;
+        let c = store
+            .data
+            .cache
+            .get(&bucket(&a.id, "INBOX"))
+            .unwrap_or(&empty);
+        let (todo, complete) = todo_summary(&store.data, &a.id);
+        out.insert(
+            a.id.clone(),
+            json!({"unread":c["unread"],"newCount":c["newCount"],"syncedAt":c["syncedAt"],"todo":todo,"todoComplete":complete}),
+        );
     }
     Value::Object(out)
+}
+// Named previews use fixed system files, never a user-supplied path or shell.
+// The system-default notification tone is selected by macOS, so preview it
+// through the same notification API used for real mail.
+pub fn preview_sound(app: &tauri::AppHandle, tone: &str) -> Res<()> {
+    let path = match tone {
+        "Glass" => "/System/Library/Sounds/Glass.aiff",
+        "Ping" => "/System/Library/Sounds/Ping.aiff",
+        "Pop" => "/System/Library/Sounds/Pop.aiff",
+        "Purr" => "/System/Library/Sounds/Purr.aiff",
+        "Tink" => "/System/Library/Sounds/Tink.aiff",
+        "default" => {
+            return app
+                .notification()
+                .builder()
+                .title("Mailane")
+                .body("Notification sound preview")
+                .sound("default")
+                .show()
+                .map_err(err);
+        }
+        _ => return Err("Unknown notification sound".into()),
+    };
+    let status = std::process::Command::new("/usr/bin/afplay")
+        .arg(path)
+        .status()
+        .map_err(err)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Unable to play notification sound".into())
+    }
 }
 pub fn badge(app: &tauri::AppHandle) {
     let backend = app.state::<Backend>();
@@ -506,6 +581,38 @@ pub fn start(app: tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn todo_counts_all_known_flags_and_handles_uncached_mutations() {
+        let mut data = crate::Data::default();
+        let inbox = bucket("a", "INBOX");
+        let archive = bucket("a", "Archive");
+        data.folder_lists.insert(
+            "a".into(),
+            json!([{"path":"INBOX"},{"path":"Archive"}]),
+        );
+        data.cache.insert(
+            inbox.clone(),
+            json!({"uidValidity":"1","syncedAt":1,"todoUids":[1,2,3],"rows":[]}),
+        );
+        data.cache.insert(
+            archive.clone(),
+            json!({"uidValidity":"2","syncedAt":1,"todoUids":[9],"rows":[]}),
+        );
+        data.cache
+            .insert(bucket("b", "INBOX"), json!({"todoUids":[5,6,7]}));
+        assert_eq!(todo_summary(&data, "a"), (4, true));
+        let m = json!({"accountId":"a","folder":"INBOX","uidValidity":"1","uid":8});
+        Store::patch_row(&mut data, &m, json!({"star":true}), false);
+        Store::patch_row(&mut data, &m, json!({"star":true}), false);
+        assert_eq!(todo_summary(&data, "a"), (5, true));
+        Store::patch_row(&mut data, &m, json!({"star":false}), false);
+        assert_eq!(todo_summary(&data, "a"), (4, true));
+        data.cache.insert(
+            archive,
+            json!({"syncedAt":1,"rows":[{"star":true},{"star":false}]}),
+        );
+        assert_eq!(todo_summary(&data, "a"), (4, false));
+    }
     #[test]
     fn baseline_reset_and_duplicate_detection() {
         let mut f = json!({"uidValidity":"1","highWater":9});

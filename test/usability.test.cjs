@@ -10,18 +10,14 @@ test('safe HTML geometry rejects resource and unbounded lengths',()=>{
  assert.doesNotMatch(css,/\.rich-mail td,\.rich-mail th\{border:/);
  assert.match(rich,/if\(!options.outgoing\)preserveMailLayout/);
 });
-test('sender identity never duplicates email addresses and today uses local time',()=>{
- const c=run(ui,'function date(','function clearBulk(');const result=m=>JSON.parse(JSON.stringify(c.senderIdentity(m)));
- assert.deepEqual(result({from:'Notice VM Account',address:'notice@example.invalid'}),{name:'Notice VM Account',address:'notice@example.invalid'});
- assert.deepEqual(result({from:'Notice@EXAMPLE.invalid',address:'notice@example.invalid'}),{name:'Notice@EXAMPLE.invalid',address:''});
- assert.deepEqual(result({address:'notice@example.invalid'}),{name:'notice@example.invalid',address:''});
+test('today uses local time and original sender presentation is restored',()=>{
+ const c=run(ui,'function date(','function clearBulk(');
  const d=new Date(2026,11,14,10,0),yesterday=new Date(2026,11,13,10,0);
  assert.equal(c.date(d,d),d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}));
  assert.equal(c.date(yesterday,d),yesterday.toLocaleDateString(undefined,{month:'short',day:'numeric'}));
- assert.equal(c.matchesQuickFilter({attachments:[{cid:'inline'}]},'attachments'),false);
- assert.equal(c.matchesQuickFilter({attachments:[{name:'report.pdf'}]},'attachments'),true);
- assert.equal(c.matchesQuickFilter({star:true},'todo'),true);
- assert.equal(c.matchesQuickFilter({},'todo'),false);
+ assert.doesNotMatch(ui,/senderIdentity|quickFilter|readingDirection|show_toolbar_labels/);
+ assert.match(ui,/meta.append\(directional\('bdi','',m.from\),node\('div','meta',m.address\)\)/);
+ assert.match(css,/#messages:focus,#messages:focus-visible\{outline:none;box-shadow:none\}/);
 });
 test('release test hold is explicit and notification choices are bounded',()=>{
  const rust=fs.readFileSync('src-tauri/src/main.rs','utf8'),sync=fs.readFileSync('src-tauri/src/sync.rs','utf8');
@@ -29,4 +25,11 @@ test('release test hold is explicit and notification choices are bounded',()=>{
  assert.match(sync,/if p.notification_sound \{\s*let tone = p.notification_tone.as_str\(\);\s*n = n.sound\(if crate::NOTIFICATION_TONES.contains\(&tone\)/);
  // Release hold itself may be removed only after the user approves the test.
  assert.match(fs.readFileSync('.github/workflows/macos.yml','utf8'),/if \[\[ -f build\/RELEASE-HOLD \]\]; then echo "release_ready=false"/);
+});
+
+test('sound preview only accepts fixed system sounds and is isolated from preference writes',()=>{
+ const rust=fs.readFileSync('src-tauri/src/main.rs','utf8'),sync=fs.readFileSync('src-tauri/src/sync.rs','utf8'),bridge=fs.readFileSync('app/bridge.js','utf8');
+ assert.match(rust,/if op == "previewSound" \{[\s\S]*?NOTIFICATION_TONES.contains\(&tone\)/);
+ assert.match(sync,/Command::new\("\/usr\/bin\/afplay"\)\s*\.arg\(path\)/);
+ assert.match(bridge,/previewSound: tone => call\('previewSound', \{tone\}\)/);
 });

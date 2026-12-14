@@ -100,8 +100,6 @@ struct Prefs {
     #[serde(default)]
     show_message_preview: bool,
     #[serde(default)]
-    show_toolbar_labels: bool,
-    #[serde(default)]
     list_width: Option<u32>,
     #[serde(default)]
     sidebar_width: Option<u32>,
@@ -195,7 +193,6 @@ impl Default for Prefs {
             reading_font_size: default_reading_font(),
             show_sender_avatars: false,
             show_message_preview: false,
-            show_toolbar_labels: false,
             list_width: None,
             sidebar_width: None,
             shortcuts: HashMap::new(),
@@ -654,6 +651,19 @@ impl Store {
             .cache
             .get_mut(&bucket(text(m, "accountId"), text(m, "folder")))
         {
+            if c["uidValidity"] == m["uidValidity"] {
+                if let Some(uid) = m["uid"].as_u64() {
+                    if let Some(uids) = c["todoUids"].as_array_mut() {
+                        if remove || patch["star"].as_bool() == Some(false) {
+                            uids.retain(|v| v.as_u64() != Some(uid));
+                        } else if patch["star"].as_bool() == Some(true)
+                            && !uids.iter().any(|v| v.as_u64() == Some(uid))
+                        {
+                            uids.push(json!(uid));
+                        }
+                    }
+                }
+            }
             let mut delta = 0i64;
             let mut clear_new = false;
             let mut removed = false;
@@ -912,9 +922,6 @@ impl Store {
                 if NOTIFICATION_TONES.contains(&tone) {
                     prefs.notification_tone = tone.into();
                 }
-            }
-            if let Some(b) = v["show_toolbar_labels"].as_bool() {
-                prefs.show_toolbar_labels = b;
             }
             if let Some(n) = v["sync_minutes"].as_u64() {
                 if [1, 5, 10, 15, 30].contains(&n) {
@@ -1229,6 +1236,17 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
             let mut store = backend.store.lock().map_err(err)?;
             store.enforce_vault_lock();
             store.require_unlocked()?;
+        }
+        if op == "previewSound" {
+            let tone = text(&data, "tone");
+            if !NOTIFICATION_TONES.contains(&tone) {
+                return Err("Unknown notification sound".into());
+            }
+            if backend.smoke {
+                return Ok(json!(true));
+            }
+            sync::preview_sound(&app, tone)?;
+            return Ok(json!(true));
         }
         if matches!(op.as_str(),"draftSave"|"draftList"|"draftGet"|"draftDelete"){
             // Serialize account removal with draft writes, and reject unknown accounts.
@@ -2167,7 +2185,6 @@ mod tests {
         assert!(!p.show_message_preview);
         assert!(!Prefs::default().show_sender_avatars);
         assert!(!Prefs::default().show_message_preview);
-        assert!(!p.show_toolbar_labels);
         assert_eq!(p.notification_tone, "Glass");
     }
 
@@ -2275,11 +2292,7 @@ mod tests {
             assert!(store.data.prefs.show_sender_avatars);
             assert!(store.data.prefs.show_message_preview);
             store
-                .request(
-                    "prefs",
-                    json!({"show_toolbar_labels":true,"notification_tone":"Ping"}),
-                    false,
-                )
+                .request("prefs", json!({"notification_tone":"Ping"}), false)
                 .unwrap();
             let invalid_tone = json!({"notification_tone":"../../invalid"});
             store.request("prefs", invalid_tone, false).unwrap();
@@ -2322,7 +2335,6 @@ mod tests {
             assert!(store.data.prefs.spacious);
             assert!(store.data.prefs.show_sender_avatars);
             assert!(store.data.prefs.show_message_preview);
-            assert!(store.data.prefs.show_toolbar_labels);
             assert_eq!(store.data.prefs.notification_tone, "Ping");
             assert!(!store.data.prefs.compact);
             assert!(!store.data.prefs.group_conversations);

@@ -543,8 +543,10 @@ pub fn incremental(
             })
             .collect();
         rows.sort_by_key(|r| std::cmp::Reverse(r["uid"].as_u64().unwrap_or(0)));
+        let mut todo_uids: Vec<_> = flagged.into_iter().collect();
+        todo_uids.sort_unstable();
         Ok((
-            json!({"total":all.len(),"unread":unseen.len(),"uidValidity":validity,"highWater":high,"rows":rows}),
+            json!({"total":all.len(),"unread":unseen.len(),"uidValidity":validity,"highWater":high,"rows":rows,"todoUids":todo_uids}),
             unseen.into_iter().map(u64::from).collect(),
         ))
     })

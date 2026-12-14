@@ -48,6 +48,7 @@ const EVENTS: &[&str] = &[
     "editor_error",
     "frontend_error",
     "notification",
+    "previewSound",
     "background_sync",
     "keychain",
     "keychain_migration",

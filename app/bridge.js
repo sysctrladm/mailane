@@ -10,7 +10,7 @@ if (window.__TAURI__?.core?.invoke) {
     draftGet: (accountId,draftId) => call('draftGet',{accountId,draftId}), draftDelete: (accountId,draftId) => call('draftDelete',{accountId,draftId}),
     vault: async (op,data={})=>{try{return await window.__TAURI__.core.invoke('vault_request',{op,data});}catch(e){throw new Error(typeof e==='string'?e:e?.message||'Vault operation failed');}},
     quit: () => window.__TAURI__.core.invoke('quit_confirmed'),
-    state: () => call('state'), prefs: p => call('prefs', p),
+    state: () => call('state'), prefs: p => call('prefs', p), previewSound: tone => call('previewSound', {tone}),
     saveAccount: a => call('saveAccount', a), removeAccount: (id, clearCredentials=true) => call('removeAccount', {id,clearCredentials}),
     folderVisibility:(id,path,hidden)=>call("folderVisibility",{id,path,hidden}), createFolder:(id,name)=>call("createFolder",{id,name}), renameFolder:(id,path,name)=>call("renameFolder",{id,path,name}), deleteFolder:(id,path)=>call("deleteFolder",{id,path}), folders: id => call('folders', {id}), cachedFolders:id=>call('cachedFolders',{id}), syncSummary:()=>call('syncSummary'), ackNew:(id,folder)=>call('ackNew',{id,folder}), cache: (id, folder) => call('cache', {id, folder}),
     sync: (id, folder) => call('sync', {id, folder}), page:(id,folder,before,validity,query,filter)=>call('page',{id,folder,before,validity,query,filter}), bulkAction:(messages,action,destination)=>call('bulkAction',{messages:messages.map(m=>({accountId:m.accountId,folder:m.folder,uid:m.uid,uidValidity:m.uidValidity})),action,destination}), read: m => call('read', m),
