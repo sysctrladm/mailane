@@ -325,7 +325,21 @@
   click('.rich-mail button[aria-label="Show Images"]');assert(document.querySelectorAll('.rich-mail img').length===1&&document.querySelector('.rich-mail img').src.startsWith('data:image/'),'Only embedded images may load after consent');
   assert(document.querySelector('.rich-mail .blocked-image').textContent.includes('external image blocked'),'External image was not blocked after consent');
   click('.rich-mail button[aria-label="Hide Images"]');assert(!document.querySelector('.rich-mail img'),'Embedded image permission was not revoked');
-  await setPref({compact:true});assert(getComputedStyle(document.querySelector('.message .preview')).display==='none','Compact layout failed');
+  stage='message preview and density preferences';
+  // Density controls spacing; the independent preview preference controls content.
+  for(const [density,compact,spacious] of [['compact',true,false],['comfortable',false,false],['spacious',false,true]]){
+   for(const show of [false,true]){
+    assert(await setPref({compact,spacious,show_message_preview:show}),'Unable to save '+density+' preview preference');
+    assert(document.body.classList.contains('compact')===compact&&document.body.classList.contains('spacious')===spacious,'Wrong density class: '+density);
+    const message=document.querySelector('#messages .message');assert(message,'Message fixture missing: '+density);
+    const preview=message.querySelector('.preview');
+    if(show){assert(preview,'Enabled preview missing: '+density);assert(getComputedStyle(preview).display!=='none'&&preview.getBoundingClientRect().height>0,'Enabled preview hidden: '+density);}
+    else assert(!preview,'Disabled preview rendered: '+density);
+    const savedPrefs=(await api.state()).prefs;
+    assert(savedPrefs.compact===compact&&savedPrefs.spacious===spacious&&savedPrefs.show_message_preview===show,'Preview or density preference not persisted: '+density);
+   }
+  }
+  assert(await setPref({compact:true,spacious:false,show_message_preview:false}),'Unable to restore default appearance');
   const handle=document.querySelector('.resize-handle[data-target=workspace]');handle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));assert(prefs.list_width>0,'Pane resizing failed');
   click('#heading-actions button[aria-label="Hide Reading Pane"]');assert(document.querySelector('#reader').hidden,'Pane failed to hide');
   let saved=false;for(let i=0;i<40;i++){const p=(await window.mailAPI.state()).prefs;if(p.pane===false&&p.sidebar===true){saved=true;break;}await wait(100);}assert(saved,'Preferences were not saved');

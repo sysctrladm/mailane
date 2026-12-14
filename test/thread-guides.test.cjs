@@ -45,3 +45,24 @@ test('subject arrow remains separately keyboard accessible without a leading gut
  assert.match(css,/\.thread-toggle\{position:absolute;z-index:2/);
  assert.match(css,/\.message.no-avatar \.line \.message-leading\{width:17px;height:17px/);
 });
+
+test('native preview smoke checks exercise both settings in every density without computing style on absent nodes',async()=>{
+ const smoke=fs.readFileSync('app/smoke.js','utf8');
+ const start=smoke.indexOf("  stage='message preview and density preferences';"),end=smoke.indexOf('  const handle=',start);
+ assert.ok(start>=0&&end>start);
+ const block=smoke.slice(start,end);
+ async function exercise(bug){
+  let prefs={},calls=[],styleCalls=0;
+  const visible={getBoundingClientRect:()=>({height:15})};
+  const ctx=vm.createContext({stage:'',assert:(ok,msg)=>assert.ok(ok,msg),
+   setPref:async p=>{prefs={...p};calls.push({...p});return true;},
+   document:{body:{classList:{contains:k=>!!prefs[k]}},querySelector:()=>({querySelector:()=>prefs.show_message_preview&&!bug?visible:null})},
+   getComputedStyle:el=>{assert.equal(el,visible);styleCalls++;return {display:'block'};},api:{state:async()=>({prefs})}});
+  await vm.runInContext('(async()=>{'+block+'})()',ctx);
+  return {calls,styleCalls};
+ }
+ const {calls,styleCalls}=await exercise(false);
+ assert.deepEqual(calls.map(p=>[p.compact,p.spacious,p.show_message_preview]),[[true,false,false],[true,false,true],[false,false,false],[false,false,true],[false,true,false],[false,true,true],[true,false,false]]);
+ assert.equal(styleCalls,3);
+ await assert.rejects(exercise(true),/Enabled preview missing: compact/);
+});
