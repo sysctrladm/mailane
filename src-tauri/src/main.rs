@@ -100,6 +100,8 @@ struct Prefs {
     #[serde(default)]
     show_message_preview: bool,
     #[serde(default)]
+    show_toolbar_labels: bool,
+    #[serde(default)]
     list_width: Option<u32>,
     #[serde(default)]
     sidebar_width: Option<u32>,
@@ -117,6 +119,8 @@ struct Prefs {
     notifications: bool,
     #[serde(default = "sidebar_default")]
     notification_sound: bool,
+    #[serde(default = "default_notification_tone")]
+    notification_tone: String,
     #[serde(default = "sidebar_default")]
     dock_badge: bool,
     #[serde(default)]
@@ -127,6 +131,10 @@ struct Prefs {
     muted_accounts: Vec<String>,
     #[serde(default)]
     hidden_folders: HashMap<String, Vec<String>>,
+}
+const NOTIFICATION_TONES: [&str; 6] = ["default", "Glass", "Ping", "Pop", "Purr", "Tink"];
+fn default_notification_tone() -> String {
+    "Glass".into()
 }
 fn legacy_storage() -> String {
     "vault".into()
@@ -187,6 +195,7 @@ impl Default for Prefs {
             reading_font_size: default_reading_font(),
             show_sender_avatars: false,
             show_message_preview: false,
+            show_toolbar_labels: false,
             list_width: None,
             sidebar_width: None,
             shortcuts: HashMap::new(),
@@ -196,6 +205,7 @@ impl Default for Prefs {
             sync_minutes: 1,
             notifications: true,
             notification_sound: true,
+            notification_tone: default_notification_tone(),
             dock_badge: true,
             notification_preview: false,
             group_notifications: true,
@@ -897,6 +907,14 @@ impl Store {
                 if let Some(b) = v[key].as_bool() {
                     *target = b;
                 }
+            }
+            if let Some(tone) = v["notification_tone"].as_str() {
+                if NOTIFICATION_TONES.contains(&tone) {
+                    prefs.notification_tone = tone.into();
+                }
+            }
+            if let Some(b) = v["show_toolbar_labels"].as_bool() {
+                prefs.show_toolbar_labels = b;
             }
             if let Some(n) = v["sync_minutes"].as_u64() {
                 if [1, 5, 10, 15, 30].contains(&n) {
@@ -2149,6 +2167,8 @@ mod tests {
         assert!(!p.show_message_preview);
         assert!(!Prefs::default().show_sender_avatars);
         assert!(!Prefs::default().show_message_preview);
+        assert!(!p.show_toolbar_labels);
+        assert_eq!(p.notification_tone, "Glass");
     }
 
     #[test]
@@ -2254,6 +2274,16 @@ mod tests {
                 .unwrap();
             assert!(store.data.prefs.show_sender_avatars);
             assert!(store.data.prefs.show_message_preview);
+            store
+                .request(
+                    "prefs",
+                    json!({"show_toolbar_labels":true,"notification_tone":"Ping"}),
+                    false,
+                )
+                .unwrap();
+            let invalid_tone = json!({"notification_tone":"../../invalid"});
+            store.request("prefs", invalid_tone, false).unwrap();
+            assert_eq!(store.data.prefs.notification_tone, "Ping");
             let generation = store.unlocked_generation().unwrap();
             store.lock_storage();
             assert!(store.require_generation(generation).is_err());
@@ -2292,6 +2322,8 @@ mod tests {
             assert!(store.data.prefs.spacious);
             assert!(store.data.prefs.show_sender_avatars);
             assert!(store.data.prefs.show_message_preview);
+            assert!(store.data.prefs.show_toolbar_labels);
+            assert_eq!(store.data.prefs.notification_tone, "Ping");
             assert!(!store.data.prefs.compact);
             assert!(!store.data.prefs.group_conversations);
             assert_eq!(store.data.prefs.vault_timeout, 5);

@@ -14,6 +14,42 @@ function mailLinkURL(value){
   if(!['http:','https:'].includes(u.protocol)||!u.hostname||u.username||u.password)return null;return u.href;
  }catch{return null;}
 }
+// Preserve only bounded, non-resource HTML presentation values. Never copy
+// style attributes wholesale or permit positioning, URLs or stylesheet rules.
+function safeMailLength(value,max=4096,percent=true){
+ const m=String(value||'').trim().match(/^(\d+(?:\.\d+)?)(px|pt|em|rem|%)?$/i);if(!m)return false;
+ const n=Number(m[1]),unit=(m[2]||'px').toLowerCase();return n>=0&&(unit==='%'?percent&&n<=100:unit==='em'||unit==='rem'?n<=Math.min(128,max/16):n<=max);
+}
+function preserveMailLayout(src,el,tag){
+ const table=/^(table|thead|tbody|tfoot|tr|td|th)$/.test(tag),box=table||/^(p|div|span|h[1-6]|blockquote|pre|ul|ol|li)$/.test(tag);
+ const css=src.style;
+ if(box){
+  for(const k of ['width','maxWidth','minWidth','height','maxHeight','paddingTop','paddingRight','paddingBottom','paddingLeft','marginTop','marginRight','marginBottom','marginLeft']){
+   const limit=/^(padding|margin)/.test(k)?128:4096,v=css[k];if(safeMailLength(v,limit,!/^(padding|margin)/.test(k)))el.style[k]=v;
+  }
+  const lh=css.lineHeight;if(lh==='normal'||/^[0-3](?:\.\d+)?$/.test(lh)||safeMailLength(lh,96,false)&&/[a-z]$/i.test(lh))el.style.lineHeight=lh;
+  for(const side of ['Top','Right','Bottom','Left']){
+   const w=css['border'+side+'Width'],st=css['border'+side+'Style'],c=css['border'+side+'Color'];
+   if(/^(none|hidden|solid|dotted|dashed|double|groove|ridge|inset|outset)$/.test(st))el.style['border'+side+'Style']=st;
+   if(safeMailLength(w,12,false)||/^(thin|medium|thick)$/.test(w))el.style['border'+side+'Width']=w;
+   if(/^(?:#[\da-f]{3,8}|[a-z]+|rgba?\([\d., %]+\))$/i.test(c))el.style['border'+side+'Color']=c;
+  }
+ }
+ if(table){
+  for(const a of ['width','height']){const v=src.getAttribute(a);if(safeMailLength(v,4096))el.setAttribute(a,v);}
+  const bg=src.getAttribute('bgcolor');if(bg&&/^(#[\da-f]{3,8}|[a-z]+)$/i.test(bg))el.setAttribute('bgcolor',bg);
+  const align=src.getAttribute('align');if(/^(left|center|right|justify)$/.test(align||''))el.setAttribute('align',align);
+  const valign=src.getAttribute('valign');if(/^(top|middle|bottom|baseline)$/.test(valign||''))el.setAttribute('valign',valign);
+  if(/^(top|middle|bottom|baseline)$/.test(css.verticalAlign))el.style.verticalAlign=css.verticalAlign;
+ }
+ if(tag==='table'){
+  for(const a of ['border','cellpadding','cellspacing']){const v=src.getAttribute(a);if(/^\d{1,2}$/.test(v||'')&&Number(v)<=32)el.setAttribute(a,v);}
+  if(/^(collapse|separate)$/.test(css.borderCollapse))el.style.borderCollapse=css.borderCollapse;
+  if(/^(auto|fixed)$/.test(css.tableLayout))el.style.tableLayout=css.tableLayout;
+  if(css.borderSpacing.split(/\s+/).every(v=>safeMailLength(v,32,false)))el.style.borderSpacing=css.borderSpacing;
+ }
+ const dir=src.getAttribute('dir');if(/^(ltr|rtl|auto)$/i.test(dir||''))el.dir=dir.toLowerCase();
+}
 function safeTree(html,options={}){
  const raw=String(html||'');if(options.outgoing&&raw.length>2_000_000)throw Error('Message formatting exceeds the size limit. Remove some inline images or quoted content.');const template=document.createElement('template');template.innerHTML=raw.slice(0,2_000_000);const out=document.createElement('div');let count=0;
  function visit(src,parent,depth){if(depth>65||++count>25000){if(options.outgoing)throw Error('Message formatting is too complex. Simplify the content before sending.');return;}if(src.nodeType===3){parent.append(document.createTextNode(src.data));return;}if(src.nodeType!==1)return;
@@ -24,6 +60,7 @@ function safeTree(html,options={}){
   if(/^(p|div|li|blockquote|h[1-6]|td|th|pre)$/.test(tag))el.dir='auto';
   const css=src.style;for(const k of ['color','backgroundColor','fontWeight','fontStyle','textDecoration','fontSize','fontFamily','textAlign']){const v=css?.[k];if(v&&v.length<120&&!/[()\\]|url|var\s*\(/i.test(v))el.style[k]=v;else if((k==='color'||k==='backgroundColor')&&/^rgba?\([\d., %]+\)$/.test(v||''))el.style[k]=v;}
   if(/^(p|div|h[1-6])$/.test(tag)){const indent=css?.marginInlineStart||'';if(/^(?:24|48|72|96|120|144)px$/.test(indent))el.style.marginInlineStart=indent;const align=src.getAttribute('align');if(!el.style.textAlign&&/^(left|center|right|justify)$/.test(align||''))el.style.textAlign=align;}
+  if(!options.outgoing)preserveMailLayout(src,el,tag);
   if(tag==='mark'&&!el.style.backgroundColor)el.style.backgroundColor='#fff2a6';
   if(tag==='center')el.style.textAlign='center';if(tag==='font'){const color=src.getAttribute('color');if(color&&/^(#[\da-f]{3,8}|[a-z]+)$/i.test(color))el.style.color=color;const face=src.getAttribute('face');if(face&&/^[\w ,'-]{1,100}$/.test(face))el.style.fontFamily=face;const size=Number(src.getAttribute('size'));if(size>=1&&size<=7)el.style.fontSize=[10,12,14,18,24,32,48][size-1]+'px';}
   if(tag==='a'){const href=mailLinkURL(src.getAttribute('href'));if(href){if(options.outgoing)el.setAttribute('href',href);else{el.title=href;el.classList.add('mail-link');el.setAttribute('role','link');el.tabIndex=0;const open=()=>{if(confirm('Open this link in your browser?\n'+href)){if(window.mailAPI?.openLink)window.mailAPI.openLink(href).catch(e=>toast(e.message||String(e)));else navigator.clipboard?.writeText(href).catch(()=>{});}};el.onclick=open;el.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();open();}};}}}

@@ -135,7 +135,12 @@ fn notify(app: &tauri::AppHandle, a: &Account, p: &Prefs, arrived: &[u64], fresh
                 .extra("uidValidity", fresh["uidValidity"].clone());
         }
         if p.notification_sound {
-            n = n.sound("default");
+            let tone = p.notification_tone.as_str();
+            n = n.sound(if crate::NOTIFICATION_TONES.contains(&tone) {
+                tone
+            } else {
+                "Glass"
+            });
         }
         let result = n.show();
         app.state::<Backend>().diagnostics.record(
