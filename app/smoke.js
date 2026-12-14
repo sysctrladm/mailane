@@ -87,7 +87,9 @@
   arrow('ArrowUp');assert(selected?.uid===rows[1].uid,'Up arrow did not open previous message');
   arrow('ArrowUp');arrow('ArrowUp');assert(selected?.uid===rows[0].uid,'Up arrow wrapped at first message');
   const input=document.querySelector('.global-search input');input.focus();heading();assert(document.activeElement===input&&document.querySelector('#title-search input')===input,'Search focus lost during heading refresh');assert(getComputedStyle(input).outlineStyle==='none','Search input shows a second focus outline');const searchBox=getComputedStyle(input.closest('.global-search'));assert(searchBox.outlineStyle==='none'&&searchBox.borderTopWidth==='1px'&&searchBox.borderTopColor!==getComputedStyle($('workspace')).borderTopColor,'Search focus border incorrect');assert(!input.hasAttribute('title'),'Search tooltip remains');arrow('ArrowDown',input);assert(selected?.uid===rows[0].uid,'Arrow navigation stole search input keys');
-  await setPref({reader_position:'bottom',list_height:null});await wait(50);
+  const bottomSave=setPref({reader_position:'bottom',list_height:null});
+  assert(document.querySelector('.resize-handle[data-target=workspace]').getAttribute('aria-orientation')==='horizontal','Divider orientation did not update synchronously');
+  await bottomSave;await wait(50);
   const above=$('workspace').getBoundingClientRect(),below=$('reader').getBoundingClientRect(),side=$('sidebar').getBoundingClientRect();
   assert(Math.abs(above.left-below.left)<1&&Math.abs(above.width-below.width)<1&&above.bottom<below.top,'Bottom reading pane not aligned');
   assert(Math.abs(side.width-180)<1&&Math.abs(side.height-(below.bottom-above.top))<1,'Bottom layout changed fixed sidebar');
@@ -96,7 +98,9 @@
   divider.focus();arrow('ArrowDown',divider);await wait(100);assert($('workspace').getBoundingClientRect().height>above.height,'Horizontal divider did not resize');
   assert(selected?.uid===rows[0].uid,'Resize arrow moved message selection');
   assert((await api.state()).prefs.reader_position==='bottom','Reading pane preference not persisted');
-  await setPref({reader_position:'right',list_height:null});
+  const rightSave=setPref({reader_position:'right',list_height:null});
+  assert(divider.getAttribute('aria-orientation')==='vertical'&&!divider.classList.contains('horizontal'),'Right divider orientation did not update synchronously');
+  await rightSave;
   settings('Appearance');const panePosition=document.querySelector('select[aria-label="Reading Pane Position"]');assert(panePosition?.value==='right','Reading pane selector missing');assert([...panePosition.options].map(o=>o.textContent).join(',')==='Right,Bottom','Reading pane position labels incorrect');$('modal').close();
   rows.forEach((m,i)=>m.unread=i<3);selected=null;unreadOnly=true;render();
   document.querySelectorAll('.message')[0].click();arrow('ArrowDown');assert(selected?.uid===rows[1].uid,'Unread navigation skipped after row removal');
