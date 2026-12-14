@@ -31,7 +31,7 @@ test('mouse and arrow selection have no focus box; Tab focus stays distinct',()=
  assert.match(css,/\.message:focus,\.message:focus-visible\{outline:none;box-shadow:none\}/);
  assert.match(css,/html\[data-input-mode=keyboard\] \.message:focus \.sender\{text-decoration:underline/);
  assert.match(css,/html\[data-input-mode=arrow\] \.message:focus \.sender\{text-decoration:none\}/);
- assert.match(ui,/dataset.inputMode='arrow';\s*if\(m\)openFromList\(m,true\)/);
+ assert.match(ui,/dataset.inputMode='arrow';\s*if\(m\)\{if\(e.shiftKey\).*chooseBulk\(m,true\);\}else openFromList\(m,true\);\}/);
  assert.match(ui,/addEventListener\('pointerdown',\(\)=>\{document.documentElement.dataset.inputMode='pointer'/);
  assert.match(ui,/addEventListener\('keydown',\(\)=>\{document.documentElement.dataset.inputMode='keyboard'/);
 });

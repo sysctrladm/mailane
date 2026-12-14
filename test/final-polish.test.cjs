@@ -1,10 +1,12 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const css=fs.readFileSync('app/style.css','utf8'),settings=fs.readFileSync('app/settings.js','utf8');
-test('one neutral selection token per theme; selected rows have no stripe',()=>{
+test('navigation retains neutral selection and mail rows have a blue highlight without a stripe',()=>{
  assert.equal([...css.matchAll(/--selected:(#[a-f0-9]+)/g)].map(m=>m[1]).join(','),'#e2e2e6,#3c3c40');
  assert.match(css,/\.message\.selected,\.message\.selected:hover,\.message-row:has\(\.message\.selected\)\{background:var\(--selected\);box-shadow:none\}/);
  assert.match(css,/\.folder-button\.active,\.rail-button\.active,\.settings-tab\.active,[^{}]+\{background:var\(--selected\);color:var\(--ink\)\}/);
+ assert.match(css,/#messages \.message.selected,#messages \.message.selected:hover\{background:var\(--message-selected\);border-radius:5px\}/);
+ assert.match(css,/--message-selected:#d7e8fb/);assert.match(css,/--message-selected:#263f5d/);
  assert.match(css,/\.message:focus,\.message:focus-visible\{outline:none;box-shadow:none\}/);
 });
 test('single settings reset persists both dimensions in one preference update',()=>{

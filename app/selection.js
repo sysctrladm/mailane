@@ -1,5 +1,14 @@
 "use strict";
 function selectionChange(items,old,anchor,target,range){const result=new Set(old.filter(k=>items.includes(k)));const a=items.indexOf(anchor),b=items.indexOf(target);if(b<0)return [...result];if(range&&a>=0){for(const k of items.slice(Math.min(a,b),Math.max(a,b)+1))result.add(k);}else if(result.has(target))result.delete(target);else result.add(target);return [...result];}
+// Native row gestures: a range replaces the prior range, with a stable anchor.
+// Command toggles retain explicitly selected hidden replies; Shift only spans visible rows.
+function rowSelectionChange(items,old,anchor,target,range){
+ const result=new Set(old),a=items.indexOf(anchor),b=items.indexOf(target);
+ if(b<0)return {keys:[...result],anchor};
+ if(range){const start=a<0?b:a;return {keys:items.slice(Math.min(start,b),Math.max(start,b)+1),anchor:items[start]};}
+ if(result.has(target))result.delete(target);else result.add(target);
+ return {keys:[...result],anchor:target};
+}
 // Only count selectable loaded messages in the current filter. Stale IDs
 // and duplicates cannot make an incomplete selection appear complete.
 function selectionStatus(items,selected,folderTotal=null){
@@ -22,4 +31,4 @@ function mailActionFeedback(action,success,failed=0,cacheSaved=true){
  if(cacheSaved===false)parts.push('Local cache could not be saved. Refresh before retrying.');
  return parts.join(' · ')||'No Emails Changed';
 }
-if(typeof module!=="undefined")module.exports={selectionChange,selectionStatus,applySelected,nextAfterRemoval,mailActionFeedback};
+if(typeof module!=="undefined")module.exports={selectionChange,rowSelectionChange,selectionStatus,applySelected,nextAfterRemoval,mailActionFeedback};

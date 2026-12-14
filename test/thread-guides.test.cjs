@@ -11,7 +11,7 @@ test('conversation decorations are non-interactive and use solid hollow junction
  assert.match(ui,/fingerprint=JSON\.stringify\(\[count,first,closed,key,depth,guideAncestors,guideContinues,guideChildren,guideLast,repeatSubject/);
 });
 test('thread avatar slot stays fixed and subject hiding is scoped to repeated replies',()=>{
- assert.match(css,/\.message-row\.thread-group \.message-leading\{width:28px;height:28px/);
+ assert.match(css,/#messages \.message \.avatar\{width:28px;height:28px/);
  assert.match(css,/\.message-row\.thread-repeat-subject \.subject-line\{display:none\}/);
  assert.match(css,/\.message-row\.thread-repeat-subject \.preview\{display:block/);
  assert.match(css,/\.message-row\.thread-group\.thread-end\{border-bottom-color:var\(--line\)\}/);
@@ -35,7 +35,8 @@ test('row reconciliation includes both display choices and repeated subjects sur
  assert.match(ui,/repeatSubject,avatars,preview,info.visibleCount/);
  assert.match(ui,/repeatSubject&&preview\?' thread-repeat-subject'/);
  assert.match(ui,/if\(preview\)content.append\(directional\('div','preview'/);
- assert.match(ui,/if\(avatars\)\{leading.append\(avatar\(m\),check\);b.append\(leading\);\}else\{leading.append\(check\);line.append\(leading\);\}/);
+ assert.match(ui,/if\(avatars\)b.append\(avatar\(m\)\)/);
+ assert.doesNotMatch(ui,/message-check|message-leading/);
 });
 test('subject arrow remains separately keyboard accessible without a leading gutter',()=>{
  assert.match(ui,/if\(hasToggle\)subjectLine.classList.add\('subject-with-toggle'\)/);
@@ -43,7 +44,7 @@ test('subject arrow remains separately keyboard accessible without a leading gut
  assert.doesNotMatch(ui,/node\('span','thread-gutter'\)/);
  assert.match(css,/\.subject-with-toggle\{padding-inline-start:20px\}/);
  assert.match(css,/\.thread-toggle\{position:absolute;z-index:2/);
- assert.match(css,/\.message.no-avatar \.line \.message-leading\{width:17px;height:17px/);
+ assert.doesNotMatch(css,/message-check|message-leading/);
 });
 
 test('native preview smoke checks exercise both settings in every density without computing style on absent nodes',async()=>{

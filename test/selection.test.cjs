@@ -24,3 +24,26 @@ test('bulk selection counts use the filtered loaded scope when total is unknown'
  assert.equal(selectionStatus(['a','b'],['a','b'],1).counter,'2 of 2 Selected');
  assert.equal(selectionStatus(['a','b'],['a','b'],null).counter,'2 of 2 Selected');
 });
+
+const {rowSelectionChange}=require('../app/selection');
+test('native row ranges retain their anchor and shrink when reversing direction',()=>{
+ const items=['a','b','c','d','e'];let state=rowSelectionChange(items,['b'],'b','e',true);
+ assert.deepEqual(state,{keys:['b','c','d','e'],anchor:'b'});
+ state=rowSelectionChange(items,state.keys,state.anchor,'c',true);assert.deepEqual(state,{keys:['b','c'],anchor:'b'});
+ state=rowSelectionChange(items,state.keys,state.anchor,'a',true);assert.deepEqual(state,{keys:['a','b'],anchor:'b'});
+});
+test('Cmd toggles individual rows; hidden selections survive explicit toggles but not a new visible range',()=>{
+ const items=['a','b','c'];let state=rowSelectionChange(items,['a','hidden'],'a','c',false);
+ assert.deepEqual(state,{keys:['a','hidden','c'],anchor:'c'});
+ state=rowSelectionChange(items,state.keys,state.anchor,'a',false);assert.deepEqual(state,{keys:['hidden','c'],anchor:'a'});
+ assert.deepEqual(rowSelectionChange(items,state.keys,state.anchor,'b',true),{keys:['a','b'],anchor:'a'});
+ assert.deepEqual(rowSelectionChange(items,[],null,'b',true),{keys:['b'],anchor:'b'});
+});
+test('row gesture seeds the current message without loading or marking other messages read',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),ui=fs.readFileSync('app/ui.js','utf8');
+ const messages=['a','b','c','d'].map(key=>({key,unread:true})),focus=[];
+ const ctx=vm.createContext({rowSelectionChange,bulkKeys:new Set(),selectionAnchor:'a',bulkBusy:false,selected:messages[0],conversation:{},readId:0,id:m=>m.key,listThreadRows:()=>messages.map(m=>({m})),drawSelection(){},focusMessageRow:k=>focus.push(k),messages});
+ vm.runInContext(ui.slice(ui.indexOf('function chooseBulk('),ui.indexOf('function selectAllMessages(')),ctx);
+ vm.runInContext('chooseBulk(messages[2],true)',ctx);assert.deepEqual([...ctx.bulkKeys],['a','b','c']);assert.equal(ctx.selected,null);assert.equal(ctx.conversation,null);assert.equal(ctx.readId,1);
+ vm.runInContext('chooseBulk(messages[1],true)',ctx);assert.deepEqual([...ctx.bulkKeys],['a','b']);assert.equal(ctx.selectionAnchor,'a');assert.deepEqual(focus,['c','b']);assert.ok(messages.every(m=>m.unread));
+});

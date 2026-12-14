@@ -182,13 +182,6 @@ html[data-theme=dark]{--popover-shadow:0 10px 32px #00000070,0 2px 6px #00000025
 .palette-choice[aria-pressed=true]{border:2px solid var(--ink)!important}
 .palette-label{font-size:11px;color:var(--muted)}.palette-more{position:relative;display:flex;align-items:center;justify-content:space-between;padding:4px 2px;cursor:pointer;font-size:12px}.palette-more .custom-color{width:27px!important;height:23px!important;min-height:23px!important;padding:1px!important;cursor:pointer}.palette-reset{width:100%;font-size:12px;text-align:left;border-top:1px solid var(--line)}
 /* 0.3.0: one contextual toolbar, stable selection geometry and matching log controls. */
-.message-leading{position:relative;display:grid;place-items:center;flex:none;align-self:flex-start}
-.compact .message-leading{align-self:center}
-.message-leading .avatar,.message-check{grid-area:1/1}
-.message-check{display:grid;place-items:center;visibility:hidden;opacity:0;width:17px;height:17px;border:1px solid var(--muted);border-radius:4px;font-size:11px;line-height:1;cursor:pointer;background:var(--card);color:var(--ink)}
-.message:hover .message-leading .avatar,.message:focus-visible .message-leading .avatar,#messages:has(.message[data-bulk=true]) .message-leading .avatar{visibility:hidden}
-.message:hover .message-check,.message:focus-visible .message-check,#messages:has(.message[data-bulk=true]) .message-check{visibility:visible;opacity:1}
-.message[data-bulk=true] .message-check{background:var(--ink);border-color:var(--ink);color:var(--card)}
 .listhead{flex:none;min-height:38px;height:auto;padding:5px 8px}
 #list-actions{width:100%;min-width:0;justify-content:space-between;gap:4px}
 #list-actions.selecting{display:block}
@@ -339,7 +332,7 @@ input[type="password"]{font-family:-apple-system,BlinkMacSystemFont,system-ui,sa
 .settings-section{--section-gap:12px}.settings-section>h3:not(:first-child){margin-top:16px}.settings-section>.shortcut-list{padding-top:var(--section-gap)}.settings-section>.setting+input,.settings-section>.setting+select,.settings-section>.setting+.field,.settings-section>hr+input,.settings-section>hr+.field{margin-top:var(--section-gap)}
 .message-row{display:flex;align-items:stretch;position:relative;min-width:0;background:var(--card);border-bottom:1px solid var(--line)}
 .message-row .message{flex:1;min-width:0;width:auto;border-bottom:0;padding-inline-start:4px;box-shadow:none}.message-row .message.selected{box-shadow:none}.message-row:has(.message.selected){background:var(--selected);box-shadow:none}
-.message-row .thread-toggle,.message-row .thread-gutter{flex:0 0 24px;width:24px;align-self:stretch}.message-row .thread-toggle{border:0;border-radius:0;padding:0;min-height:0;color:var(--soft);background:transparent;display:grid;place-items:center}.message-row .thread-toggle:hover{background:var(--hover)}.message-row .thread-toggle svg{width:14px;height:14px}.message-row .message-leading{margin-inline-start:0}
+.message-row .thread-toggle,.message-row .thread-gutter{flex:0 0 24px;width:24px;align-self:stretch}.message-row .thread-toggle{border:0;border-radius:0;padding:0;min-height:0;color:var(--soft);background:transparent;display:grid;place-items:center}.message-row .thread-toggle:hover{background:var(--hover)}.message-row .thread-toggle svg{width:14px;height:14px}
 .subject-line{display:flex;align-items:center;gap:6px;min-width:0}.subject-line .subject{flex:1;min-width:0}.thread-count{flex:none;font-size:10px;color:var(--soft);background:var(--hover);border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-variant-numeric:tabular-nums}
 
 /* v0.5.4: restrained focus and selection; align native toolbar groups. */
@@ -504,9 +497,6 @@ html[data-theme=dark]{--thread-guide-color:#45454a}
 .message-row.thread-group:has(.message.selected){background:var(--card)}
 .message-row.thread-group .message{border-radius:6px;margin:2px 4px 2px 0;padding-inline-start:4px}
 .message-row.thread-group .message.selected,.message-row.thread-group .message.selected:hover{background:var(--selected)}
-.message-row.thread-group .message-leading{width:28px;height:28px;align-self:center}
-.message-row.thread-group .message-leading .avatar{width:28px;height:28px;font-size:11px;background:var(--hover);color:var(--soft);font-weight:600}
-.message-row.thread-group .message-check{width:17px;height:17px}
 .message-row.thread-child{padding-inline-start:calc((var(--thread-depth,1) - 1)*var(--thread-step))}
 .message-row.thread-child .message{padding-inline-start:12px}
 .message-row.thread-group .thread-count{border:0;border-radius:999px;padding:1px 6px;color:var(--soft);background:var(--hover)}
@@ -546,10 +536,6 @@ html[data-theme=dark]{--thread-guide-color:#45454a}
 #messages .message .subject{margin-top:0}
 #messages .message .preview{display:block;margin-top:2px;line-height:1.3;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 #messages .message .avatar{width:28px;height:28px;font-size:11px}
-#messages .message-leading{width:28px;height:28px;align-self:center}
-/* Without avatars, selection uses a small end-of-line slot, not an empty
-   leading column. Hover, keyboard focus and bulk mode keep the same geometry. */
-#messages .message.no-avatar .line .message-leading{width:17px;height:17px;margin-inline-start:2px}
 #messages .message.no-avatar .line{gap:5px}
 #messages .message-row{--thread-step:12px;--row-start:10px;--toggle-offset:0px;--subject-offset:calc(var(--ui-font) * .65 + .5px)}
 #messages .message-row.with-avatars{--toggle-offset:36px}
@@ -563,3 +549,13 @@ html[data-theme=dark]{--thread-guide-color:#45454a}
 #messages .message-row .thread-guide.outgoing.from-toggle{inset-block-start:calc(100% - 4px)}
 #messages .message-row.thread-repeat-subject .subject-line{display:none}
 #messages .message-row.thread-repeat-subject .preview{display:block;margin-top:1px}
+
+/* Native row selection: no checkbox or reserved selection column. Keep the
+   navigation/settings palette neutral; only selected mail uses blue. */
+:root{--message-selected:#d7e8fb;--message-selection-border:#93bce8;--message-selection-focus:#2479d3}
+html[data-theme=dark]{--message-selected:#263f5d;--message-selection-border:#466b92;--message-selection-focus:#72a9e9}
+#messages .message-row:has(.message.selected){background:var(--card)}
+#messages .message.selected,#messages .message.selected:hover{background:var(--message-selected);border-radius:5px}
+#messages .message.selected::after{content:'';position:absolute;inset:0;border:1px solid var(--message-selection-border);border-radius:5px;pointer-events:none}
+#messages .message.selected:focus::after{border-color:var(--message-selection-focus)}
+#messages .message-row.thread-group .avatar{background:var(--hover);color:var(--soft);font-weight:600}
