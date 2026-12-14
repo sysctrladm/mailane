@@ -55,6 +55,8 @@ with sync_playwright() as p:
  assert page.locator('#sidebar [data-todo-counter] .folder-count').inner_text()==initial
  page.evaluate("settings('Notifications')")
  assert page.locator('.notification-sound-controls select').count()==1 and page.locator('.notification-play').count()==1
+ assert page.evaluate("""()=>{const p=document.querySelector('.notification-play path');return p.getAttribute('d')==='M8 5l12 7-12 7z'&&p.getTotalLength()>0}""")
+ assert page.evaluate("""()=>{const c=document.querySelector('.notification-sound-controls'),b=c.querySelector('.notification-play'),s=c.querySelector('select');return Math.abs(b.getBoundingClientRect().left-s.getBoundingClientRect().right)<2&&getComputedStyle(b).borderLeftWidth==='1px'}""")
  page.evaluate("document.querySelector('#modal').close()")
  page.locator('.message').first.click()
  for theme in ['light','dark']:
@@ -62,6 +64,28 @@ with sync_playwright() as p:
    page.set_viewport_size({'width':width,'height':820});page.evaluate('(p)=>setPref(p)',{'theme':theme});
    assert page.locator('.reader-tools [aria-label="Reply"]').count()==1
    r=page.evaluate('''()=>{const a=document.querySelector('#list-actions'),t=document.querySelector('.reader-tools');return {a:a.scrollWidth-a.clientWidth,t:t.scrollWidth-t.clientWidth};}''');assert r['a']<=2 and r['t']<=2,(theme,width,r)
+ # Exercise a real parent and two replies (including a nested reply), in both
+ # sender modes, all display combinations and multiple widths.
+ page.set_viewport_size({'width':1190,'height':820})
+ page.evaluate("""async()=>{const root={...rows[0],from:'Example Name',address:'root@example.invalid',subject:'Network update',messageId:'<root@example.invalid>',date:'2026-12-08T10:00:00Z'};const child={...rows[1],from:'Reply Name',address:'reply@example.invalid',subject:'Re: Network update',messageId:'<reply@example.invalid>',inReplyTo:'<root@example.invalid>',date:'2026-12-09T10:00:00Z'};const grand={...rows[2],from:'unknown@example.invalid',address:'unknown@example.invalid',subject:'Re: Network update',messageId:'<grand@example.invalid>',inReplyTo:'<reply@example.invalid>',date:'2026-12-10T10:00:00Z'};rows=[root,child,grand];selected=null;clearBulk();expandedThreads.clear();await setPref({group_conversations:true,sender_email_only:false,show_sender_avatars:false,show_message_preview:false});}""")
+ page.evaluate("settings('Appearance')")
+ display=page.locator('[aria-label="Sender Display"]');assert display.input_value()=='name'
+ display.select_option('email');assert page.locator('#messages .sender').first.inner_text()=='root@example.invalid'
+ display.select_option('name');assert page.locator('#messages .sender').first.inner_text()=='Example Name'
+ page.evaluate("document.querySelector('#modal').close()")
+ page.locator('.thread-toggle').click();assert page.locator('.message').count()==3
+ assert page.locator('.thread-child .thread-guide.incoming').count()==2 and page.locator('.thread-arm').count()==0
+ assert page.evaluate("""()=>{const guide=document.querySelector('.thread-child .thread-guide.incoming');return getComputedStyle(guide,'::before').borderInlineStartStyle==='dashed'&&getComputedStyle(guide,'::after').borderRadius==='50%'}""")
+ for theme in ['light','dark']:
+  for avatars in [False,True]:
+   for preview in [False,True]:
+    for width in [1190,900,760]:
+     page.set_viewport_size({'width':width,'height':820});page.evaluate('(p)=>setPref(p)',{'theme':theme,'show_sender_avatars':avatars,'show_message_preview':preview})
+     result=page.evaluate("""()=>{const t=document.querySelector('.thread-toggle').getBoundingClientRect(),subject=document.querySelector('.thread-parent .subject').getBoundingClientRect(),r=document.querySelector('.thread-parent'),b=r.querySelector('.message').getBoundingClientRect(),w=r.getBoundingClientRect();return {left:b.left-w.left,right:w.right-b.right,arrow:t.right<=subject.left+1,vertical:Math.abs((t.top+t.bottom-subject.top-subject.bottom)/2),visible:[...document.querySelectorAll('.thread-child .subject')].every(e=>e.getBoundingClientRect().height>0)}}""")
+     assert abs(result['left']-result['right'])<1 and result['arrow'] and result['vertical']<3 and result['visible'],(theme,avatars,preview,width,result)
+ page.evaluate("setPref({group_conversations:false,show_sender_avatars:false,show_message_preview:false})")
+ assert page.evaluate("""()=>{const r=document.querySelector('#messages'),b=r.querySelector('.message').getBoundingClientRect(),w=r.getBoundingClientRect();return Math.abs((b.left-w.left)-(w.left+r.clientWidth-b.right))<1}""")
+ print('Conversation hierarchy, row insets, arrow alignment, visible subjects, sender modes and SVG preview passed')
  print('Actual DOM interactions, menus, Todo count, focus, sound controls, theme and widths passed')
  assert not errors,errors
  browser.close()

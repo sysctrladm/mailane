@@ -1,8 +1,14 @@
-# Mailane v0.6.8
+# Mailane v1.0.0
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
 ## What’s new
+
+- Refined conversation rows with dashed guides, centered junction dots, visible subjects, symmetrical row selection and distinct read/unread text.
+- Sender Display preference: Resolved Name uses the original message display name when available; Email Address displays the sender address. Both fall back safely if a header is missing.
+- Selectable notification sounds with an integrated preview button; Todo count for synchronized folders.
+- Safe HTML table formatting, compact reader, right-click message actions, attachment indicators and improved navigation focus.
+
 
 - **Recipient headers:** visible To and Cc addresses, expandable long lists, and Bcc only if present in retrieved headers. Applies to individual and conversation messages.
 - **Conversations:** parent-child hierarchy derived from Message-ID, References and In-Reply-To; collapsed by default, with individual messages opened independently. Full conversation reader remains available. New profiles default to grouping; existing preferences are preserved.

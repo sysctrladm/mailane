@@ -395,7 +395,7 @@ button.primary:focus-visible{text-decoration:underline;text-underline-offset:3px
 #modal input[type=checkbox]:focus-visible::before{background:var(--keyboard-ring)}
 /* Arrow navigation selects the message; no focus rectangle. Tab entry remains distinct. */
 .message:focus,.message:focus-visible{outline:none;box-shadow:none}
-html[data-input-mode=keyboard] .message:focus .sender{text-decoration:underline;text-underline-offset:3px}
+html[data-input-mode=keyboard] .message:focus .sender{text-decoration:none}
 html[data-input-mode=pointer] .message:focus .sender,html[data-input-mode=arrow] .message:focus .sender{text-decoration:none}
 .shortcut-row button.shortcut-reset{width:30px;min-width:30px;height:30px;padding:5px}
 .shortcut-reset svg{width:16px;height:16px}
@@ -493,24 +493,21 @@ body.vault-resume-check > :not(#vault-gate){visibility:hidden!important}
 :root{--thread-guide-color:#d1d1d6}
 html[data-theme=dark]{--thread-guide-color:#45454a}
 .message-row.thread-group{border-bottom-color:transparent;--thread-step:12px;--thread-junction:50%}
-.message-row.thread-group.thread-end{border-bottom-color:var(--line)}
+.message-row.thread-group.thread-end{border-bottom-color:transparent}
 .message-row.thread-group:has(.message.selected){background:var(--card)}
-.message-row.thread-group .message{border-radius:6px;margin:2px 4px 2px 0;padding-inline-start:4px}
+.message-row.thread-group .message{border-radius:6px;margin:2px 5px;padding-inline-start:4px}
 .message-row.thread-group .message.selected,.message-row.thread-group .message.selected:hover{background:var(--selected)}
 .message-row.thread-child{padding-inline-start:calc((var(--thread-depth,1) - 1)*var(--thread-step))}
 .message-row.thread-child .message{padding-inline-start:12px}
 .message-row.thread-group .thread-count{border:0;border-radius:999px;padding:1px 6px;color:var(--soft);background:var(--hover)}
 .thread-guide{position:absolute;inset-block:0;inset-inline-start:calc(12px + var(--guide-level)*var(--thread-step));width:1px;pointer-events:none;z-index:1;color:var(--thread-guide-color)}
-.thread-guide.through{background:currentColor}
-.thread-guide.incoming::before{content:'';position:absolute;inset-inline-start:0;inset-block-start:0;inset-block-end:50%;width:1px;background:currentColor}
+.thread-guide.through{border-inline-start:1px dashed currentColor}
+.thread-guide.incoming::before{content:'';position:absolute;inset-inline-start:0;inset-block-start:0;inset-block-end:50%;width:1px;border-inline-start:1px dashed currentColor}
 .thread-guide.incoming.continues::before{inset-block-end:0}
-.thread-guide.incoming::after{content:'';position:absolute;inset-inline-start:-2.5px;inset-block-start:calc(var(--thread-junction) - 3px);width:6px;height:6px;border:1px solid currentColor;border-radius:50%;background:var(--card);box-sizing:border-box}
-.thread-arm{position:absolute;inset-inline-start:0;inset-block-start:var(--thread-junction);width:12px;height:1px;background:currentColor}
-.thread-guide.outgoing{inset-block-start:var(--thread-junction);background:currentColor}
+.thread-guide.incoming::after{content:'';position:absolute;inset-inline-start:-2.5px;inset-block-start:calc(var(--thread-junction) - 3px);width:6px;height:6px;border:1px solid currentColor;border-radius:50%;background:radial-gradient(circle,currentColor 0 0.8px,var(--card) 1px);box-sizing:border-box}
+.thread-guide.outgoing{inset-block-start:var(--thread-junction);border-inline-start:1px dashed currentColor}
 .thread-guide.outgoing.from-toggle{inset-block-start:calc(var(--thread-junction) + 8px)}
-/* Keep changed subjects visible; a repeated subject can use its preview line. */
-.message-row.thread-repeat-subject .subject-line{display:none}
-.message-row.thread-repeat-subject .preview{display:block;margin-top:2px;line-height:1.3}
+/* Keep subjects visible even when previews are enabled. */
 
 .reader-person{align-items:flex-start;font-size:var(--ui-font)}.reader-person .meta,.reader-recipients{font-size:calc(var(--ui-font) - 1px)}
 .reader-date{font-size:calc(var(--ui-font) - 2px)}
@@ -541,23 +538,20 @@ html[data-theme=dark]{--thread-guide-color:#45454a}
 #messages .message .preview{display:block;margin-top:2px;line-height:1.3;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 #messages .message .avatar{width:28px;height:28px;font-size:11px}
 #messages .message.no-avatar .line{gap:5px}
-#messages .message-row{--thread-step:12px;--row-start:10px;--toggle-offset:0px;--subject-offset:calc(var(--ui-font) * .65 + .5px)}
+#messages .message-row{--thread-step:16px;--row-start:10px;--toggle-offset:0px;--subject-offset:calc(var(--ui-font) * .65 + .5px)}
 #messages .message-row.with-avatars{--toggle-offset:36px}
 #messages .message-row.with-preview{--subject-offset:-.5px}
 #messages .message-row .message{padding-inline-start:var(--row-start);padding-inline-end:10px}
-#messages .message-row.thread-child{padding-inline-start:calc(var(--thread-depth,1)*var(--thread-step) + 12px)}
+#messages .message-row.thread-child{padding-inline-start:calc(var(--thread-depth,1)*var(--thread-step))}
 #messages .message-row.thread-child .message{padding-inline-start:var(--row-start)}
 #messages .message-row .subject-with-toggle{padding-inline-start:20px}
-#messages .message-row .thread-toggle{position:absolute;z-index:2;inset-inline-start:calc(var(--row-start) + var(--toggle-offset));inset-block-start:calc(50% + var(--subject-offset));transform:translateY(-50%);width:18px;height:18px;min-height:0;display:grid;place-items:center;align-self:auto;border-radius:4px;padding:0}
+#messages .message-row .thread-toggle{position:absolute;z-index:2;inset-inline-start:calc(5px + var(--row-start) + var(--toggle-offset));inset-block-start:calc(50% + var(--subject-offset));transform:translateY(-50%);width:18px;height:18px;min-height:0;display:grid;place-items:center;align-self:auto;border-radius:4px;padding:0}
 #messages .message-row .thread-toggle svg{width:13px;height:13px}
 #messages .message-row .thread-guide.outgoing.from-toggle{inset-block-start:calc(100% - 4px)}
-#messages .message-row.thread-repeat-subject .subject-line{display:none}
-#messages .message-row.thread-repeat-subject .preview{display:block;margin-top:1px}
-
 /* Native row selection: no checkbox or reserved selection column. Keep the
    navigation/settings palette neutral; only selected mail uses blue. */
-:root{--message-selected:#d7e8fb;--message-selection-border:#93bce8;--message-selection-focus:#2479d3}
-html[data-theme=dark]{--message-selected:#263f5d;--message-selection-border:#466b92;--message-selection-focus:#72a9e9}
+:root{--message-selected:#e0edfc;--message-selection-border:#9abce4;--message-selection-focus:#2479d3}
+html[data-theme=dark]{--message-selected:#263b53;--message-selection-border:#466b92;--message-selection-focus:#72a9e9}
 #messages .message-row:has(.message.selected){background:var(--card)}
 #messages .message.selected,#messages .message.selected:hover{background:var(--message-selected);border-radius:5px}
 #messages .message.selected::after{content:'';position:absolute;inset:0;border:1px solid var(--message-selection-border);border-radius:5px;pointer-events:none}
@@ -580,5 +574,18 @@ html[data-theme=dark]{--message-selected:#263f5d;--message-selection-border:#466
 
 /* The list is a programmatic focus fallback, not a visible control. Keep row focus. */
 #messages:focus,#messages:focus-visible{outline:none;box-shadow:none}
-.notification-sound-controls{display:flex;align-items:center;gap:6px;flex:none}
-.notification-sound-controls .notification-play{width:32px;min-width:32px;height:32px;min-height:32px;padding:5px}
+.notification-sound-controls{display:flex;align-items:center;gap:0;flex:none;border:1px solid var(--line);border-radius:8px;background:var(--bg);height:36px}
+#modal .notification-sound-controls select{border:0;border-radius:7px 0 0 7px;height:34px;min-height:34px;min-width:125px}
+#modal .notification-sound-controls .notification-play{width:36px;min-width:36px;height:34px;min-height:34px;padding:7px;border-inline-start:1px solid var(--line);border-radius:0 7px 7px 0}
+#modal .notification-play svg{width:16px;height:16px}
+
+
+/* Equal row insets inside the scrollable content, independent of scrollbar width. */
+#messages .message-row{border-bottom:0}
+#messages .message-row .message{margin:2px 5px;border:0;border-radius:5px;box-shadow:inset 0 0 0 1px var(--line)}
+#messages > .message{margin:2px 5px;width:calc(100% - 10px);border:0;border-radius:5px;padding-inline:10px;box-shadow:inset 0 0 0 1px var(--line)}
+#messages .message.selected,#messages .message.selected:hover{box-shadow:none}
+#messages .message:focus-visible:not(.selected)::after{content:"";position:absolute;inset:0;border:1px solid var(--keyboard-ring);border-radius:5px;pointer-events:none}
+#messages .message .sender{text-decoration:none}
+#messages .message-row.thread-group{--thread-step:16px}
+#messages .thread-guide{inset-inline-start:calc(13px + var(--guide-level)*var(--thread-step))}

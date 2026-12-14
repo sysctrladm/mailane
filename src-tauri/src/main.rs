@@ -100,6 +100,8 @@ struct Prefs {
     #[serde(default)]
     show_message_preview: bool,
     #[serde(default)]
+    sender_email_only: bool,
+    #[serde(default)]
     list_width: Option<u32>,
     #[serde(default)]
     sidebar_width: Option<u32>,
@@ -193,6 +195,7 @@ impl Default for Prefs {
             reading_font_size: default_reading_font(),
             show_sender_avatars: false,
             show_message_preview: false,
+            sender_email_only: false,
             list_width: None,
             sidebar_width: None,
             shortcuts: HashMap::new(),
@@ -995,6 +998,9 @@ impl Store {
             }
             if let Some(b) = v["show_message_preview"].as_bool() {
                 prefs.show_message_preview = b;
+            }
+            if let Some(b) = v["sender_email_only"].as_bool() {
+                prefs.sender_email_only = b;
             }
             if let Some(val) = v.get("list_width") {
                 prefs.list_width = val.as_u64().map(|x| x.clamp(120, 1200) as u32);
@@ -2183,6 +2189,7 @@ mod tests {
         assert_eq!(p.reading_font_size, 14);
         assert!(!p.show_sender_avatars);
         assert!(!p.show_message_preview);
+        assert!(!p.sender_email_only);
         assert!(!Prefs::default().show_sender_avatars);
         assert!(!Prefs::default().show_message_preview);
         assert_eq!(p.notification_tone, "Glass");
@@ -2292,6 +2299,13 @@ mod tests {
             assert!(store.data.prefs.show_sender_avatars);
             assert!(store.data.prefs.show_message_preview);
             store
+                .request("prefs", json!({"sender_email_only":true}), false)
+                .unwrap();
+            store
+                .request("prefs", json!({"sender_email_only":"false"}), false)
+                .unwrap();
+            assert!(store.data.prefs.sender_email_only);
+            store
                 .request("prefs", json!({"notification_tone":"Ping"}), false)
                 .unwrap();
             let invalid_tone = json!({"notification_tone":"../../invalid"});
@@ -2335,6 +2349,7 @@ mod tests {
             assert!(store.data.prefs.spacious);
             assert!(store.data.prefs.show_sender_avatars);
             assert!(store.data.prefs.show_message_preview);
+            assert!(store.data.prefs.sender_email_only);
             assert_eq!(store.data.prefs.notification_tone, "Ping");
             assert!(!store.data.prefs.compact);
             assert!(!store.data.prefs.group_conversations);

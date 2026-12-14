@@ -29,7 +29,8 @@ test('structure uses one accent; selection is stronger and focus remains visible
 test('mouse and arrow selection have no focus box; Tab focus stays distinct',()=>{
  const css=read('app/style.css'),ui=read('app/ui.js');
  assert.match(css,/\.message:focus,\.message:focus-visible\{outline:none;box-shadow:none\}/);
- assert.match(css,/html\[data-input-mode=keyboard\] \.message:focus \.sender\{text-decoration:underline/);
+ assert.match(css,/html\[data-input-mode=keyboard\] \.message:focus \.sender\{text-decoration:none/);
+ assert.match(css,/\.message:focus-visible:not\(\.selected\)::after\{[^}]*border:1px solid var\(--keyboard-ring\)/);
  assert.match(css,/html\[data-input-mode=arrow\] \.message:focus \.sender\{text-decoration:none\}/);
  assert.match(ui,/dataset.inputMode='arrow';\s*if\(m\)\{if\(e.shiftKey\).*chooseBulk\(m,true\);\}else openFromList\(m,true\);\}/);
  assert.match(ui,/addEventListener\('pointerdown',\(\)=>\{document.documentElement.dataset.inputMode='pointer'/);

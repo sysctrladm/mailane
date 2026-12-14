@@ -63,11 +63,14 @@
   stage='appearance defaults and saved settings';
   const defaults=(await api.state()).prefs;
   assert(defaults.interface_font_size===13&&defaults.reading_font_size===14&&defaults.compact&&!defaults.spacious,'Appearance defaults incorrect');
-  assert(defaults.show_sender_avatars===false&&defaults.show_message_preview===false,'Message display defaults must be off');
+  assert(defaults.show_sender_avatars===false&&defaults.show_message_preview===false&&defaults.sender_email_only===false,'Message display defaults incorrect');
   assert(!document.querySelector('#messages .avatar,#messages .preview'),'Default message list must hide avatars and previews');
   settings('Appearance');
   for(const [label,value] of [['Interface Font Size','16'],['Reading Font Size','18'],['Message List Density','spacious']]){const field=document.querySelector(`select[aria-label="${label}"]`);assert(field,'Appearance control missing: '+label);field.value=value;field.dispatchEvent(new Event('change'));await preferenceTail;}
   for(const label of ['Show Sender Avatars','Show Message Preview']){const field=document.querySelector(`input[aria-label="${label}"]`);assert(field&&!field.checked,'Missing or incorrectly enabled message display option: '+label);field.checked=true;field.dispatchEvent(new Event('change'));await preferenceTail;}
+  const senderMode=document.querySelector('[aria-label="Sender Display"]');assert(senderMode?.value==='name','Resolved Name must be the default');senderMode.value='email';senderMode.dispatchEvent(new Event('change'));await preferenceTail;
+  assert((await api.state()).prefs.sender_email_only===true,'Sender address mode did not persist');
+  assert(document.querySelector('#messages .sender').textContent===rows[0].address,'Sender address mode did not update the list');
   const savedAppearance=(await api.state()).prefs;
   assert(savedAppearance.show_sender_avatars&&savedAppearance.show_message_preview,'Message display options did not persist');
   assert(document.querySelector('#messages .avatar')&&document.querySelector('#messages .preview'),'Message display options did not update list');
@@ -76,7 +79,7 @@
   click('#modal [aria-label="Reset Appearance"]');await preferenceTail;
   const resetAppearance=(await api.state()).prefs;
   assert(resetAppearance.interface_font_size===13&&resetAppearance.reading_font_size===14&&resetAppearance.compact&&!resetAppearance.spacious,'Appearance reset failed');
-  assert(resetAppearance.show_sender_avatars===false&&resetAppearance.show_message_preview===false,'Message display reset failed');
+  assert(resetAppearance.show_sender_avatars===false&&resetAppearance.show_message_preview===false&&resetAppearance.sender_email_only===false,'Message display reset failed');
   assert(!document.querySelector('#messages .avatar,#messages .preview'),'Reset did not hide avatars and previews');$('modal').close();
   stage='mail filters';
   const filterLabels=()=>[...document.querySelectorAll('.mail-filter button')].map(b=>b.textContent).join(',');
@@ -128,10 +131,10 @@
    document.querySelectorAll('.message')[0].click();
    const message=document.querySelector('.message.selected'),folderButton=document.querySelector('.folder-button.active'),filter=document.querySelector('.mail-filter button.active');
    assert([folderButton,filter].every(el=>el&&getComputedStyle(el).backgroundColor===expected),'Navigation selection colors differ in '+mode);
-   assert(getComputedStyle(message).backgroundColor===(mode==='dark'?'rgb(38, 63, 93)':'rgb(215, 232, 251)'),'Message row selection color incorrect');
+   assert(getComputedStyle(message).backgroundColor===(mode==='dark'?'rgb(38, 59, 83)':'rgb(224, 237, 252)'),'Message row selection color incorrect');
    assert(getComputedStyle(message,'::after').borderTopWidth==='1px'&&getComputedStyle(message).boxShadow==='none','Message selection border incorrect');
    const pointer=new Event('pointerdown',{bubbles:true});message.dispatchEvent(pointer);message.focus();assert(getComputedStyle(message).outlineStyle==='none','Pointer focus shows a row outline');
-   message.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}));assert(getComputedStyle(message).outlineStyle==='none'&&getComputedStyle(message.querySelector('.sender')).textDecorationLine==='underline','Tab row focus indicator missing');
+   message.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}));assert(getComputedStyle(message).outlineStyle==='none'&&getComputedStyle(message.querySelector('.sender')).textDecorationLine==='none'&&getComputedStyle(message,'::after').borderTopColor===(mode==='dark'?'rgb(114, 169, 233)':'rgb(36, 121, 211)'),'Tab row focus border missing or sender underlined');
    arrow('ArrowDown');const active=document.activeElement;assert(active.classList.contains('message')&&getComputedStyle(active).outlineStyle==='none'&&getComputedStyle(active.querySelector('.sender')).textDecorationLine==='none','Arrow navigation adds a focus border or underline');
    const handle=document.querySelector('.resize-handle[data-target=workspace]');assert(getComputedStyle(handle,'::after').content!== 'none','Divider grip missing');
    settings('Appearance');assert(getComputedStyle(document.querySelector('.settings-tab.active')).backgroundColor===expected,'Settings selection color differs');
@@ -220,7 +223,7 @@
    assert(document.querySelectorAll('.message').length===2,'Conversation should initially be collapsed');assert(document.querySelector('.message-row > .thread-toggle + .message'),'Conversation control must remain a sibling button');
    for(const avatars of [false,true])for(const preview of [false,true]){await setPref({show_sender_avatars:avatars,show_message_preview:preview});const toggle=document.querySelector('.thread-toggle'),row=toggle.parentElement,subject=row.querySelector('.subject'),sender=row.querySelector('.sender');const t=toggle.getBoundingClientRect(),sub=subject.getBoundingClientRect(),name=sender.getBoundingClientRect();assert(t.right<=sub.left+1&&Math.abs((t.top+t.bottom-sub.top-sub.bottom)/2)<3&&t.top>name.top,'Conversation arrow must align before the subject');}
    await setPref({show_sender_avatars:false,show_message_preview:false});
-   click('.thread-toggle');assert(document.querySelectorAll('.message').length===3,'Conversation expansion failed');assert(document.querySelector('.thread-child')?.dataset.key===id(first),'Reply not nested below actual parent');const branch=document.querySelector('.thread-child .thread-guide.incoming');assert(branch&&!branch.classList.contains('continues')&&branch.getAttribute('aria-hidden')==='true','Final reply guide must terminate and remain decorative');assert(getComputedStyle(branch,'::after').borderTopStyle==='solid'&&getComputedStyle(branch).pointerEvents==='none','Reply junction must be solid and non-interactive');assert(document.querySelector('.thread-toggle').parentElement.querySelector('.thread-guide.outgoing'),'Expanded parent guide missing');
+   click('.thread-toggle');assert(document.querySelectorAll('.message').length===3,'Conversation expansion failed');assert(document.querySelector('.thread-child')?.dataset.key===id(first),'Reply not nested below actual parent');const branch=document.querySelector('.thread-child .thread-guide.incoming');assert(branch&&!branch.classList.contains('continues')&&branch.getAttribute('aria-hidden')==='true','Final reply guide must terminate and remain decorative');assert(getComputedStyle(branch,'::after').borderTopStyle==='solid'&&getComputedStyle(branch,'::before').borderInlineStartStyle==='dashed'&&getComputedStyle(branch).pointerEvents==='none','Reply junction must have a dashed guide and remain non-interactive');assert(!document.querySelector('.thread-arm'),'Horizontal thread arms remain');assert(document.querySelector('.thread-toggle').parentElement.querySelector('.thread-guide.outgoing'),'Expanded parent guide missing');
    click('.thread-toggle');assert(document.querySelectorAll('.message').length===2,'Conversation collapse failed');
    click('.select-all');assert(bulkKeys.size===3&&document.querySelector('.bulk-count').textContent==='3 Selected · 1 hidden','Collapsed conversation selection omitted loaded replies or hidden count');
    click('.thread-toggle');assert(bulkKeys.size===3&&document.querySelectorAll('.message.selected').length===3,'Expanding changed selection');
@@ -358,7 +361,7 @@
   assert(document.querySelector('.select-all')?.textContent==='Select All Loaded','Original selection control not restored');
   $('messages').focus({preventScroll:true});assert(document.activeElement===$('messages')&&getComputedStyle($('messages')).outlineStyle==='none','Message list focus outline remains');
   settings('Notifications');assert(document.querySelector('.notification-sound-controls select')&&document.querySelector('.notification-play'),'Notification preview controls missing');
-  const soundPlay=document.querySelector('.notification-play');soundPlay.click();assert(soundPlay.disabled,'Sound preview did not start');for(let i=0;i<50&&soundPlay.disabled;i++)await wait(50);assert(!soundPlay.disabled,'Sound preview did not finish');
+  const soundPlay=document.querySelector('.notification-play');assert(soundPlay.querySelector('path')?.getAttribute('d')==='M8 5l12 7-12 7z','Sound preview icon invalid');soundPlay.click();assert(soundPlay.disabled,'Sound preview did not start');for(let i=0;i<50&&soundPlay.disabled;i++)await wait(50);assert(!soundPlay.disabled,'Sound preview did not finish');
   assert(await api.previewSound('Ping'),'Allowed sound preview request failed');
   let rejectedSound=false;try{await api.previewSound('../../invalid');}catch{rejectedSound=true;}assert(rejectedSound,'Invalid sound preview accepted');$('modal').close();
   const tag=rows.find(m=>!m.star),beforeTodo=window.demoMessages.filter(m=>m.star).length;
