@@ -110,8 +110,10 @@
   await rightSave;
   settings('Appearance');const panePosition=document.querySelector('select[aria-label="Reading Pane Position"]');assert(panePosition?.value==='right','Reading pane selector missing');assert([...panePosition.options].map(o=>o.textContent).join(',')==='Right,Bottom','Reading pane position labels incorrect');$('modal').close();
   rows.forEach((m,i)=>m.unread=i<3);selected=null;unreadOnly=true;render();
-  document.querySelectorAll('.message')[0].click();arrow('ArrowDown');assert(selected?.uid===rows[1].uid,'Unread navigation skipped after row removal');
+  divider.focus(); // WebKit need not focus a button on click.
+  document.querySelectorAll('.message')[0].click();assert(document.activeElement===$('messages'),'Unread row removal did not return focus to list');arrow('ArrowDown');assert(selected?.uid===rows[1].uid,'Unread navigation skipped after row removal');
   arrow('ArrowDown');assert(selected?.uid===rows[2].uid,'Unread navigation did not advance');
+  assert(document.activeElement===$('messages'),'Final unread row removal lost list focus');arrow('ArrowDown');assert(selected?.uid===rows[2].uid,'Empty unread list changed selection');
   rows.forEach((m,i)=>m.unread=originalReadFlags[i]);selected=null;unreadOnly=false;folderStats.unread=rows.filter(m=>m.unread).length;render();
   stage='unified selection and reset dimensions';
   const originalTheme=prefs.theme;

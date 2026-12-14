@@ -47,3 +47,14 @@ test('row gesture seeds the current message without loading or marking other mes
  vm.runInContext('chooseBulk(messages[2],true)',ctx);assert.deepEqual([...ctx.bulkKeys],['a','b','c']);assert.equal(ctx.selected,null);assert.equal(ctx.conversation,null);assert.equal(ctx.readId,1);
  vm.runInContext('chooseBulk(messages[1],true)',ctx);assert.deepEqual([...ctx.bulkKeys],['a','b']);assert.equal(ctx.selectionAnchor,'a');assert.deepEqual(focus,['c','b']);assert.ok(messages.every(m=>m.unread));
 });
+
+test('opening a row removed by auto-read returns keyboard focus to the list',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),ui=fs.readFileSync('app/ui.js','utf8');
+ const {adjacentMessageKey}=require('../app/mail-list');
+ const messages=['a','b','c'].map(key=>({key,unread:true}));let active='divider';const focusOptions=[];const container={children:[],focus(options){active=this;focusOptions.push(options.preventScroll);},contains(target){return target===this;}};
+ const ctx=vm.createContext({$:()=>container,document:{body:{},documentElement:{dataset:{}},querySelector:()=>null},window:{getSelection:()=>({isCollapsed:true})},view:'inbox',bulkBusy:false,bulkKeys:new Set(),selected:null,selectionAnchor:null,navigationHistory:null,rows:messages,id:m=>m.key,listThreadRows:()=>messages.filter(m=>m.unread).map(m=>({m})),adjacentMessageKey,openMessage(m){ctx.selected=m;ctx.navigationHistory={key:m.key,order:messages.filter(x=>x.unread).map(x=>x.key)};m.unread=false;}});
+ vm.runInContext(ui.slice(ui.indexOf('function focusMessageRow('),ui.indexOf('// Choose from the pre-action filtered order')),ctx);
+ ctx.openFromList(messages[0]);assert.equal(active,container);assert.equal(ctx.selected.key,'a');
+ for(const key of ['b','c','c']){assert.equal(ctx.navigateMessages({key:'ArrowDown',target:active}),true);assert.equal(ctx.selected.key,key);assert.equal(active,container);}
+ assert.deepEqual(focusOptions,[true,true,true]);
+});
