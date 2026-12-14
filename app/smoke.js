@@ -63,14 +63,21 @@
   stage='appearance defaults and saved settings';
   const defaults=(await api.state()).prefs;
   assert(defaults.interface_font_size===13&&defaults.reading_font_size===14&&defaults.compact&&!defaults.spacious,'Appearance defaults incorrect');
+  assert(defaults.show_sender_avatars===false&&defaults.show_message_preview===false,'Message display defaults must be off');
+  assert(!document.querySelector('#messages .avatar,#messages .preview'),'Default message list must hide avatars and previews');
   settings('Appearance');
   for(const [label,value] of [['Interface Font Size','16'],['Reading Font Size','18'],['Message List Density','spacious']]){const field=document.querySelector(`select[aria-label="${label}"]`);assert(field,'Appearance control missing: '+label);field.value=value;field.dispatchEvent(new Event('change'));await preferenceTail;}
+  for(const label of ['Show Sender Avatars','Show Message Preview']){const field=document.querySelector(`input[aria-label="${label}"]`);assert(field&&!field.checked,'Missing or incorrectly enabled message display option: '+label);field.checked=true;field.dispatchEvent(new Event('change'));await preferenceTail;}
   const savedAppearance=(await api.state()).prefs;
+  assert(savedAppearance.show_sender_avatars&&savedAppearance.show_message_preview,'Message display options did not persist');
+  assert(document.querySelector('#messages .avatar')&&document.querySelector('#messages .preview'),'Message display options did not update list');
   assert(savedAppearance.interface_font_size===16&&savedAppearance.reading_font_size===18&&!savedAppearance.compact&&savedAppearance.spacious,'Appearance preferences did not persist');
   assert(getComputedStyle(document.querySelector('.message .sender')).fontSize==='16px','Interface font did not update');
   click('#modal [aria-label="Reset Appearance"]');await preferenceTail;
   const resetAppearance=(await api.state()).prefs;
-  assert(resetAppearance.interface_font_size===13&&resetAppearance.reading_font_size===14&&resetAppearance.compact&&!resetAppearance.spacious,'Appearance reset failed');$('modal').close();
+  assert(resetAppearance.interface_font_size===13&&resetAppearance.reading_font_size===14&&resetAppearance.compact&&!resetAppearance.spacious,'Appearance reset failed');
+  assert(resetAppearance.show_sender_avatars===false&&resetAppearance.show_message_preview===false,'Message display reset failed');
+  assert(!document.querySelector('#messages .avatar,#messages .preview'),'Reset did not hide avatars and previews');$('modal').close();
   stage='mail filters';
   const filterLabels=()=>[...document.querySelectorAll('.mail-filter button')].map(b=>b.textContent).join(',');
   assert(filterLabels()==='All,Unread','Expected only All and Unread filters');
@@ -194,7 +201,9 @@
    const unrelated={...rows[2],messageId:'<unrelated@example.invalid>',subject:'سلام'};
    rows=[first,unrelated,second];total=rows.length;await setPref({group_conversations:true});
    assert(document.querySelectorAll('.thread-toggle').length===1,'Related messages were not grouped, or unrelated mail joined');
-   assert(document.querySelectorAll('.message').length===2,'Conversation should initially be collapsed');assert(document.querySelector('.message-row > .thread-toggle + .message'),'Conversation control must be inline');
+   assert(document.querySelectorAll('.message').length===2,'Conversation should initially be collapsed');assert(document.querySelector('.message-row > .thread-toggle + .message'),'Conversation control must remain a sibling button');
+   for(const avatars of [false,true])for(const preview of [false,true]){await setPref({show_sender_avatars:avatars,show_message_preview:preview});const toggle=document.querySelector('.thread-toggle'),row=toggle.parentElement,subject=row.querySelector('.subject'),sender=row.querySelector('.sender');const t=toggle.getBoundingClientRect(),sub=subject.getBoundingClientRect(),name=sender.getBoundingClientRect();assert(t.right<=sub.left+1&&Math.abs((t.top+t.bottom-sub.top-sub.bottom)/2)<3&&t.top>name.top,'Conversation arrow must align before the subject');}
+   await setPref({show_sender_avatars:false,show_message_preview:false});
    click('.thread-toggle');assert(document.querySelectorAll('.message').length===3,'Conversation expansion failed');assert(document.querySelector('.thread-child')?.dataset.key===id(first),'Reply not nested below actual parent');const branch=document.querySelector('.thread-child .thread-guide.incoming');assert(branch&&!branch.classList.contains('continues')&&branch.getAttribute('aria-hidden')==='true','Final reply guide must terminate and remain decorative');assert(getComputedStyle(branch,'::after').borderTopStyle==='solid'&&getComputedStyle(branch).pointerEvents==='none','Reply junction must be solid and non-interactive');assert(document.querySelector('.thread-toggle').parentElement.querySelector('.thread-guide.outgoing'),'Expanded parent guide missing');
    click('.thread-toggle');assert(document.querySelectorAll('.message').length===2,'Conversation collapse failed');
    click('.select-all');assert(bulkKeys.size===3,'Collapsed conversation selection omitted loaded replies');

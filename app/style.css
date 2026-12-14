@@ -536,3 +536,30 @@ html[data-theme=dark]{--thread-guide-color:#45454a}
 #modal.settings-dialog .setting p{font-size:calc(var(--ui-font) - 1px)}
 #modal.settings-dialog .setting select{font-size:calc(var(--ui-font) - 1px);max-width:100%;min-width:0}
 @media(max-width:760px){.titlebar{grid-template-columns:minmax(0,1fr) min(48%,640px) minmax(0,1fr)}#title-actions .account-trigger{padding-inline:8px;gap:5px}#title-actions{gap:3px}}
+
+/* Subject-aligned conversation controls. The toggle is a sibling button, never
+   nested inside the message button. Both use the same centered text geometry. */
+#messages .message{gap:8px;align-items:center;line-height:1.3}
+#messages .message-content{align-self:center;min-width:0}
+#messages .message .line{line-height:1.3;min-height:calc(var(--ui-font) * 1.3)}
+#messages .message .subject-line{margin-top:1px;line-height:1.3}
+#messages .message .subject{margin-top:0}
+#messages .message .preview{display:block;margin-top:2px;line-height:1.3;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#messages .message .avatar{width:28px;height:28px;font-size:11px}
+#messages .message-leading{width:28px;height:28px;align-self:center}
+/* Without avatars, selection uses a small end-of-line slot, not an empty
+   leading column. Hover, keyboard focus and bulk mode keep the same geometry. */
+#messages .message.no-avatar .line .message-leading{width:17px;height:17px;margin-inline-start:2px}
+#messages .message.no-avatar .line{gap:5px}
+#messages .message-row{--thread-step:12px;--row-start:10px;--toggle-offset:0px;--subject-offset:calc(var(--ui-font) * .65 + .5px)}
+#messages .message-row.with-avatars{--toggle-offset:36px}
+#messages .message-row.with-preview{--subject-offset:-.5px}
+#messages .message-row .message{padding-inline-start:var(--row-start);padding-inline-end:10px}
+#messages .message-row.thread-child{padding-inline-start:calc(var(--thread-depth,1)*var(--thread-step) + 12px)}
+#messages .message-row.thread-child .message{padding-inline-start:var(--row-start)}
+#messages .message-row .subject-with-toggle{padding-inline-start:20px}
+#messages .message-row .thread-toggle{position:absolute;z-index:2;inset-inline-start:calc(var(--row-start) + var(--toggle-offset));inset-block-start:calc(50% + var(--subject-offset));transform:translateY(-50%);width:18px;height:18px;min-height:0;display:grid;place-items:center;align-self:auto;border-radius:4px;padding:0}
+#messages .message-row .thread-toggle svg{width:13px;height:13px}
+#messages .message-row .thread-guide.outgoing.from-toggle{inset-block-start:calc(100% - 4px)}
+#messages .message-row.thread-repeat-subject .subject-line{display:none}
+#messages .message-row.thread-repeat-subject .preview{display:block;margin-top:1px}

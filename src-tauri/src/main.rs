@@ -96,6 +96,10 @@ struct Prefs {
     #[serde(default = "default_reading_font")]
     reading_font_size: u32,
     #[serde(default)]
+    show_sender_avatars: bool,
+    #[serde(default)]
+    show_message_preview: bool,
+    #[serde(default)]
     list_width: Option<u32>,
     #[serde(default)]
     sidebar_width: Option<u32>,
@@ -181,6 +185,8 @@ impl Default for Prefs {
             spacious: false,
             interface_font_size: default_interface_font(),
             reading_font_size: default_reading_font(),
+            show_sender_avatars: false,
+            show_message_preview: false,
             list_width: None,
             sidebar_width: None,
             shortcuts: HashMap::new(),
@@ -958,6 +964,12 @@ impl Store {
                 if [12, 13, 14, 15, 16, 18, 20].contains(&n) {
                     prefs.reading_font_size = n as u32;
                 }
+            }
+            if let Some(b) = v["show_sender_avatars"].as_bool() {
+                prefs.show_sender_avatars = b;
+            }
+            if let Some(b) = v["show_message_preview"].as_bool() {
+                prefs.show_message_preview = b;
             }
             if let Some(val) = v.get("list_width") {
                 prefs.list_width = val.as_u64().map(|x| x.clamp(120, 1200) as u32);
@@ -2133,6 +2145,10 @@ mod tests {
         assert!(!p.compact);
         assert_eq!(p.interface_font_size, 13);
         assert_eq!(p.reading_font_size, 14);
+        assert!(!p.show_sender_avatars);
+        assert!(!p.show_message_preview);
+        assert!(!Prefs::default().show_sender_avatars);
+        assert!(!Prefs::default().show_message_preview);
     }
 
     #[test]
@@ -2222,6 +2238,22 @@ mod tests {
                 .unwrap();
             assert_eq!(store.data.prefs.interface_font_size, 16);
             assert_eq!(store.data.prefs.reading_font_size, 18);
+            store
+                .request(
+                    "prefs",
+                    json!({"show_sender_avatars":true,"show_message_preview":true}),
+                    false,
+                )
+                .unwrap();
+            store
+                .request(
+                    "prefs",
+                    json!({"show_sender_avatars":"false","show_message_preview":1}),
+                    false,
+                )
+                .unwrap();
+            assert!(store.data.prefs.show_sender_avatars);
+            assert!(store.data.prefs.show_message_preview);
             let generation = store.unlocked_generation().unwrap();
             store.lock_storage();
             assert!(store.require_generation(generation).is_err());
@@ -2258,6 +2290,8 @@ mod tests {
             assert_eq!(store.data.prefs.interface_font_size, 16);
             assert_eq!(store.data.prefs.reading_font_size, 18);
             assert!(store.data.prefs.spacious);
+            assert!(store.data.prefs.show_sender_avatars);
+            assert!(store.data.prefs.show_message_preview);
             assert!(!store.data.prefs.compact);
             assert!(!store.data.prefs.group_conversations);
             assert_eq!(store.data.prefs.vault_timeout, 5);
