@@ -1,8 +1,16 @@
-# Mailane v0.6.7
+# Mailane v0.6.8
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
 ## What’s new
+
+- **Recipient headers:** visible To and Cc addresses, expandable long lists, and Bcc only if present in retrieved headers. Applies to individual and conversation messages.
+- **Conversations:** parent-child hierarchy derived from Message-ID, References and In-Reply-To; collapsed by default, with individual messages opened independently. Full conversation reader remains available. New profiles default to grouping; existing preferences are preserved.
+- **Workspace:** centered responsive search (maximum 640px), focus retained during refresh, 180px folder sidebar, approximately 280px message list at the default window width and Reset Layout control.
+- **Appearance:** independently adjustable interface (13px default) and reading (14px default) fonts, compact/comfortable/spacious density, immediate preview and saved preferences. New profiles use Compact. Existing Persian/RTL support and lock screen are preserved.
+- **Release presentation:** public asset `Mailane-Universal.dmg`, comparison link only; versioned build artifact and internal checksum remain unchanged.
+
+## Preserved v0.6.7 improvements
 
 - **Account connection feedback:** Add and Edit Mail Account show the existing synchronization spinner beside “Testing…” while IMAP and SMTP are being verified. The button keeps its width and returns to “Test and Save” on completion or failure. Reduced-motion preferences are respected.
 

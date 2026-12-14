@@ -238,6 +238,7 @@ pub fn trim_bodies(data: &mut Data) {
                 "replyTo",
                 "to",
                 "cc",
+                "bcc",
             ] {
                 r.remove(f);
             }
@@ -278,13 +279,16 @@ mod tests {
         assert!(rusqlite::version_number() >= 3_054_001, "SQLite {version}");
     }
     #[test]
-    fn fresh_database_defaults_to_normal_view() {
+    fn fresh_database_defaults_to_conversation_view() {
         let mut c = Connection::open_in_memory().unwrap();
         let data = open(&mut c).unwrap();
-        assert!(!data.prefs.group_conversations);
+        assert!(data.prefs.group_conversations);
+        assert!(data.prefs.compact);
+        assert_eq!(data.prefs.interface_font_size, 13);
+        assert_eq!(data.prefs.reading_font_size, 14);
         assert!(data.accounts.is_empty());
         assert_eq!(meta(&c, "schema").unwrap().as_deref(), Some("1"));
-        assert!(!open(&mut c).unwrap().prefs.group_conversations);
+        assert!(open(&mut c).unwrap().prefs.group_conversations);
     }
     #[test]
     fn retired_idle_interval_migrates_without_changing_other_choices() {

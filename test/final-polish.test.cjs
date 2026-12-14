@@ -9,7 +9,7 @@ test('one neutral selection token per theme; selected rows have no stripe',()=>{
 });
 test('single settings reset persists both dimensions in one preference update',()=>{
  assert.equal((settings.match(/setting\('Message List Size'/g)||[]).length,1);
- assert.match(settings,/setting\('Message List Size','Restore the default width and height\.',button\('Reset',null,\(\)=>setPref\(\{list_width:null,list_height:null\}\),'outline'\)\)/);
+ assert.match(settings,/setting\('Message List Size','Restore default pane proportions\.',button\('Reset Layout',null,\(\)=>setPref\(\{list_width:null,list_height:null\}\),'outline'\)\)/);
  assert.doesNotMatch(settings,/setting\('Message List (Width|Height)'/);
 });
 test('pane dividers retain an always-visible grip in both orientations and keyboard focus',()=>{

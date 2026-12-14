@@ -28,10 +28,31 @@ function threadKey(group){
  }
  return oldestRoot?JSON.stringify([oldest.accountId,rootId]):oldestKey;
 }
+// Build a forest from actual reply headers; ambiguous copies and cycles are not guessed.
+function conversationHierarchy(group){
+ const byId=new Map(),parent=new Map(),keys=new Map(group.map(m=>[conversationKey(m),m]));
+ for(const m of group){const mid=headerIds(m.messageId)[0];if(!mid)continue;const k=JSON.stringify([m.accountId,mid]);if(!byId.has(k))byId.set(k,{count:0,only:null,folders:new Map()});const entry=byId.get(k);entry.count++;entry.only=m;entry.folders.set(m.folder,entry.folders.has(m.folder)?null:m);}
+ for(const m of group){const key=conversationKey(m),own=headerIds(m.messageId)[0],refs=[...headerIds(m.inReplyTo).reverse(),...headerIds(m.references).reverse()];
+  for(const mid of refs){if(mid===own)continue;const candidates=byId.get(JSON.stringify([m.accountId,mid])),target=candidates?.folders.get(m.folder)||(candidates?.count===1?candidates.only:null);if(target){parent.set(key,conversationKey(target));break;}}
+ }
+ // Break one edge per cycle, in deterministic input order, with linear traversal.
+ const done=new Set();for(const key of keys.keys()){if(done.has(key))continue;const path=new Set();let k=key;while(k&& !done.has(k)&&!path.has(k)){path.add(k);k=parent.get(k);}if(k&&path.has(k))parent.delete(k);for(const x of path)done.add(x);}
+ return parent;
+}
 function conversationRows(messages,enabled,expanded,forceExpanded=false,visible=messages){
- if(!enabled)return visible.map(m=>({m,count:1,first:true,key:conversationKey(m)}));
+ if(!enabled)return visible.map(m=>({m,count:1,first:true,key:conversationKey(m),depth:0}));
  const match=new Set(visible.map(conversationKey));
- return groupMessages(messages).flatMap(group=>{const shown=group.filter(m=>match.has(conversationKey(m)));if(!shown.length)return [];const key=threadKey(group),closed=!forceExpanded&&!expanded.has(key);return (closed?shown.slice(0,1):shown).map((m,i)=>({m,count:group.length,first:i===0,key,closed,visibleCount:shown.length}));});
+ return groupMessages(messages).flatMap(group=>{
+  const shown=group.filter(m=>match.has(conversationKey(m)));if(!shown.length)return [];
+  const key=threadKey(group),closed=!forceExpanded&&!expanded.has(key),parents=conversationHierarchy(group),children=new Map(),roots=[];
+  // Filtered ancestors are not displayed, but nearest visible parents still link replies.
+  const nearest=new Map();function visibleParent(k){const path=[];while(k&&!match.has(k)&&!nearest.has(k)){path.push(k);k=parents.get(k);}const found=k&&(match.has(k)?k:nearest.get(k));for(const x of path)nearest.set(x,found);return found;}
+  for(const m of shown){const p=visibleParent(parents.get(conversationKey(m)));if(!p)roots.push(m);else{if(!children.has(p))children.set(p,[]);children.get(p).push(m);}}
+  const compare=(a,b)=>(Date.parse(a.date)||0)-(Date.parse(b.date)||0)||conversationKey(a).localeCompare(conversationKey(b));
+  roots.sort(compare);for(const list of children.values())list.sort(compare);
+  const ordered=[],stack=roots.slice().reverse().map(m=>({m,depth:0}));while(stack.length){const entry=stack.pop();ordered.push(entry);const kids=children.get(conversationKey(entry.m))||[];for(let i=kids.length-1;i>=0;i--)stack.push({m:kids[i],depth:entry.depth+1});}
+  return (closed?ordered.slice(0,1):ordered).map((entry,i)=>({...entry,count:group.length,first:i===0,key,closed,visibleCount:shown.length}));
+ });
 }
 // Fold only conventional quote blocks/explicit original-message separators, never
 // discard content or guess that similar body text is a duplicate.
@@ -40,4 +61,4 @@ function splitPlainQuotes(value){
  for(const line of lines){if(/^\s*-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}\s*$/i.test(line))original=true;const quoted=original||/^\s*>/.test(line);const last=parts.at(-1);if(last&&last.quoted===quoted)last.lines.push(line);else parts.push({quoted,lines:[line]});}
  return parts.map(({quoted,lines})=>({quoted,text:lines.join('\n')}));
 }
-if(typeof module!=='undefined')module.exports={headerIds,conversationIds,groupMessages,relatedMessages,conversationRows,threadKey,splitPlainQuotes};
+if(typeof module!=='undefined')module.exports={headerIds,conversationIds,groupMessages,relatedMessages,conversationHierarchy,conversationRows,threadKey,splitPlainQuotes};

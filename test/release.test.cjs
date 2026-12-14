@@ -18,7 +18,7 @@ function fixture(t){
  const called=()=>fs.existsSync(callLog)?fs.readFileSync(callLog,'utf8'):'';
  return {git,sha,publish,called,release,dmg,work,tag:()=>git('ls-remote','origin','refs/tags/v0.4.1')};
 }
-test('successful release tags the tested commit and uploads only the DMG after checksum verification',t=>{const f=fixture(t),r=f.publish();assert.equal(r.status,0,r.stderr);assert.equal(f.tag(),f.sha+'\trefs/tags/v0.4.1');assert.match(f.called(),/release create v0\.4\.1 release\/Mailane-0\.4\.1-universal\.dmg --repo.*--verify-tag.*--notes-file RELEASE-NOTES\.md/);assert.doesNotMatch(f.called(),/SHA256SUMS/);});
+test('successful release tags the tested commit and uploads only the DMG after checksum verification',t=>{const f=fixture(t),r=f.publish();assert.equal(r.status,0,r.stderr);assert.equal(f.tag(),f.sha+'\trefs/tags/v0.4.1');assert.match(f.called(),/release create v0\.4\.1 release\/Mailane-Universal\.dmg --repo.*--verify-tag.*--notes \*\*Full Changelog\*\*: https:\/\/github\.com\/example\/mailane\/commits\/v0\.4\.1/);assert.doesNotMatch(f.called(),/SHA256SUMS/);});
 test('published versions are never overwritten',t=>{const f=fixture(t),r=f.publish({RELEASES:'v0.4.1\tfalse'});assert.equal(r.status,0,r.stderr);assert.match(r.stdout,/already published/);assert.equal(f.called(),'');assert.equal(f.tag(),'');});
 test('a conflicting unpublished tag stops release',t=>{const f=fixture(t);f.git('commit','--allow-empty','-qm','Other');const other=f.git('rev-parse','HEAD');f.git('push','origin',other+':refs/tags/v0.4.1');f.git('checkout','--detach',f.sha);const r=f.publish();assert.notEqual(r.status,0);assert.match(r.stdout,/different commit/);assert.equal(f.called(),'');assert.equal(f.tag(),other+'\trefs/tags/v0.4.1');});
 test('an existing matching annotated tag can be published',t=>{const f=fixture(t);f.git('tag','-a','v0.4.1','-m','Release');f.git('push','origin','v0.4.1');const r=f.publish();assert.equal(r.status,0,r.stderr);assert.match(f.called(),/release create/);});
@@ -54,4 +54,7 @@ test('new bundle identity retains the original encrypted profile directory',()=>
  assert.doesNotMatch(main,/app\.path\(\)\.app_data_dir\(\)/);
  const workflow=fs.readFileSync('.github/workflows/macos.yml','utf8');
  assert.equal((workflow.match(/Print CFBundleIdentifier[^\n]*ir\.rootprompt\.mailane/g)||[]).length,2);
+});
+test('minimal release links to the highest earlier published stable release and uploads identical bytes',t=>{
+ const f=fixture(t),r=f.publish({RELEASES:'v0.5.0\tfalse\tfalse\nv0.4.0\tfalse\tfalse\nv0.3.9\tfalse\tfalse\nv0.4.0-rc.1\tfalse\ttrue\nv0.4.0-draft\ttrue\tfalse'});assert.equal(r.status,0,r.stderr);assert.match(f.called(),/compare\/v0\.4\.0\.\.\.v0\.4\.1/);assert.deepEqual(fs.readFileSync(path.join(f.release,'Mailane-Universal.dmg')),fs.readFileSync(path.join(f.release,f.dmg)));assert.doesNotMatch(f.called(),/SHA256SUMS|notes-file/);
 });

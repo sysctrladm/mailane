@@ -1028,7 +1028,7 @@ fn parse_content(raw: &[u8]) -> Res<Value> {
         reply = address(&parsed.headers, "From").1;
     }
     Ok(
-        json!({"body":body,"html":html,"preview":preview,"attachments":attachments,"messageId":parsed.headers.get_first_value("Message-ID").unwrap_or_default(),"references":parsed.headers.get_first_value("References").unwrap_or_default(),"replyTo":reply,"to":addresses(&parsed.headers,"To"),"cc":addresses(&parsed.headers,"Cc"),"mimeVersion":1,"subject":crate::headers::subject(&parsed.headers),"inReplyTo":parsed.headers.get_first_value("In-Reply-To").unwrap_or_default(),"headerVersion":crate::headers::VERSION}),
+        json!({"body":body,"html":html,"preview":preview,"attachments":attachments,"messageId":parsed.headers.get_first_value("Message-ID").unwrap_or_default(),"references":parsed.headers.get_first_value("References").unwrap_or_default(),"replyTo":reply,"to":addresses(&parsed.headers,"To"),"cc":addresses(&parsed.headers,"Cc"),"bcc":addresses(&parsed.headers,"Bcc"),"mimeVersion":1,"subject":crate::headers::subject(&parsed.headers),"inReplyTo":parsed.headers.get_first_value("In-Reply-To").unwrap_or_default(),"headerVersion":crate::headers::VERSION}),
     )
 }
 pub fn read(a: &Account, p: &str, m: &MessageRef) -> Res<Value> {
@@ -1548,6 +1548,17 @@ mod mime_tests {
 #[cfg(test)]
 mod conversation_tests {
     use super::*;
+    #[test]
+    fn recipient_headers_only_include_addresses_present_in_message() {
+        let raw = b"From: a@example.com\r\nTo: b@example.com, c@example.com\r\nCc: d@example.com\r\nBcc: e@example.com\r\nSubject: Test\r\n\r\nHello";
+        let content = parse_content(raw).unwrap();
+        assert_eq!(content["to"], json!(["b@example.com", "c@example.com"]));
+        assert_eq!(content["cc"], json!(["d@example.com"]));
+        assert_eq!(content["bcc"], json!(["e@example.com"]));
+        let no_bcc = parse_content(b"To: b@example.com\r\n\r\nHello").unwrap();
+        assert_eq!(no_bcc["bcc"], json!([]));
+    }
+
     #[test]
     fn repaired_headers_preserve_existing_body_and_flags() {
         let mut old = json!({"subject":"=?utf-8?Q?bad?=","preview":"cached","body":"keep","html":"<p>keep</p>","mimeVersion":1,"unread":true,"star":true});

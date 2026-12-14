@@ -19,7 +19,7 @@
   for(let i=0;i<100&&document.body.classList.contains('starting');i++)await wait(100);
   assert(!document.body.classList.contains('starting'),'Vault setup did not unlock mailbox');
   assert(document.title==='Mailane','Wrong title');
-  assert((await window.mailAPI.state()).prefs.group_conversations===false,'Fresh install must use Normal View');
+  assert((await window.mailAPI.state()).prefs.group_conversations===true,'Fresh install must use Conversation View');
   assert(!document.querySelector('#welcome').hidden,'First launch did not open onboarding');
   assert(document.querySelectorAll('.message').length===0,'Unexpected sample messages');
   const logo=document.querySelector('#rail img.logo');await logo.decode();assert(logo.naturalWidth>0,'Logo failed to decode');
@@ -60,6 +60,17 @@
   const left=document.querySelector('#workspace').getBoundingClientRect(),right=document.querySelector('#reader').getBoundingClientRect();
   assert(Math.abs(left.top-right.top)<1&&Math.abs(left.bottom-right.bottom)<1,'Panel alignment failed');
   assert(right.width>left.width,'Default reader should be wider than list');
+  stage='appearance defaults and saved settings';
+  const defaults=(await api.state()).prefs;
+  assert(defaults.interface_font_size===13&&defaults.reading_font_size===14&&defaults.compact&&!defaults.spacious,'Appearance defaults incorrect');
+  settings('Appearance');
+  for(const [label,value] of [['Interface Font Size','16'],['Reading Font Size','18'],['Message List Density','spacious']]){const field=document.querySelector(`select[aria-label="${label}"]`);assert(field,'Appearance control missing: '+label);field.value=value;field.dispatchEvent(new Event('change'));await preferenceTail;}
+  const savedAppearance=(await api.state()).prefs;
+  assert(savedAppearance.interface_font_size===16&&savedAppearance.reading_font_size===18&&!savedAppearance.compact&&savedAppearance.spacious,'Appearance preferences did not persist');
+  assert(getComputedStyle(document.querySelector('.message .sender')).fontSize==='16px','Interface font did not update');
+  click('#modal [aria-label="Reset Appearance"]');await preferenceTail;
+  const resetAppearance=(await api.state()).prefs;
+  assert(resetAppearance.interface_font_size===13&&resetAppearance.reading_font_size===14&&resetAppearance.compact&&!resetAppearance.spacious,'Appearance reset failed');$('modal').close();
   stage='mail filters';
   const filterLabels=()=>[...document.querySelectorAll('.mail-filter button')].map(b=>b.textContent).join(',');
   assert(filterLabels()==='All,Unread','Expected only All and Unread filters');
@@ -75,11 +86,11 @@
   arrow('ArrowDown',document.activeElement,true);assert(selected?.uid===rows[2].uid,'Held arrow did not advance');
   arrow('ArrowUp');assert(selected?.uid===rows[1].uid,'Up arrow did not open previous message');
   arrow('ArrowUp');arrow('ArrowUp');assert(selected?.uid===rows[0].uid,'Up arrow wrapped at first message');
-  const input=document.querySelector('.global-search input');input.focus();assert(getComputedStyle(input).outlineStyle==='none','Search input shows a second focus outline');const searchBox=getComputedStyle(input.closest('.global-search'));assert(searchBox.outlineStyle==='none'&&searchBox.borderTopWidth==='1px'&&searchBox.borderTopColor!==getComputedStyle($('workspace')).borderTopColor,'Search focus border incorrect');assert(!input.hasAttribute('title'),'Search tooltip remains');arrow('ArrowDown',input);assert(selected?.uid===rows[0].uid,'Arrow navigation stole search input keys');
+  const input=document.querySelector('.global-search input');input.focus();heading();assert(document.activeElement===input&&document.querySelector('#title-search input')===input,'Search focus lost during heading refresh');assert(getComputedStyle(input).outlineStyle==='none','Search input shows a second focus outline');const searchBox=getComputedStyle(input.closest('.global-search'));assert(searchBox.outlineStyle==='none'&&searchBox.borderTopWidth==='1px'&&searchBox.borderTopColor!==getComputedStyle($('workspace')).borderTopColor,'Search focus border incorrect');assert(!input.hasAttribute('title'),'Search tooltip remains');arrow('ArrowDown',input);assert(selected?.uid===rows[0].uid,'Arrow navigation stole search input keys');
   await setPref({reader_position:'bottom',list_height:null});await wait(50);
   const above=$('workspace').getBoundingClientRect(),below=$('reader').getBoundingClientRect(),side=$('sidebar').getBoundingClientRect();
   assert(Math.abs(above.left-below.left)<1&&Math.abs(above.width-below.width)<1&&above.bottom<below.top,'Bottom reading pane not aligned');
-  assert(Math.abs(side.width-190)<1&&Math.abs(side.height-(below.bottom-above.top))<1,'Bottom layout changed fixed sidebar');
+  assert(Math.abs(side.width-180)<1&&Math.abs(side.height-(below.bottom-above.top))<1,'Bottom layout changed fixed sidebar');
   assert(selected?.uid===rows[0].uid,'Switching reader position lost selection');
   const divider=document.querySelector('.resize-handle[data-target=workspace]');assert(divider.getAttribute('aria-orientation')==='horizontal','Wrong divider orientation');
   divider.focus();arrow('ArrowDown',divider);await wait(100);assert($('workspace').getBoundingClientRect().height>above.height,'Horizontal divider did not resize');
@@ -132,7 +143,7 @@
   }finally{if(priorSync===undefined)delete syncStates[syncKey];else syncStates[syncKey]=priorSync;if(priorSynced===undefined)delete folderStats.syncedAt;else folderStats.syncedAt=priorSynced;closeSyncDetails();updateSyncStatus();}
   assert(!document.querySelector('.resize-handle[data-target=sidebar]'),'Folder sidebar must not have a resize handle');
   const sideBefore=document.querySelector('#sidebar').getBoundingClientRect().width;
-  assert(Math.abs(sideBefore-190)<1,'Folder sidebar width must be fixed at 190 CSS pixels');
+  assert(Math.abs(sideBefore-180)<1,'Folder sidebar width must be fixed at 180 CSS pixels');
   const listHandle=document.querySelector('.resize-handle[data-target=workspace]');assert(listHandle,'Message list resize handle missing');
   listHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
   assert(Math.abs(document.querySelector('#sidebar').getBoundingClientRect().width-sideBefore)<1,'Resizing the list changed the sidebar');await setPref({list_width:null});
@@ -162,17 +173,17 @@
   stage='conversation grouping and reading';
   const originalRows=rows,originalStats=folderStats,originalTotal=total;
   try{
-   const first={...rows[0],messageId:'<reply@example.invalid>',references:'<root@example.invalid>',subject:'RE: سلام',body:'Latest reply\n> Earlier text',mimeVersion:1,headerVersion:2};
+   const first={...rows[0],messageId:'<reply@example.invalid>',references:'<root@example.invalid>',subject:'RE: سلام',to:['one@example.invalid','two@example.invalid','three@example.invalid'],cc:['copy@example.invalid'],body:'Latest reply\n> Earlier text',mimeVersion:1,headerVersion:2};
    const second={...rows[1],messageId:'<root@example.invalid>',subject:'سلام',body:'Original text',mimeVersion:1,headerVersion:2};
    const unrelated={...rows[2],messageId:'<unrelated@example.invalid>',subject:'سلام'};
    rows=[first,unrelated,second];total=rows.length;await setPref({group_conversations:true});
    assert(document.querySelectorAll('.thread-toggle').length===1,'Related messages were not grouped, or unrelated mail joined');
    assert(document.querySelectorAll('.message').length===2,'Conversation should initially be collapsed');assert(document.querySelector('.message-row > .thread-toggle + .message'),'Conversation control must be inline');
-   click('.thread-toggle');assert(document.querySelectorAll('.message').length===3,'Conversation expansion failed');
+   click('.thread-toggle');assert(document.querySelectorAll('.message').length===3,'Conversation expansion failed');assert(document.querySelector('.thread-child')?.dataset.key===id(first),'Reply not nested below actual parent');
    click('.thread-toggle');assert(document.querySelectorAll('.message').length===2,'Conversation collapse failed');
    click('.select-all');assert(bulkKeys.size===3,'Collapsed conversation selection omitted loaded replies');
    click('.bulk-more-trigger');click('.bulk-more-menu [aria-label="Deselect All"]');assert(bulkKeys.size===0&&document.querySelectorAll('.message').length===2,'Conversation deselection did not restore collapsed state');
-   await openMessage(first);await wait(50);assert(document.querySelectorAll('.conversation-card').length===2,'Conversation included unrelated mail or lost a reply');
+   await openMessage(first);assert(document.querySelector('.reader-body'),'Selecting a reply must open one message');const recipientDetails=document.querySelector('.reader-recipients .recipient-details');assert(recipientDetails&&!recipientDetails.open&&document.querySelector('.reader-recipients').textContent.includes('copy@example.invalid'),'Recipient details missing');recipientDetails.open=true;assert(recipientDetails.textContent.includes('three@example.invalid'),'Expanded recipient missing');click('.reader-tools button[aria-label="Open in Conversation"]');await wait(50);assert(document.querySelectorAll('.conversation-card').length===2,'Conversation included unrelated mail or lost a reply');
    assert(document.querySelector('.quoted-content')&&!document.querySelector('.quoted-content').open,'Quoted text was not folded');
    const closed=document.querySelector('.conversation-card-heading[aria-expanded="false"]');assert(closed,'Earlier reply should initially be collapsed');closed.click();assert(document.querySelectorAll('.conversation-card-heading[aria-expanded="true"]').length===2,'Earlier reply did not expand');
    assert(document.querySelector('.reader-tools [aria-label="Close Conversation"] path')?.getAttribute('d')===paths.conversation,'Conversation icon incorrect');

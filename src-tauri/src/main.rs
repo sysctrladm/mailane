@@ -90,6 +90,12 @@ struct Prefs {
     #[serde(default)]
     compact: bool,
     #[serde(default)]
+    spacious: bool,
+    #[serde(default = "default_interface_font")]
+    interface_font_size: u32,
+    #[serde(default = "default_reading_font")]
+    reading_font_size: u32,
+    #[serde(default)]
     list_width: Option<u32>,
     #[serde(default)]
     sidebar_width: Option<u32>,
@@ -144,6 +150,12 @@ fn sidebar_default() -> bool {
 fn default_sync_minutes() -> u64 {
     1
 }
+fn default_interface_font() -> u32 {
+    13
+}
+fn default_reading_font() -> u32 {
+    14
+}
 fn default_reader_position() -> String {
     "right".into()
 }
@@ -153,7 +165,7 @@ impl Default for Prefs {
             confirm_quit: true,
             cache_body_mib: 64,
             auto_mark_read: true,
-            group_conversations: false,
+            group_conversations: true,
             vault_timeout: vault_timeout(),
             vault_last_timeout: default_vault_interval(),
             vault_screen_lock: true,
@@ -165,7 +177,10 @@ impl Default for Prefs {
             list_height: None,
             sidebar: true,
             theme: "system".into(),
-            compact: false,
+            compact: true,
+            spacious: false,
+            interface_font_size: default_interface_font(),
+            reading_font_size: default_reading_font(),
             list_width: None,
             sidebar_width: None,
             shortcuts: HashMap::new(),
@@ -927,6 +942,22 @@ impl Store {
             }
             if let Some(b) = v["compact"].as_bool() {
                 prefs.compact = b;
+            }
+            if let Some(b) = v["spacious"].as_bool() {
+                prefs.spacious = b;
+            }
+            if prefs.compact {
+                prefs.spacious = false;
+            }
+            if let Some(n) = v["interface_font_size"].as_u64() {
+                if (12..=16).contains(&n) {
+                    prefs.interface_font_size = n as u32;
+                }
+            }
+            if let Some(n) = v["reading_font_size"].as_u64() {
+                if [12, 13, 14, 15, 16, 18, 20].contains(&n) {
+                    prefs.reading_font_size = n as u32;
+                }
             }
             if let Some(val) = v.get("list_width") {
                 prefs.list_width = val.as_u64().map(|x| x.clamp(120, 1200) as u32);
@@ -2099,6 +2130,9 @@ mod tests {
             serde_json::from_value(json!({"ai":false,"pane":true,"theme":"system"})).unwrap();
         assert!(p.sidebar);
         assert!(!p.group_conversations);
+        assert!(!p.compact);
+        assert_eq!(p.interface_font_size, 13);
+        assert_eq!(p.reading_font_size, 14);
     }
 
     #[test]
@@ -2172,6 +2206,22 @@ mod tests {
                 .request("prefs", json!({"vault_timeout":1}), false)
                 .is_err());
             assert_eq!(store.data.prefs.vault_timeout, 5);
+            store
+                .request(
+                    "prefs",
+                    json!({"interface_font_size":16,"reading_font_size":18,"compact":false,"spacious":true,"group_conversations":false}),
+                    false,
+                )
+                .unwrap();
+            store
+                .request(
+                    "prefs",
+                    json!({"interface_font_size":999,"reading_font_size":17}),
+                    false,
+                )
+                .unwrap();
+            assert_eq!(store.data.prefs.interface_font_size, 16);
+            assert_eq!(store.data.prefs.reading_font_size, 18);
             let generation = store.unlocked_generation().unwrap();
             store.lock_storage();
             assert!(store.require_generation(generation).is_err());
@@ -2205,6 +2255,11 @@ mod tests {
             assert!(!store.data.prefs.confirm_quit);
             assert_eq!(store.data.prefs.reader_position, "bottom");
             assert_eq!(store.data.prefs.list_height, Some(260));
+            assert_eq!(store.data.prefs.interface_font_size, 16);
+            assert_eq!(store.data.prefs.reading_font_size, 18);
+            assert!(store.data.prefs.spacious);
+            assert!(!store.data.prefs.compact);
+            assert!(!store.data.prefs.group_conversations);
             assert_eq!(store.data.prefs.vault_timeout, 5);
             assert_eq!(store.data.prefs.vault_last_timeout, 5);
             assert_eq!(store.vault.get("a").unwrap().as_str(), "mail-secret");
