@@ -34,6 +34,14 @@
       "../build/icon.png"
     ],
     "category": "Productivity",
+    "resources": {
+      "sounds/mailane-kalimba.wav": "mailane-kalimba.wav",
+      "sounds/mailane-mailane.wav": "mailane-mailane.wav",
+      "sounds/mailane-marimba.wav": "mailane-marimba.wav",
+      "sounds/mailane-message-pop.wav": "mailane-message-pop.wav",
+      "sounds/mailane-new-mail.wav": "mailane-new-mail.wav",
+      "sounds/mailane-soft-bell.wav": "mailane-soft-bell.wav"
+    },
     "macOS": {
       "minimumSystemVersion": "15.0",
       "signingIdentity": "-"

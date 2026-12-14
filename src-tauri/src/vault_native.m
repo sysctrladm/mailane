@@ -83,3 +83,13 @@ double mailane_idle_seconds(int *source) {
     return idle;
 }
 int mailane_shutdown_pending(void) { return atomic_load(&shutting_down); }
+
+// Direct user-requested preview of the macOS system alert. Not used for mail
+// delivery, which must respect Notification Center's permission and Focus policy.
+void mailane_preview_system_alert(void) {
+    if ([NSThread isMainThread]) {
+        NSBeep();
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), ^{ NSBeep(); });
+    }
+}

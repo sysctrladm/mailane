@@ -349,10 +349,10 @@
   const unsafeBox=document.querySelector('.mail-html-content > div');assert(unsafeBox&&!unsafeBox.style.position&&!unsafeBox.style.backgroundImage&&!unsafeBox.style.width&&!unsafeBox.hasAttribute('onclick'),'Unsafe HTML style survived');
   assert(document.querySelector('.reader-person .meta')?.textContent==='notice@example.invalid','Original sender presentation not restored');
   assert(!document.querySelector('.reader-body .reply-buttons'),'Duplicate reader actions');
-  assert(await setPref({notification_tone:'Ping'}),'Unable to save usability preferences');
+  assert(await setPref({notification_tone:'marimba'}),'Unable to save usability preferences');
   assert(document.querySelector('.reader-tools [aria-label="Reply"]').classList.contains('icon-only'),'Icon toolbar not restored');
-  assert((await api.state()).prefs.notification_tone==='Ping','Notification tone not persisted');
-  assert(await setPref({notification_tone:'Glass'}),'Unable to restore preferences');
+  assert((await api.state()).prefs.notification_tone==='marimba','Notification tone not persisted');
+  assert(await setPref({notification_tone:'default'}),'Unable to restore preferences');
   selected=originalReaderMessage;reader();
   const contextRow=document.querySelector('#messages .message');contextRow.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:120,clientY:120}));
   assert(document.querySelector('.message-context-menu [aria-label="Copy Sender Address"]'),'Message context menu missing');
@@ -362,7 +362,8 @@
   $('messages').focus({preventScroll:true});assert(document.activeElement===$('messages')&&getComputedStyle($('messages')).outlineStyle==='none','Message list focus outline remains');
   settings('Notifications');assert(document.querySelector('.notification-sound-controls select')&&document.querySelector('.notification-play'),'Notification preview controls missing');
   const soundPlay=document.querySelector('.notification-play');assert(soundPlay.querySelector('path')?.getAttribute('d')==='M8 5l12 7-12 7z','Sound preview icon invalid');soundPlay.click();assert(soundPlay.disabled,'Sound preview did not start');for(let i=0;i<50&&soundPlay.disabled;i++)await wait(50);assert(!soundPlay.disabled,'Sound preview did not finish');
-  assert(await api.previewSound('Ping'),'Allowed sound preview request failed');
+  const toneSelect=document.querySelector('.notification-sound-controls select');assert(toneSelect.value==='default'&&toneSelect.options.length===7,'Sound options/default incorrect');
+  for(const option of toneSelect.options)assert(await api.previewSound(option.value),'Allowed sound preview request failed: '+option.value);
   let rejectedSound=false;try{await api.previewSound('../../invalid');}catch{rejectedSound=true;}assert(rejectedSound,'Invalid sound preview accepted');$('modal').close();
   const tag=rows.find(m=>!m.star),beforeTodo=window.demoMessages.filter(m=>m.star).length;
   await mutate(tag,'star');assert(Number(document.querySelector('#sidebar [data-todo-counter] .folder-count')?.textContent)===beforeTodo+1,'Todo count did not increase');

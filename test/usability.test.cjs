@@ -19,17 +19,24 @@ test('today uses local time and original sender presentation is restored',()=>{
  assert.match(ui,/meta.append\(directional\('bdi','',m.from\),node\('div','meta',m.address\)\)/);
  assert.match(css,/#messages:focus,#messages:focus-visible\{outline:none;box-shadow:none\}/);
 });
-test('release test hold is explicit and notification choices are bounded',()=>{
+test('release hold guard is retained and notification choices are bounded',()=>{
  const rust=fs.readFileSync('src-tauri/src/main.rs','utf8'),sync=fs.readFileSync('src-tauri/src/sync.rs','utf8');
  assert.match(rust,/NOTIFICATION_TONES\.contains\(&tone\)/);
- assert.match(sync,/if p.notification_sound \{\s*let tone = p.notification_tone.as_str\(\);\s*n = n.sound\(if crate::NOTIFICATION_TONES.contains\(&tone\)/);
- // Release hold itself may be removed only after the user approves the test.
+ assert.match(sync,/if p.notification_sound && index == 0 \{\s*n = n.sound\(notification_file\(&p.notification_tone\).unwrap_or\("default"\)\)/);
+ // Keep the release hold mechanism available for future test builds.
  assert.match(fs.readFileSync('.github/workflows/macos.yml','utf8'),/if \[\[ -f build\/RELEASE-HOLD \]\]; then echo "release_ready=false"/);
 });
 
-test('sound preview only accepts fixed system sounds and is isolated from preference writes',()=>{
+test('sound preview is bounded to fixed bundled sounds and native alert',()=>{
  const rust=fs.readFileSync('src-tauri/src/main.rs','utf8'),sync=fs.readFileSync('src-tauri/src/sync.rs','utf8'),bridge=fs.readFileSync('app/bridge.js','utf8');
  assert.match(rust,/if op == "previewSound" \{[\s\S]*?NOTIFICATION_TONES.contains\(&tone\)/);
  assert.match(sync,/Command::new\("\/usr\/bin\/afplay"\)\s*\.arg\(path\)/);
+ assert.match(sync,/resource_dir\(\).map_err\(err\)\?\.join\(file\)/);
+ assert.match(sync,/mailane_preview_system_alert\(\)/);
+ assert.match(sync,/PREVIEW_SOUND\s*\.try_lock\(\)/);
+ assert.match(sync,/child.kill\(\)/);
+ assert.match(rust,/deserialize_with = "deserialize_notification_tone"/);
+ assert.match(rust,/fn default_notification_tone\(\) -> String \{\s*"default".into\(\)/);
+ assert.match(fs.readFileSync('src-tauri/src/vault_native.m','utf8'),/void mailane_preview_system_alert\(void\)[\s\S]*?NSBeep\(\)/);
  assert.match(bridge,/previewSound: tone => call\('previewSound', \{tone\}\)/);
 });

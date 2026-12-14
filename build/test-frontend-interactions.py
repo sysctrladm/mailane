@@ -56,6 +56,12 @@ with sync_playwright() as p:
  page.evaluate("settings('Notifications')")
  assert page.locator('.notification-sound-controls select').count()==1 and page.locator('.notification-play').count()==1
  assert page.evaluate("""()=>{const p=document.querySelector('.notification-play path');return p.getAttribute('d')==='M8 5l12 7-12 7z'&&p.getTotalLength()>0}""")
+ assert page.locator('.notification-sound-controls select').input_value()=='default'
+ assert page.locator('.notification-sound-controls option').all_text_contents()==['System Default','Mailane','Soft Bell','Marimba','New Mail','Message Pop','Kalimba']
+ page.locator('.notification-sound-controls select').select_option('kalimba')
+ page.wait_for_function("prefs.notification_tone==='kalimba'")
+ page.locator('.notification-sound-controls select').select_option('default')
+ page.wait_for_function("prefs.notification_tone==='default'")
  assert page.evaluate("""()=>{const c=document.querySelector('.notification-sound-controls'),b=c.querySelector('.notification-play'),s=c.querySelector('select');return Math.abs(b.getBoundingClientRect().left-s.getBoundingClientRect().right)<2&&getComputedStyle(b).borderLeftWidth==='1px'}""")
  page.evaluate("document.querySelector('#modal').close()")
  page.locator('.message').first.click()

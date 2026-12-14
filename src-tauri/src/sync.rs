@@ -102,36 +102,67 @@ pub fn summaries(store: &Store) -> Value {
     }
     Value::Object(out)
 }
-// Named previews use fixed system files, never a user-supplied path or shell.
-// The system-default notification tone is selected by macOS, so preview it
-// through the same notification API used for real mail.
-pub fn preview_sound(app: &tauri::AppHandle, tone: &str) -> Res<()> {
-    let path = match tone {
-        "Glass" => "/System/Library/Sounds/Glass.aiff",
-        "Ping" => "/System/Library/Sounds/Ping.aiff",
-        "Pop" => "/System/Library/Sounds/Pop.aiff",
-        "Purr" => "/System/Library/Sounds/Purr.aiff",
-        "Tink" => "/System/Library/Sounds/Tink.aiff",
-        "default" => {
-            return app
-                .notification()
-                .builder()
-                .title("Mailane")
-                .body("Notification sound preview")
-                .sound("default")
-                .show()
-                .map_err(err);
+// The same fixed resource names are used for previews and native delivery.
+// No caller-supplied path, shell, or external audio resource is accepted.
+fn notification_file(tone: &str) -> Option<&'static str> {
+    match tone {
+        "mailane" => Some("mailane-mailane.wav"),
+        "soft-bell" => Some("mailane-soft-bell.wav"),
+        "marimba" => Some("mailane-marimba.wav"),
+        "new-mail" => Some("mailane-new-mail.wav"),
+        "message-pop" => Some("mailane-message-pop.wav"),
+        "kalimba" => Some("mailane-kalimba.wav"),
+        _ => None,
+    }
+}
+extern "C" {
+    fn mailane_preview_system_alert();
+}
+static PREVIEW_SOUND: Mutex<()> = Mutex::new(());
+
+pub fn preview_sound(app: &tauri::AppHandle, tone: &str, smoke: bool) -> Res<()> {
+    if !crate::NOTIFICATION_TONES.contains(&tone) {
+        return Err("Unknown notification sound".into());
+    }
+    let _playing = PREVIEW_SOUND
+        .try_lock()
+        .map_err(|_| "A sound preview is already playing".to_string())?;
+    if tone == "default" {
+        if !smoke {
+            // macOS exposes its user-selected alert for direct playback, not
+            // an exact direct preview of the Notification Center default.
+            unsafe { mailane_preview_system_alert() };
+            std::thread::sleep(Duration::from_secs(1));
         }
-        _ => return Err("Unknown notification sound".into()),
-    };
-    let status = std::process::Command::new("/usr/bin/afplay")
+        return Ok(());
+    }
+    let file = notification_file(tone).ok_or("Unknown notification sound")?;
+    let path = app.path().resource_dir().map_err(err)?.join(file);
+    if !path.is_file() {
+        return Err("Notification sound resource is missing".into());
+    }
+    // Native smoke tests validate the packaged resource without audible output.
+    if smoke {
+        return Ok(());
+    }
+    let mut child = std::process::Command::new("/usr/bin/afplay")
         .arg(path)
-        .status()
+        .spawn()
         .map_err(err)?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("Unable to play notification sound".into())
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) => return Err("Unable to play notification sound".into()),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Notification sound playback failed or timed out".into());
+            }
+        }
     }
 }
 pub fn badge(app: &tauri::AppHandle) {
@@ -175,7 +206,7 @@ fn notify(app: &tauri::AppHandle, a: &Account, p: &Prefs, arrived: &[u64], fresh
     } else {
         arrived.iter().map(|&u| vec![u]).collect()
     };
-    for group in groups {
+    for (index, group) in groups.into_iter().enumerate() {
         let one = group.len() == 1;
         let m = if one {
             fresh["rows"]
@@ -209,13 +240,10 @@ fn notify(app: &tauri::AppHandle, a: &Account, p: &Prefs, arrived: &[u64], fresh
                 .extra("uid", group[0])
                 .extra("uidValidity", fresh["uidValidity"].clone());
         }
-        if p.notification_sound {
-            let tone = p.notification_tone.as_str();
-            n = n.sound(if crate::NOTIFICATION_TONES.contains(&tone) {
-                tone
-            } else {
-                "Glass"
-            });
+        // Only Notification Center delivers incoming-mail audio, so its
+        // permissions and Focus policy remain authoritative. One sound per burst.
+        if p.notification_sound && index == 0 {
+            n = n.sound(notification_file(&p.notification_tone).unwrap_or("default"));
         }
         let result = n.show();
         app.state::<Backend>().diagnostics.record(

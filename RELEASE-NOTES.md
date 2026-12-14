@@ -6,7 +6,7 @@ Mailane is a lightweight, privacy-conscious email client for macOS, built with R
 
 - Refined conversation rows with dashed guides, centered junction dots, visible subjects, symmetrical row selection and distinct read/unread text.
 - Sender Display preference: Resolved Name uses the original message display name when available; Email Address displays the sender address. Both fall back safely if a header is missing.
-- Selectable notification sounds with an integrated preview button; Todo count for synchronized folders.
+- System Default notification sound and six original bundled chimes with an integrated preview button; Todo count for synchronized folders.
 - Safe HTML table formatting, compact reader, right-click message actions, attachment indicators and improved navigation focus.
 
 

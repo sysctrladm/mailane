@@ -255,6 +255,10 @@ jobs:
             rm -f "$SLICE"
           done
           codesign --verify --deep --strict "$APP"
+          # Verify all packaged chimes before creating the DMG.
+          for SOUND in src-tauri/sounds/*.wav; do
+            cmp "$SOUND" "$APP/Contents/Resources/${SOUND##*/}"
+          done
           # Ensure there is no Electron or Chromium framework in the bundle.
           test -z "$(find "$APP" \( -iname '*electron*' -o -iname '*chromium*' \) -print -quit)"
           VERSION=$(node -p 'require("./package.json").version')

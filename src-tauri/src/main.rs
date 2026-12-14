@@ -119,7 +119,10 @@ struct Prefs {
     notifications: bool,
     #[serde(default = "sidebar_default")]
     notification_sound: bool,
-    #[serde(default = "default_notification_tone")]
+    #[serde(
+        default = "default_notification_tone",
+        deserialize_with = "deserialize_notification_tone"
+    )]
     notification_tone: String,
     #[serde(default = "sidebar_default")]
     dock_badge: bool,
@@ -132,9 +135,27 @@ struct Prefs {
     #[serde(default)]
     hidden_folders: HashMap<String, Vec<String>>,
 }
-const NOTIFICATION_TONES: [&str; 6] = ["default", "Glass", "Ping", "Pop", "Purr", "Tink"];
+const NOTIFICATION_TONES: [&str; 7] = [
+    "default",
+    "mailane",
+    "soft-bell",
+    "marimba",
+    "new-mail",
+    "message-pop",
+    "kalimba",
+];
 fn default_notification_tone() -> String {
-    "Glass".into()
+    "default".into()
+}
+fn deserialize_notification_tone<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let tone = String::deserialize(deserializer)?;
+    if NOTIFICATION_TONES.contains(&tone.as_str()) {
+        Ok(tone)
+    } else {
+        Ok(default_notification_tone())
+    }
 }
 fn legacy_storage() -> String {
     "vault".into()
@@ -1248,10 +1269,7 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
             if !NOTIFICATION_TONES.contains(&tone) {
                 return Err("Unknown notification sound".into());
             }
-            if backend.smoke {
-                return Ok(json!(true));
-            }
-            sync::preview_sound(&app, tone)?;
+            sync::preview_sound(&app, tone, backend.smoke)?;
             return Ok(json!(true));
         }
         if matches!(op.as_str(),"draftSave"|"draftList"|"draftGet"|"draftDelete"){
@@ -2192,7 +2210,23 @@ mod tests {
         assert!(!p.sender_email_only);
         assert!(!Prefs::default().show_sender_avatars);
         assert!(!Prefs::default().show_message_preview);
-        assert_eq!(p.notification_tone, "Glass");
+        assert_eq!(p.notification_tone, "default");
+    }
+
+    #[test]
+    fn notification_tones_migrate_and_preserve_valid_choices() {
+        for tone in ["Glass", "Ping", "Pop", "Purr", "Tink", "invalid"] {
+            let mut value = serde_json::to_value(Prefs::default()).unwrap();
+            value["notification_tone"] = json!(tone);
+            let prefs: Prefs = serde_json::from_value(value).unwrap();
+            assert_eq!(prefs.notification_tone, "default");
+        }
+        for tone in NOTIFICATION_TONES {
+            let mut value = serde_json::to_value(Prefs::default()).unwrap();
+            value["notification_tone"] = json!(tone);
+            let prefs: Prefs = serde_json::from_value(value).unwrap();
+            assert_eq!(prefs.notification_tone, tone);
+        }
     }
 
     #[test]
@@ -2306,11 +2340,11 @@ mod tests {
                 .unwrap();
             assert!(store.data.prefs.sender_email_only);
             store
-                .request("prefs", json!({"notification_tone":"Ping"}), false)
+                .request("prefs", json!({"notification_tone":"marimba"}), false)
                 .unwrap();
             let invalid_tone = json!({"notification_tone":"../../invalid"});
             store.request("prefs", invalid_tone, false).unwrap();
-            assert_eq!(store.data.prefs.notification_tone, "Ping");
+            assert_eq!(store.data.prefs.notification_tone, "marimba");
             let generation = store.unlocked_generation().unwrap();
             store.lock_storage();
             assert!(store.require_generation(generation).is_err());
@@ -2350,7 +2384,7 @@ mod tests {
             assert!(store.data.prefs.show_sender_avatars);
             assert!(store.data.prefs.show_message_preview);
             assert!(store.data.prefs.sender_email_only);
-            assert_eq!(store.data.prefs.notification_tone, "Ping");
+            assert_eq!(store.data.prefs.notification_tone, "marimba");
             assert!(!store.data.prefs.compact);
             assert!(!store.data.prefs.group_conversations);
             assert_eq!(store.data.prefs.vault_timeout, 5);
