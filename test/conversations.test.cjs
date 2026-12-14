@@ -23,3 +23,20 @@ test('duplicate message IDs are resolved only when a stored parent is unambiguou
  const a=msg(1,{messageId:'<a@x>'}),copy={...a,folder:'Sent'},b=msg(2,{messageId:'<b@x>',inReplyTo:'<a@x>'});const parents=require('../app/conversations.js').conversationHierarchy([a,copy,b]);assert.equal(parents.get(JSON.stringify(['a','INBOX','1',2])),JSON.stringify(['a','INBOX','1',1]));
  const other={...b,folder:'Archive'};assert.equal(require('../app/conversations.js').conversationHierarchy([a,copy,other]).size,0);
 });
+
+test('reply guides continue through nested rows only when a sibling follows',()=>{
+ const {conversationGuides}=require('../app/conversations.js');const guide=depths=>conversationGuides(depths.map(depth=>({depth})));
+ const actual=guide([0,1,2,1]);assert.deepEqual(actual.map(x=>[x.guideAncestors,x.guideContinues,x.guideChildren,x.guideLast]),[[[],false,true,false],[[],true,true,false],[[0],false,false,false],[[],false,false,true]]);
+ assert.deepEqual(guide([0,1,2,2,1,2]).map(x=>x.guideAncestors),[[],[],[0],[0],[],[]]);
+});
+test('guides terminate at collapsed groups, disconnected roots and capped visual depth',()=>{
+ const {conversationGuides}=require('../app/conversations.js');const guide=depths=>conversationGuides(depths.map(depth=>({depth})));
+ assert.deepEqual(guide([0]),[{guideAncestors:[],guideContinues:false,guideChildren:false,guideLast:true}]);
+ const forest=guide([0,1,0,1]);assert.equal(forest[1].guideContinues,false);assert.equal(forest[2].guideChildren,true);
+ const deep=guide([0,1,2,3,4,5,6]);assert.equal(deep[3].guideChildren,true);assert.equal(deep[4].guideChildren,false);assert.equal(deep[5].guideContinues,true);assert.equal(deep.at(-1).guideContinues,false);assert.ok(deep.every(r=>r.guideAncestors.every(n=>n>=0&&n<4)));
+});
+test('repeated reply subjects are hidden only when an actual visible parent and nonblank preview exist',()=>{
+ const {sameReplySubject}=require('../app/conversations.js');assert.equal(sameReplySubject('سلام','RE: Re: سلام'),true);assert.equal(sameReplySubject('Status','Re: New status'),false);assert.equal(sameReplySubject('Status','FW: Status'),false);assert.equal(sameReplySubject('',''),false);
+ const root=msg(1,{messageId:'<root@x>',subject:'Status'}),reply=msg(2,{messageId:'<reply@x>',inReplyTo:'<root@x>',subject:'RE: Status',preview:'Update'}),changed=msg(3,{inReplyTo:'<root@x>',subject:'Other',preview:'Update'}),blank=msg(4,{inReplyTo:'<root@x>',subject:'RE: Status',preview:' '});const all=[root,reply,changed,blank];
+ assert.deepEqual(conversationRows(all,true,new Set(),true).map(x=>x.repeatSubject),[false,true,false,false]);assert.equal(conversationRows(all,true,new Set(),true,[reply])[0].repeatSubject,false);assert.equal(conversationRows(all,true,new Set())[0].repeatSubject,false);
+});

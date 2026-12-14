@@ -339,7 +339,7 @@ input[type="password"]{font-family:-apple-system,BlinkMacSystemFont,system-ui,sa
 .settings-section{--section-gap:12px}.settings-section>h3:not(:first-child){margin-top:16px}.settings-section>.shortcut-list{padding-top:var(--section-gap)}.settings-section>.setting+input,.settings-section>.setting+select,.settings-section>.setting+.field,.settings-section>hr+input,.settings-section>hr+.field{margin-top:var(--section-gap)}
 .message-row{display:flex;align-items:stretch;position:relative;min-width:0;background:var(--card);border-bottom:1px solid var(--line)}
 .message-row .message{flex:1;min-width:0;width:auto;border-bottom:0;padding-inline-start:4px;box-shadow:none}.message-row .message.selected{box-shadow:none}.message-row:has(.message.selected){background:var(--selected);box-shadow:none}
-.message-row .thread-toggle,.message-row .thread-gutter{flex:0 0 24px;width:24px;align-self:stretch}.message-row .thread-toggle{border:0;border-radius:0;padding:0;min-height:0;color:var(--soft);background:transparent;display:grid;place-items:center}.message-row .thread-toggle:hover{background:var(--hover)}.message-row .thread-toggle svg{width:14px;height:14px}.message-row.thread-child .thread-gutter{border-inline-end:1px solid var(--line);margin-inline-end:5px}.message-row.thread-child .message{padding-inline-start:12px}.message-row .message-leading{margin-inline-start:0}
+.message-row .thread-toggle,.message-row .thread-gutter{flex:0 0 24px;width:24px;align-self:stretch}.message-row .thread-toggle{border:0;border-radius:0;padding:0;min-height:0;color:var(--soft);background:transparent;display:grid;place-items:center}.message-row .thread-toggle:hover{background:var(--hover)}.message-row .thread-toggle svg{width:14px;height:14px}.message-row .message-leading{margin-inline-start:0}
 .subject-line{display:flex;align-items:center;gap:6px;min-width:0}.subject-line .subject{flex:1;min-width:0}.thread-count{flex:none;font-size:10px;color:var(--soft);background:var(--hover);border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-variant-numeric:tabular-nums}
 
 /* v0.5.4: restrained focus and selection; align native toolbar groups. */
@@ -495,10 +495,33 @@ body.vault-resume-check > :not(#vault-gate){visibility:hidden!important}
 .message{min-height:52px;padding-block:9px;line-height:1.3;align-items:center}
 .compact .message{min-height:44px;padding-block:5px}.compact .subject{margin-top:1px}
 .spacious .message{min-height:64px;padding-block:15px}.spacious .preview{display:block}
-/* Compact is two lines; other densities can show the third preview line. */
-.message-row.thread-child{padding-inline-start:calc((var(--thread-depth,1) - 1)*10px)}
-.message-row.thread-child .thread-gutter{border-inline-end:1px dotted var(--muted);margin-inline-end:5px;position:relative}
-.message-row.thread-child .thread-gutter::after{content:'';position:absolute;inset-inline-end:-5px;top:50%;width:5px;border-top:1px dotted var(--muted)}
+/* Conversation tree: subtle solid branches, hollow reply junctions, no false
+   continuation after the last sibling. Guides are outside the message button. */
+:root{--thread-guide-color:#d1d1d6}
+html[data-theme=dark]{--thread-guide-color:#45454a}
+.message-row.thread-group{border-bottom-color:transparent;--thread-step:12px;--thread-junction:50%}
+.message-row.thread-group.thread-end{border-bottom-color:var(--line)}
+.message-row.thread-group:has(.message.selected){background:var(--card)}
+.message-row.thread-group .message{border-radius:6px;margin:2px 4px 2px 0;padding-inline-start:4px}
+.message-row.thread-group .message.selected,.message-row.thread-group .message.selected:hover{background:var(--selected)}
+.message-row.thread-group .message-leading{width:28px;height:28px;align-self:center}
+.message-row.thread-group .message-leading .avatar{width:28px;height:28px;font-size:11px;background:var(--hover);color:var(--soft);font-weight:600}
+.message-row.thread-group .message-check{width:17px;height:17px}
+.message-row.thread-child{padding-inline-start:calc((var(--thread-depth,1) - 1)*var(--thread-step))}
+.message-row.thread-child .message{padding-inline-start:12px}
+.message-row.thread-group .thread-count{border:0;border-radius:999px;padding:1px 6px;color:var(--soft);background:var(--hover)}
+.thread-guide{position:absolute;inset-block:0;inset-inline-start:calc(12px + var(--guide-level)*var(--thread-step));width:1px;pointer-events:none;z-index:1;color:var(--thread-guide-color)}
+.thread-guide.through{background:currentColor}
+.thread-guide.incoming::before{content:'';position:absolute;inset-inline-start:0;inset-block-start:0;inset-block-end:50%;width:1px;background:currentColor}
+.thread-guide.incoming.continues::before{inset-block-end:0}
+.thread-guide.incoming::after{content:'';position:absolute;inset-inline-start:-2.5px;inset-block-start:calc(var(--thread-junction) - 3px);width:6px;height:6px;border:1px solid currentColor;border-radius:50%;background:var(--card);box-sizing:border-box}
+.thread-arm{position:absolute;inset-inline-start:0;inset-block-start:var(--thread-junction);width:12px;height:1px;background:currentColor}
+.thread-guide.outgoing{inset-block-start:var(--thread-junction);background:currentColor}
+.thread-guide.outgoing.from-toggle{inset-block-start:calc(var(--thread-junction) + 8px)}
+/* Keep changed subjects visible; a repeated subject can use its preview line. */
+.message-row.thread-repeat-subject .subject-line{display:none}
+.message-row.thread-repeat-subject .preview{display:block;margin-top:2px;line-height:1.3}
+
 .reader-person{align-items:flex-start;font-size:var(--ui-font)}.reader-person .meta,.reader-recipients{font-size:calc(var(--ui-font) - 1px)}
 .reader-date{font-size:calc(var(--ui-font) - 2px)}
 .reader-recipients{display:grid;gap:4px;margin:10px 0;line-height:1.45;min-width:0}

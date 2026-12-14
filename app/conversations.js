@@ -39,11 +39,21 @@ function conversationHierarchy(group){
  const done=new Set();for(const key of keys.keys()){if(done.has(key))continue;const path=new Set();let k=key;while(k&& !done.has(k)&&!path.has(k)){path.add(k);k=parent.get(k);}if(k&&path.has(k))parent.delete(k);for(const x of path)done.add(x);}
  return parent;
 }
+// Visual depth is capped only for drawing; original parent relationships remain intact.
+// Each guide spans a row only while a later visible sibling needs that branch.
+function conversationGuides(rows){
+ const depths=rows.map(r=>Math.min(4,r.depth)),continues=Array(rows.length).fill(false),next=[];
+ for(let i=rows.length-1;i>=0;i--){const d=depths[i];while(next.length&&depths[next.at(-1)]>d)next.pop();continues[i]=d>0&&next.length>0&&depths[next.at(-1)]===d;next.push(i);}
+ const active=[];
+ return depths.map((d,i)=>{active.length=d;const ancestors=active.slice(1).flatMap((on,j)=>on?[j]:[]);active[d]=continues[i];return {guideAncestors:ancestors,guideContinues:continues[i],guideChildren:depths[i+1]>d,guideLast:i===depths.length-1};});
+}
+function sameReplySubject(a,b){const normalize=value=>String(value||'').replace(/^(?:\s*re\s*:\s*)+/i,'').trim().toLowerCase();return !!normalize(a)&&normalize(a)===normalize(b);}
 function conversationRows(messages,enabled,expanded,forceExpanded=false,visible=messages){
  if(!enabled)return visible.map(m=>({m,count:1,first:true,key:conversationKey(m),depth:0}));
  const match=new Set(visible.map(conversationKey));
  return groupMessages(messages).flatMap(group=>{
   const shown=group.filter(m=>match.has(conversationKey(m)));if(!shown.length)return [];
+  const shownByKey=new Map(shown.map(m=>[conversationKey(m),m]));
   const key=threadKey(group),closed=!forceExpanded&&!expanded.has(key),parents=conversationHierarchy(group),children=new Map(),roots=[];
   // Filtered ancestors are not displayed, but nearest visible parents still link replies.
   const nearest=new Map();function visibleParent(k){const path=[];while(k&&!match.has(k)&&!nearest.has(k)){path.push(k);k=parents.get(k);}const found=k&&(match.has(k)?k:nearest.get(k));for(const x of path)nearest.set(x,found);return found;}
@@ -51,7 +61,8 @@ function conversationRows(messages,enabled,expanded,forceExpanded=false,visible=
   const compare=(a,b)=>(Date.parse(a.date)||0)-(Date.parse(b.date)||0)||conversationKey(a).localeCompare(conversationKey(b));
   roots.sort(compare);for(const list of children.values())list.sort(compare);
   const ordered=[],stack=roots.slice().reverse().map(m=>({m,depth:0}));while(stack.length){const entry=stack.pop();ordered.push(entry);const kids=children.get(conversationKey(entry.m))||[];for(let i=kids.length-1;i>=0;i--)stack.push({m:kids[i],depth:entry.depth+1});}
-  return (closed?ordered.slice(0,1):ordered).map((entry,i)=>({...entry,count:group.length,first:i===0,key,closed,visibleCount:shown.length}));
+  const display=closed?ordered.slice(0,1):ordered,decorations=conversationGuides(display);
+  return display.map((entry,i)=>{const p=visibleParent(parents.get(conversationKey(entry.m))),parentMessage=p&&shownByKey.get(p);return {...entry,...decorations[i],repeatSubject:!!(parentMessage&&sameReplySubject(parentMessage.subject,entry.m.subject)&&String(entry.m.preview||'').trim()),count:group.length,first:i===0,key,closed,visibleCount:shown.length};});
  });
 }
 // Fold only conventional quote blocks/explicit original-message separators, never
@@ -61,4 +72,4 @@ function splitPlainQuotes(value){
  for(const line of lines){if(/^\s*-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}\s*$/i.test(line))original=true;const quoted=original||/^\s*>/.test(line);const last=parts.at(-1);if(last&&last.quoted===quoted)last.lines.push(line);else parts.push({quoted,lines:[line]});}
  return parts.map(({quoted,lines})=>({quoted,text:lines.join('\n')}));
 }
-if(typeof module!=='undefined')module.exports={headerIds,conversationIds,groupMessages,relatedMessages,conversationHierarchy,conversationRows,threadKey,splitPlainQuotes};
+if(typeof module!=='undefined')module.exports={headerIds,conversationIds,groupMessages,relatedMessages,conversationHierarchy,conversationRows,conversationGuides,sameReplySubject,threadKey,splitPlainQuotes};
