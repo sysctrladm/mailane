@@ -27,7 +27,15 @@ with sync_playwright() as p:
  page.add_script_tag(content=(root/'demo.js').read_text())
  page.evaluate('''async()=>{window.__mailaneSmoke=true;vaultState.unlocked=true;accounts=[{id:'demo',label:'Demo',email:'demo@example.invalid'}];await switchAccount('demo');}''')
  assert page.locator('.message').count()==8
+ # Exercise computed styles on real read/unread rows, not just class names.
+ for theme in ['light','dark']:
+  page.evaluate('(p)=>setPref(p)',{'theme':theme})
+  status=page.evaluate("""()=>{const inspect=e=>({sender:getComputedStyle(e.querySelector('.sender')).fontWeight,subject:getComputedStyle(e.querySelector('.subject')).fontWeight,dot:!!e.querySelector('.dot')});return {read:inspect(document.querySelector('.message:not(.unread)')),unread:inspect(document.querySelector('.message.unread'))};}""")
+  assert status['read']=={'sender':'400','subject':'400','dot':False},status
+  assert status['unread']=={'sender':'700','subject':'600','dot':True},status
+ page.evaluate("setPref({theme:'light'})")
  page.locator('.message').first.click();page.wait_for_selector('.reader-body')
+ assert page.evaluate("""()=>{const e=document.querySelector('.message.selected');return e&&!e.classList.contains('unread')&&!e.querySelector('.dot')&&getComputedStyle(e.querySelector('.sender')).fontWeight==='400'&&getComputedStyle(e.querySelector('.subject')).fontWeight==='400';}""")
  result=page.evaluate('''()=>{selected={...selected,from:'notice@example.invalid',address:'notice@example.invalid',html:'<table width="100%" cellpadding="2" cellspacing="0" style="border-collapse:collapse"><tr><td bgcolor="#00aa55" colspan="2" style="padding:3px;line-height:1.2;border:1px solid #aaa">Report</td></tr><tr><td width="40%">Start time</td><td>10:00 AM</td></tr></table><div style="position:fixed;background-image:url(https://example.invalid/track);width:999999px" onclick="throw 1">Safe</div><img src="https://example.invalid/track.png">'};reader();const t=document.querySelector('.mail-html-content table'),c=t.querySelector('td'),b=document.querySelector('.mail-html-content > div');return {width:t.getBoundingClientRect().width,body:document.querySelector('.mail-html-content').getBoundingClientRect().width,padding:getComputedStyle(c).paddingTop,border:c.style.borderTopStyle,unsafe:b.getAttribute('style'),dup:!!document.querySelector('.reader-person .meta'),img:!!document.querySelector('.rich-mail img'),reply:!!document.querySelector('.reader-body .reply-buttons')};}''')
  print('HTML report:',result);assert abs(result['width']-result['body'])<3 and result['padding']=='3px' and result['border']=='solid' and not result['unsafe'] and result['dup'] and not result['img'] and not result['reply'];assert not requests
  page.locator('.message').nth(2).click(button='right');page.wait_for_selector('.message-context-menu');assert page.locator('.message-context-menu [aria-label="Copy Sender Address"]').count()==1

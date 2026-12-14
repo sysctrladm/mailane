@@ -82,6 +82,11 @@
   const filterLabels=()=>[...document.querySelectorAll('.mail-filter button')].map(b=>b.textContent).join(',');
   assert(filterLabels()==='All,Unread','Expected only All and Unread filters');
   const allCount=rows.length,unreadCount=rows.filter(m=>m.unread).length;
+  const readRow=document.querySelector('#messages .message:not(.unread)'),unreadRow=document.querySelector('#messages .message.unread');
+  assert(readRow&&unreadRow,'Read/unread style fixtures missing');
+  const readStyleWeight=(row,selector)=>Number(getComputedStyle(row.querySelector(selector)).fontWeight);
+  assert(readStyleWeight(readRow,'.sender')===400&&readStyleWeight(readRow,'.subject')===400&&!readRow.querySelector('.dot'),'Read row style incorrect');
+  assert(readStyleWeight(unreadRow,'.sender')===700&&readStyleWeight(unreadRow,'.subject')===600&&unreadRow.querySelector('.dot'),'Unread row style incorrect');
   click('.mail-filter [aria-label="Unread"]');assert(document.querySelectorAll('.message').length===unreadCount,'Unread filter returned incorrect messages');
   click('.mail-filter [aria-label="All"]');assert(document.querySelectorAll('.message').length===allCount,'All filter did not restore loaded messages');
   assert(!document.querySelector('.mail-filter button[title]'),'Redundant filter tooltip remains');

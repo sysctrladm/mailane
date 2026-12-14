@@ -533,7 +533,11 @@ html[data-theme=dark]{--thread-guide-color:#45454a}
 #messages .message-content{align-self:center;min-width:0}
 #messages .message .line{line-height:1.3;min-height:calc(var(--ui-font) * 1.3)}
 #messages .message .subject-line{margin-top:1px;line-height:1.3}
-#messages .message .subject{margin-top:0}
+#messages .message .sender{font-weight:400;color:var(--ink)}
+#messages .message .subject{margin-top:0;font-weight:400;color:var(--soft)}
+#messages .message.unread .sender{font-weight:700}
+#messages .message.unread .subject{font-weight:600;color:var(--ink)}
+#messages .message.selected .subject{color:var(--ink)}
 #messages .message .preview{display:block;margin-top:2px;line-height:1.3;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 #messages .message .avatar{width:28px;height:28px;font-size:11px}
 #messages .message.no-avatar .line{gap:5px}

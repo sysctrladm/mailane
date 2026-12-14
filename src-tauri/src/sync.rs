@@ -586,10 +586,8 @@ mod tests {
         let mut data = crate::Data::default();
         let inbox = bucket("a", "INBOX");
         let archive = bucket("a", "Archive");
-        data.folder_lists.insert(
-            "a".into(),
-            json!([{"path":"INBOX"},{"path":"Archive"}]),
-        );
+        data.folder_lists
+            .insert("a".into(), json!([{"path":"INBOX"},{"path":"Archive"}]));
         data.cache.insert(
             inbox.clone(),
             json!({"uidValidity":"1","syncedAt":1,"todoUids":[1,2,3],"rows":[]}),
