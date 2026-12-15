@@ -17,7 +17,7 @@ const paths={
  activity:'M2 12h5l3-8 4 16 3-8h5',
  info:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 11v6 M12 7h.01',
 
- lock:'M6 11h12a1 1 0 0 1 1 1v8H5v-8a1 1 0 0 1 1-1z M8 11V7a4 4 0 0 1 8 0v4 M12 15v2',
+ lock:'M7 10V7a5 5 0 0 1 10 0v3 M5 10H19Q20 10 20 11V21H4V11Q4 10 5 10Z',
  copy:'M8 8h12v12H8z M16 8V4H4v12h4',
  mailCheck:'M12 19H5A2 2 0 0 1 3 17V6A2 2 0 0 1 5 4H19A2 2 0 0 1 21 6V12 M3 6L12 12L21 6 M15 18L18 21L23 15',replyAll:'m9 5-6 6 6 6 M14 5l-6 6 6 6 M8 11h7a6 6 0 0 1 6 6',forward:'m15 5 6 6-6 6 M21 11h-9a8 8 0 0 0-8 8',paperclip:'M21 11.5l-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5',download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',pencil:'m4 16-1 5 5-1L20 8l-4-4z M13 7l4 4',
  inbox:'M4 4h16l2 12v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-3L4 4z M2 15h5l2 3h6l2-3h5',
@@ -45,7 +45,7 @@ function directional(tag,cls,txt){const n=node(tag,cls,txt);n.dir='auto';return 
 function quoteDetails(content){const d=node('details','quoted-content');d.append(node('summary','','Quoted text'),content);return d;}
 function messageText(txt,collapse=true){if(!collapse)return directional('div','bodytext bidi-text',txt);const root=node('div','bodytext bidi-text');for(const part of splitPlainQuotes(txt)){const text=directional('div','plain-paragraph',part.text);root.append(part.quoted?quoteDetails(text):text);}return root;}
 function readActionIcon(unread){return unread?'mailCheck':'mail';}
-function icon(name){const n=document.createElementNS('http://www.w3.org/2000/svg','svg');n.setAttribute('viewBox','0 0 24 24');n.setAttribute('aria-hidden','true');if(name==='fingerprint')n.setAttribute('class','icon-fingerprint');if(name==='more')n.setAttribute('class','icon-more');if(name==='spinner')n.setAttribute('class','loading-spinner');const p=document.createElementNS(n.namespaceURI,'path');p.setAttribute('d',paths[name]||paths.mail);n.append(p);return n;}
+function icon(name){const n=document.createElementNS('http://www.w3.org/2000/svg','svg');n.setAttribute('viewBox','0 0 24 24');n.setAttribute('aria-hidden','true');if(name==='lock')n.setAttribute('class','icon-lock');if(name==='fingerprint')n.setAttribute('class','icon-fingerprint');if(name==='more')n.setAttribute('class','icon-more');if(name==='spinner')n.setAttribute('class','loading-spinner');const p=document.createElementNS(n.namespaceURI,'path');p.setAttribute('d',paths[name]||paths.mail);n.append(p);return n;}
 function button(label,ic,fn,cls='',only=false){const b=node('button',cls);b.type='button';if(only){b.classList.add('icon-only');b.title=label;}b.setAttribute('aria-label',label);if(ic)b.append(icon(ic));if(!only)b.append(document.createTextNode(label));b.addEventListener('click',fn);return b;}
 const empty=(ic,title,description,action)=>{const e=node('div','empty');e.append(icon(ic),node('strong','',title),node('p','',description));if(action)e.append(action);return e;};
 let vaultState={exists:false,unlocked:false};

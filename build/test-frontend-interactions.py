@@ -93,5 +93,24 @@ with sync_playwright() as p:
  assert page.evaluate("""()=>{const r=document.querySelector('#messages'),b=r.querySelector('.message').getBoundingClientRect(),w=r.getBoundingClientRect();return Math.abs((b.left-w.left)-(w.left+r.clientWidth-b.right))<1}""")
  print('Conversation hierarchy, row insets, arrow alignment, visible subjects, sender modes and SVG preview passed')
  print('Actual DOM interactions, menus, Todo count, focus, sound controls, theme and widths passed')
+ # Test the real unlock gate with simulated biometric availability (no auth call).
+ rail_path=page.locator('#rail .rail-lock svg path').get_attribute('d')
+ assert page.locator('#rail .rail-lock svg').evaluate("e=>getComputedStyle(e).width")=='20px'
+ for theme in ['light','dark']:
+  page.evaluate("(t)=>{prefs.theme=t;vaultState={exists:true,unlocked:false,touchEnabled:true,touchAvailable:true};showMailboxGate()}",theme)
+  gate=page.locator('#vault-gate')
+  assert gate.locator('.icon-lock path').get_attribute('d')==rail_path
+  assert gate.locator('.icon-lock path').evaluate('e=>e.getTotalLength()>0')
+  eye=gate.locator('.password-visibility');touch=gate.locator('.vault-touch-inline')
+  for action in [eye,touch]:
+   action.hover()
+   assert action.evaluate("e=>getComputedStyle(e).backgroundColor")=='rgba(0, 0, 0, 0)'
+  eye.click();assert gate.locator('input[name=masterPassword]').get_attribute('type')=='text'
+  eye.click();assert gate.locator('input[name=masterPassword]').get_attribute('type')=='password'
+  gate.locator('input[name=masterPassword]').focus();page.keyboard.press('Tab')
+  assert eye.evaluate("e=>document.activeElement===e&&getComputedStyle(e).outlineStyle==='solid'&&getComputedStyle(e).backgroundColor==='rgba(0, 0, 0, 0)'")
+  page.keyboard.press('Tab')
+  assert touch.evaluate("e=>document.activeElement===e&&getComputedStyle(e).outlineStyle==='solid'&&getComputedStyle(e).backgroundColor==='rgba(0, 0, 0, 0)'")
+ print('Minimal lock, password/Touch ID hover and keyboard focus passed in both themes')
  assert not errors,errors
  browser.close()

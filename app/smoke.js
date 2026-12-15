@@ -14,6 +14,7 @@
   let blocked=false;try{await api.state();}catch{blocked=true;}assert(blocked,'Mailbox state available before unlock');
   const gateForm=document.querySelector('#vault-gate form');assert(gateForm,'Master password setup missing');
   assert(gateForm.querySelectorAll('.password-visibility').length===2&&!gateForm.querySelector('.vault-touch-inline'),'Fresh password setup controls incorrect');
+  const gateLock=document.querySelector('.vault-gate-card > svg.icon-lock');assert(gateLock&&gateLock.querySelector('path').getTotalLength()>0,'Minimal vault gate icon missing');
   const eye=gateForm.querySelector('.password-visibility');eye.click();assert(gateForm.elements.masterPassword.type==='text'&&gateForm.elements.confirmPassword.type==='password','Password visibility must be independent');eye.click();assert(gateForm.elements.masterPassword.type==='password','Password was not hidden again');
   gateForm.elements.masterPassword.value=smokePassword;gateForm.elements.confirmPassword.value=smokePassword;gateForm.requestSubmit();
   for(let i=0;i<100&&document.body.classList.contains('starting');i++)await wait(100);
@@ -404,6 +405,7 @@
   stage='vault rail and modal shortcut';
   const lockIcon=document.querySelector('#rail .rail-lock'),settingsIcon=document.querySelector('#rail .rail-settings');
   assert(lockIcon&&settingsIcon&&lockIcon.getBoundingClientRect().height>0,'Rail lock icon missing or hidden');
+  assert(lockIcon.querySelector('svg.icon-lock path')?.getAttribute('d')===gateLock.querySelector('path').getAttribute('d'),'Rail and gate lock icons differ');
   assert(lockIcon.nextElementSibling?.classList.contains('rail-lock-divider')&&lockIcon.nextElementSibling.nextElementSibling===settingsIcon,'Lock icon must sit directly above Settings');
   assert(lockIcon.getBoundingClientRect().bottom<settingsIcon.getBoundingClientRect().top&&lockIcon.title.includes('⌘ ⇧ L'),'Rail lock position or tooltip incorrect');
   settings('Credential Vault');const timeout=document.querySelector('#modal select[aria-label="Lock After"]'),idleSwitch=document.querySelector('#modal input[aria-label="Automatic Lock"]');

@@ -15,3 +15,15 @@ test('compact gate has short copy and a layout-neutral empty alert',()=>{
  assert.match(css,/\.vault-gate-card \.error:empty\{position:absolute;width:1px;height:1px;min-height:0;overflow:hidden;clip-path:inset\(50%\)\}/);
  assert.match(gate,/Use at least 12 characters/);
 });
+
+ test('inline password actions remain transparent with independent keyboard focus',()=>{
+ assert.match(css,/\.vault-password-control button\.icon-only:hover,\.vault-password-control button\.icon-only:focus-visible\{background:transparent;color:var\(--ink\)\}/);
+ assert.match(css,/\.vault-password-control button\.icon-only:focus-visible\{outline:1px solid var\(--keyboard-ring\);outline-offset:0\}/);
+ });
+ test('minimal lock is shared by the unlock gate and rail',()=>{
+ assert.ok(ui.includes("lock:'M7 10V7a5 5 0 0 1 10 0v3 M5 10H19Q20 10 20 11V21H4V11Q4 10 5 10Z'"));
+ assert.match(ui,/if\(name==='lock'\)n.setAttribute\('class','icon-lock'\)/);
+ assert.match(ui,/logo=icon\('lock'\)/);
+ assert.match(css,/svg\.icon-lock\{stroke-width:1.45/);
+ assert.match(css,/#rail \.rail-lock svg\{width:20px;height:20px\}/);
+ });
