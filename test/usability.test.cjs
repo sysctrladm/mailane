@@ -31,7 +31,13 @@ test('sound preview is bounded to fixed bundled sounds and native alert',()=>{
  const rust=fs.readFileSync('src-tauri/src/main.rs','utf8'),sync=fs.readFileSync('src-tauri/src/sync.rs','utf8'),bridge=fs.readFileSync('app/bridge.js','utf8');
  assert.match(rust,/if op == "previewSound" \{[\s\S]*?NOTIFICATION_TONES.contains\(&tone\)/);
  assert.match(sync,/Command::new\("\/usr\/bin\/afplay"\)\s*\.arg\(path\)/);
- assert.match(sync,/resource_dir\(\).map_err\(err\)\?\.join\(file\)/);
+ assert.match(sync,/let path = notification_resource_path\(file\)\?;/);
+ assert.doesNotMatch(sync,/\.resource_dir\(\)/);
+ const native=fs.readFileSync('src-tauri/src/vault_native.m','utf8');
+ assert.match(native,/\[\[NSBundle mainBundle\] URLForResource:name withExtension:nil\]/);
+ assert.match(native,/url\.isFileURL && \[url getFileSystemRepresentation:buffer maxLength:capacity\]/);
+ assert.match(sync,/if !path\.is_file\(\) \{[\s\S]*?if smoke \{/);
+ assert.match(fs.readFileSync('app/smoke.js','utf8'),/stage='notification resource preview: '\+option\.value;\s*assert\(await api\.previewSound\(option\.value\)/);
  assert.match(sync,/mailane_preview_system_alert\(\)/);
  assert.match(sync,/PREVIEW_SOUND\s*\.try_lock\(\)/);
  assert.match(sync,/child.kill\(\)/);

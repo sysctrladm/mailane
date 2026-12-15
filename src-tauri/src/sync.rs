@@ -2,6 +2,9 @@ use crate::{bucket, err, mail, text, Account, Backend, Prefs, Res, Store};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
+    ffi::{c_char, CStr, CString, OsStr},
+    os::unix::ffi::OsStrExt,
+    path::PathBuf,
     sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -117,10 +120,31 @@ fn notification_file(tone: &str) -> Option<&'static str> {
 }
 extern "C" {
     fn mailane_preview_system_alert();
+    fn mailane_notification_resource_path(
+        filename: *const c_char,
+        buffer: *mut c_char,
+        capacity: usize,
+    ) -> i32;
 }
 static PREVIEW_SOUND: Mutex<()> = Mutex::new(());
 
-pub fn preview_sound(app: &tauri::AppHandle, tone: &str, smoke: bool) -> Res<()> {
+fn notification_resource_path(file: &str) -> Res<PathBuf> {
+    // Resolve only the fixed, allowlisted sound name in our own macOS bundle.
+    // Tauri's executable-path resolver can reject a mounted DMG's symlinked
+    // ancestors. Do not relax its executable/relaunch security restrictions.
+    let name = CString::new(file).map_err(err)?;
+    let mut buffer = [0u8; 4096];
+    let found = unsafe {
+        mailane_notification_resource_path(name.as_ptr(), buffer.as_mut_ptr().cast(), buffer.len())
+    };
+    if found != 1 {
+        return Err("Notification sound resource not found in application bundle".into());
+    }
+    let path = CStr::from_bytes_until_nul(&buffer).map_err(err)?;
+    Ok(PathBuf::from(OsStr::from_bytes(path.to_bytes())))
+}
+
+pub fn preview_sound(tone: &str, smoke: bool) -> Res<()> {
     if !crate::NOTIFICATION_TONES.contains(&tone) {
         return Err("Unknown notification sound".into());
     }
@@ -137,7 +161,7 @@ pub fn preview_sound(app: &tauri::AppHandle, tone: &str, smoke: bool) -> Res<()>
         return Ok(());
     }
     let file = notification_file(tone).ok_or("Unknown notification sound")?;
-    let path = app.path().resource_dir().map_err(err)?.join(file);
+    let path = notification_resource_path(file)?;
     if !path.is_file() {
         return Err("Notification sound resource is missing".into());
     }

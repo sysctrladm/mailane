@@ -1269,7 +1269,7 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
             if !NOTIFICATION_TONES.contains(&tone) {
                 return Err("Unknown notification sound".into());
             }
-            sync::preview_sound(&app, tone, backend.smoke)?;
+            sync::preview_sound(tone, backend.smoke)?;
             return Ok(json!(true));
         }
         if matches!(op.as_str(),"draftSave"|"draftList"|"draftGet"|"draftDelete"){

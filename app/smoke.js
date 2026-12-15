@@ -360,11 +360,17 @@
   assert(!document.querySelector('.quick-filter,.reader-direction,.select-all.icon-only'),'Removed controls still visible');
   assert(document.querySelector('.select-all')?.textContent==='Select All Loaded','Original selection control not restored');
   $('messages').focus({preventScroll:true});assert(document.activeElement===$('messages')&&getComputedStyle($('messages')).outlineStyle==='none','Message list focus outline remains');
+  stage='notification settings and preview controls';
   settings('Notifications');assert(document.querySelector('.notification-sound-controls select')&&document.querySelector('.notification-play'),'Notification preview controls missing');
   const soundPlay=document.querySelector('.notification-play');assert(soundPlay.querySelector('path')?.getAttribute('d')==='M8 5l12 7-12 7z','Sound preview icon invalid');soundPlay.click();assert(soundPlay.disabled,'Sound preview did not start');for(let i=0;i<50&&soundPlay.disabled;i++)await wait(50);assert(!soundPlay.disabled,'Sound preview did not finish');
   const toneSelect=document.querySelector('.notification-sound-controls select');assert(toneSelect.value==='default'&&toneSelect.options.length===7,'Sound options/default incorrect');
-  for(const option of toneSelect.options)assert(await api.previewSound(option.value),'Allowed sound preview request failed: '+option.value);
+  for(const option of toneSelect.options){
+   stage='notification resource preview: '+option.value;
+   assert(await api.previewSound(option.value),'Allowed sound preview request failed: '+option.value);
+  }
+  stage='notification preview rejects invalid sound IDs';
   let rejectedSound=false;try{await api.previewSound('../../invalid');}catch{rejectedSound=true;}assert(rejectedSound,'Invalid sound preview accepted');$('modal').close();
+  stage='Todo counter';
   const tag=rows.find(m=>!m.star),beforeTodo=window.demoMessages.filter(m=>m.star).length;
   await mutate(tag,'star');assert(Number(document.querySelector('#sidebar [data-todo-counter] .folder-count')?.textContent)===beforeTodo+1,'Todo count did not increase');
   await mutate(tag,'unstar');assert(Number(document.querySelector('#sidebar [data-todo-counter] .folder-count')?.textContent||0)===beforeTodo,'Todo count did not decrease');

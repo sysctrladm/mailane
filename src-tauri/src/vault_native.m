@@ -93,3 +93,15 @@ void mailane_preview_system_alert(void) {
         dispatch_sync(dispatch_get_main_queue(), ^{ NSBeep(); });
     }
 }
+
+// Resolve a fixed sound resource through the native main bundle, including
+// when the signed app is running from a read-only mounted installer image.
+int mailane_notification_resource_path(const char *filename, char *buffer, size_t capacity) {
+    @autoreleasepool {
+        if (!filename || !buffer || capacity == 0) return 0;
+        NSString *name = [NSString stringWithUTF8String:filename];
+        if (!name || name.length == 0 || ![name isEqualToString:name.lastPathComponent]) return 0;
+        NSURL *url = [[NSBundle mainBundle] URLForResource:name withExtension:nil];
+        return url.isFileURL && [url getFileSystemRepresentation:buffer maxLength:capacity];
+    }
+}
