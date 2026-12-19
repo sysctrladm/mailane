@@ -14,6 +14,13 @@ function scopeFolder(view,folders){
  const role='\\'+view[0].toUpperCase()+view.slice(1);
  return folders.find(f=>f.specialUse===role)?.path||(view==='archive'?folders.find(f=>f.specialUse==='\\All')?.path:undefined);
 }
+function isTrashMessage(message,folderList){
+ return !!message&&!!folderList?.some(f=>f.specialUse==='\\Trash'&&f.path===message.folder);
+}
+function trashSelectionKind(items,isTrash){
+ const count=items.filter(isTrash).length;
+ return count===0?'normal':count===items.length?'trash':'mixed';
+}
 function orderedMail(rows){
  const key=m=>JSON.stringify([m.accountId,m.folder,m.uidValidity,m.uid]);
  return [...new Map(rows.map(m=>[key(m),m])).values()].sort((a,b)=>(Date.parse(b.date)||0)-(Date.parse(a.date)||0)||key(a).localeCompare(key(b)));
@@ -45,4 +52,4 @@ function waitToSend(seconds,update,signal,clock=()=>performance.now()){
   signal.addEventListener('abort',cancel,{once:true});tick();
  });
 }
-if(typeof module!=='undefined')module.exports={ALL_ACCOUNTS,scopeAccount,summaryFor,scopeFolder,orderedMail,draftRows,groupedMessages,senderFor,SEND_DELAYS,sendDelay,waitToSend};
+if(typeof module!=='undefined')module.exports={isTrashMessage,trashSelectionKind,ALL_ACCOUNTS,scopeAccount,summaryFor,scopeFolder,orderedMail,draftRows,groupedMessages,senderFor,SEND_DELAYS,sendDelay,waitToSend};

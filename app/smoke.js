@@ -214,6 +214,21 @@
   document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'a',code:'KeyA',metaKey:true,bubbles:true,cancelable:true}));assert(bulkKeys.size===rows.length,'Cmd+A must remain select, not toggle');
   document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));assert(bulkKeys.size===0,'Escape failed after Cmd+A');
   stage='delete opens next';await openMessage(rows[0]);const nextUid=rows[1].uid,removed=rows[0];await mutate(removed,'trash');assert(selected?.uid===nextUid&&rows.length===7,'Delete did not open next visible message');removed.folder='INBOX';await load();
+  stage='Trash context and inverse undo notices';
+  removed.folder='Trash';pickFolder('Trash','trash');await load();
+  showMessageMenu(id(removed),300,200);
+  assert(document.querySelector('.message-context-menu [aria-label="Restore to Original Folder"]'),'Trash restore missing');
+  assert(document.querySelector('.message-context-menu [aria-label="Delete Permanently"]'),'Permanent delete missing');
+  assert(!document.querySelector('.message-context-menu [aria-label="Move to Trash"]'),'Trash still offers Move to Trash');
+  closeMessageMenu();removed.folder='INBOX';pickFolder('INBOX','inbox');await load();
+  showUndoNotice('send','Sending message',10,()=>{});showUndoNotice('delete','Message moved to Trash',10,()=>{});
+  const oldTheme=document.documentElement.dataset.theme;
+  for(const [mode,color] of [['light','rgb(41, 41, 43)'],['dark','rgb(238, 238, 239)']]){
+   document.documentElement.dataset.theme=mode;
+   const notices=[...document.querySelectorAll('.undo-notice')];
+   assert(notices.length===2&&notices.every(n=>getComputedStyle(n).backgroundColor===color&&getComputedStyle(n.querySelector('.undo-time-track')).height==='3px'),'Undo notices do not share inverse colors and time bar');
+  }
+  document.documentElement.dataset.theme=oldTheme;clearUndoNotice('send');clearUndoNotice('delete');
   stage='conversation grouping and reading';
   const originalRows=rows,originalStats=folderStats,originalTotal=total;
   try{

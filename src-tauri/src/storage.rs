@@ -86,6 +86,9 @@ pub fn open(c: &mut Connection) -> Res<Data> {
                     put(&tx, "prefs", &encode(&data.prefs)?)?;
                 }
             }
+            if let Some(raw) = meta(&tx, "trash_origins")? {
+                data.trash_origins = parse(&raw)?;
+            }
             for (_, raw) in pairs(&tx, "SELECT id,data FROM accounts ORDER BY position")? {
                 data.accounts.push(parse(&raw)?);
             }
@@ -129,6 +132,9 @@ pub fn persist_preferences(c: &Connection, prefs: &crate::Prefs) -> Res<()> {
 pub fn persist(c: &Connection, old: &Data, next: &Data) -> Res<()> {
     if encode(&old.prefs)? != encode(&next.prefs)? {
         put(c, "prefs", &encode(&next.prefs)?)?;
+    }
+    if old.trash_origins != next.trash_origins {
+        put(c, "trash_origins", &encode(&next.trash_origins)?)?;
     }
     for a in &old.accounts {
         if !next.accounts.iter().any(|b| b.id == a.id) {
@@ -320,6 +326,31 @@ mod tests {
         let disabled = open(&mut c).unwrap();
         assert_eq!(disabled.prefs.vault_timeout, 0);
         assert_eq!(disabled.prefs.vault_last_timeout, 30);
+    }
+    #[test]
+    fn trash_origins_survive_reopening_and_use_full_message_identity() {
+        let mut c = Connection::open_in_memory().unwrap();
+        let old = open(&mut c).unwrap();
+        let mut next = old.clone();
+        let message = json!({"accountId":"a","folder":"Trash","uidValidity":"5","uid":7});
+        let receipt = json!({"message":message,"destination":"Projects","originalValidity":"12"});
+        crate::Store::remember_trash(&mut next, &receipt);
+        let tx = c.transaction().unwrap();
+        persist(&tx, &old, &next).unwrap();
+        tx.commit().unwrap();
+        let reopened = open(&mut c).unwrap();
+        assert_eq!(reopened.trash_origins[&key(&message)], receipt);
+        let mut other = message.clone();
+        other["accountId"] = json!("b");
+        assert!(!reopened.trash_origins.contains_key(&key(&other)));
+        other = message.clone();
+        other["uidValidity"] = json!("6");
+        assert!(!reopened.trash_origins.contains_key(&key(&other)));
+        crate::Store::patch_row(&mut next, &message, json!({}), true);
+        assert!(next.trash_origins.is_empty());
+        crate::Store::remember_trash(&mut next, &receipt);
+        crate::Store::clear_cache(&mut next, "a");
+        assert!(next.trash_origins.is_empty());
     }
     #[test]
     fn settings_and_messages_persist_across_reopening() {

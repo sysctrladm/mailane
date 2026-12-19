@@ -251,6 +251,8 @@ struct Data {
     cache: HashMap<String, Value>,
     #[serde(default)]
     folder_lists: HashMap<String, Value>,
+    #[serde(default)]
+    trash_origins: HashMap<String, Value>,
 }
 struct Store {
     _instance_lock: std::fs::File,
@@ -671,6 +673,8 @@ impl Store {
     }
     fn clear_cache(next: &mut Data, id: &str) {
         next.folder_lists.remove(id);
+        next.trash_origins
+            .retain(|_, receipt| receipt["message"]["accountId"].as_str() != Some(id));
         next.cache.retain(|k, _| {
             serde_json::from_str::<Vec<String>>(k)
                 .ok()
@@ -679,7 +683,14 @@ impl Store {
                 != Some(id)
         });
     }
+    fn remember_trash(next: &mut Data, receipt: &Value) {
+        next.trash_origins
+            .insert(key(&receipt["message"]), receipt.clone());
+    }
     fn patch_row(next: &mut Data, m: &Value, patch: Value, remove: bool) {
+        if remove {
+            next.trash_origins.remove(&key(m));
+        }
         if let Some(c) = next
             .cache
             .get_mut(&bucket(text(m, "accountId"), text(m, "folder")))
@@ -1363,7 +1374,7 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
             return Ok(result);
         }
         if op=="page"{if backend.smoke{return Err("Network disabled during smoke test".into());}let f=checked_folder(text(&data,"folder"))?;let (a,p,_network)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(text(&data,"id"))?;let p=s.password(&a)?;let scope=s.network.begin(&a.id, false)?;(a,p,scope)};let before=data["before"].as_u64().and_then(|n|u32::try_from(n).ok()).unwrap_or(0);let result=mail::page(&a,&p,f,before,text(&data,"validity"),text(&data,"query"),text(&data,"filter"))?;let mut s=backend.store.lock().map_err(err)?;s.check_mail_snapshot(&a,&p)?;return Ok(result);}
-        if op=="bulkAction"{if backend.smoke{return Err("Network disabled during smoke test".into());}let refs=data["messages"].as_array().ok_or("Missing Messages")?;if refs.is_empty()||refs.len()>2000{return Err("Select Between 1 and 2000 Messages".into());}let items=refs.iter().cloned().map(reference).collect::<Res<Vec<_>>>()?;let (a,p,_network)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(&items[0].account_id)?;if items.iter().any(|m|m.account_id!=a.id){return Err("Select Messages From One Account".into());}let p=s.password(&a)?;let scope=s.network.begin(&a.id, true)?;(a,p,scope)};let action=text(&data,"action");let results=mail::bulk(&a,&p,&items,action,text(&data,"destination"))?;let mut failed=Vec::new();let mut undo=Vec::new();let mut next;let mut s=backend.store.lock().map_err(err)?;if s.check_mail_snapshot(&a,&p).is_err(){return Ok(json!({"failed":results.iter().enumerate().filter_map(|(i,r)|r.is_err().then_some(i)).collect::<Vec<_>>(),"cacheSaved":false}));}next=s.data.clone();for (i,r) in results.into_iter().enumerate(){match r{Ok((dest,receipt))=>{if let Some(receipt)=receipt{undo.push(receipt);}let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};Store::patch_row(&mut next,&refs[i],patch,matches!(action,"trash"|"archive"|"junk"|"move"));if let Some(dest)=dest{if let Some(c)=next.cache.get_mut(&bucket(&a.id,&dest)){c["syncedAt"]=Value::Null;}}},Err(_)=>failed.push(i)}}let cache_saved=s.save(next).is_ok();drop(s);sync::badge(&app);return Ok(json!({"failed":failed,"cacheSaved":cache_saved,"undo":undo}));}
+        if op=="bulkAction"{if backend.smoke{return Err("Network disabled during smoke test".into());}let refs=data["messages"].as_array().ok_or("Missing Messages")?;if refs.is_empty()||refs.len()>2000{return Err("Select Between 1 and 2000 Messages".into());}let items=refs.iter().cloned().map(reference).collect::<Res<Vec<_>>>()?;let (a,p,origins,_network)={let mut s=backend.store.lock().map_err(err)?;let a=s.account(&items[0].account_id)?;if items.iter().any(|m|m.account_id!=a.id){return Err("Select Messages From One Account".into());}let p=s.password(&a)?;let scope=s.network.begin(&a.id, true)?;let origins=refs.iter().map(|m|s.data.trash_origins.get(&key(m)).cloned()).collect::<Vec<_>>();(a,p,origins,scope)};let action=text(&data,"action");let results=if matches!(action,"restoreDeleted"|"permanentDelete"){mail::bulk_trash_actions(&a,&p,&items,&origins,action)?}else{mail::bulk(&a,&p,&items,action,text(&data,"destination"))?};let mut failed=Vec::new();let mut undo=Vec::new();let mut next;let mut s=backend.store.lock().map_err(err)?;if s.check_mail_snapshot(&a,&p).is_err(){return Ok(json!({"failed":results.iter().enumerate().filter_map(|(i,r)|r.is_err().then_some(i)).collect::<Vec<_>>(),"cacheSaved":false}));}next=s.data.clone();for (i,r) in results.into_iter().enumerate(){match r{Ok((dest,receipt))=>{if let Some(receipt)=receipt{Store::remember_trash(&mut next,&receipt);undo.push(receipt);}let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};Store::patch_row(&mut next,&refs[i],patch,matches!(action,"trash"|"archive"|"junk"|"move"|"restoreDeleted"|"permanentDelete"));if let Some(dest)=dest{if let Some(c)=next.cache.get_mut(&bucket(&a.id,&dest)){c["syncedAt"]=Value::Null;}}},Err(_)=>failed.push(i)}}let cache_saved=s.save(next).is_ok();drop(s);sync::badge(&app);return Ok(json!({"failed":failed,"cacheSaved":cache_saved,"undo":undo}));}
         if matches!(op.as_str(),"createFolder"|"renameFolder"|"deleteFolder"){
             if backend.smoke{return Err("Network disabled during smoke test".into());}
             let path=text(&data,"path");if op!="createFolder"{checked_folder(path)?;}
@@ -1378,7 +1389,7 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
         // Take a credential snapshot under the lock, then release it before blocking on IMAP/SMTP.
         if matches!(op.as_str(),"read"|"action"|"attachment"|"forwardAttachments"|"send") {
             if backend.smoke{return Err("Network disabled during smoke test".into());}
-            let (a,p,m,_network)={let mut store=backend.store.lock().map_err(err)?;let m=if op=="send"{None}else{Some(reference(if op=="read"{data.clone()}else{data["message"].clone()})?)};let a=store.account(if let Some(ref m)=m{&m.account_id}else{text(&data,"id")})?;let p=store.password(&a).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;let scope=store.network.begin(&a.id, matches!(op.as_str(),"send"|"action")).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;(a,p,m,scope)};
+            let (a,p,m,origin,_network)={let mut store=backend.store.lock().map_err(err)?;let m=if op=="send"{None}else{Some(reference(if op=="read"{data.clone()}else{data["message"].clone()})?)};let a=store.account(if let Some(ref m)=m{&m.account_id}else{text(&data,"id")})?;let p=store.password(&a).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;let scope=store.network.begin(&a.id, matches!(op.as_str(),"send"|"action")).map_err(|e|if op=="send"{format!("Not Sent: {e}")}else{e})?;let origin=if op=="action"&&text(&data,"action")=="restoreDeleted"{store.data.trash_origins.get(&key(&data["message"])).cloned()}else{None};(a,p,m,origin,scope)};
             if op=="send"{return submit_with_sent_copy(&app,&a,&p,&data["message"]);}
             let m=m.unwrap();
             if op == "forwardAttachments" {
@@ -1390,12 +1401,13 @@ async fn mail_request(app: tauri::AppHandle, op: String, data: Value) -> Res<Val
             if op=="attachment"{let index=data["index"].as_u64().ok_or("Invalid attachment")? as usize;let (name,mime,bytes)=mail::attachment(&a,&p,&m,index)?;let mut store=backend.store.lock().map_err(err)?;store.check_mail_snapshot(&a,&p)?;use base64::Engine;return Ok(json!({"name":name,"mime":mime,"data":base64::engine::general_purpose::STANDARD.encode(bytes)}));}
             let (patch,moved,remove,undo)=if op=="read"{({let mut v=mail::read(&a,&p,&m)?;v["bodyCachedAt"]=json!(sync::now());v},None,false,None)}else{let action=text(&data,"action");let (moved,undo)=match action{
                 "trash"=>{let (dest,undo)=mail::trash(&a,&p,&m)?;(Some(dest),undo)},
+                "restoreDeleted"=>(Some(mail::restore_deleted(&a,&p,&m,origin.as_ref())?),None),
                 "restoreTrash"=>(Some(mail::restore_trash(&a,&p,&m,text(&data,"destination"),text(&data,"originalValidity"))?),None),
                 _=>(mail::action(&a,&p,&m,action,text(&data,"destination"))?,None)
-            };let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};(patch,moved,matches!(action,"archive"|"trash"|"junk"|"move"|"permanentDelete"|"restoreTrash"),undo)};
+            };let patch=if matches!(action,"star"|"unstar"){json!({"star":action=="star"})}else{json!({"unread":action=="unread"})};(patch,moved,matches!(action,"archive"|"trash"|"junk"|"move"|"permanentDelete"|"restoreTrash"|"restoreDeleted"),undo)};
             let mut store=backend.store.lock().map_err(err)?;
             if let Err(e)=store.check_mail_snapshot(&a,&p){if op=="action"{return Ok(json!({"cacheSaved":false}));}return Err(e);}
-            let mut next=store.data.clone();Store::patch_row(&mut next,if op=="read"{&data}else{&data["message"]},patch.clone(),remove);if let Some(dest)=moved{if let Some(c)=next.cache.get_mut(&bucket(&a.id,&dest)){c["syncedAt"]=Value::Null;}}let cache_saved=store.save(next).is_ok();drop(store);if op=="action"{sync::badge(&app);return Ok(json!({"cacheSaved":cache_saved,"undo":undo}));}return Ok(patch);
+            let mut next=store.data.clone();Store::patch_row(&mut next,if op=="read"{&data}else{&data["message"]},patch.clone(),remove);if let Some(ref receipt)=undo{Store::remember_trash(&mut next,receipt);}if let Some(dest)=moved{if let Some(c)=next.cache.get_mut(&bucket(&a.id,&dest)){c["syncedAt"]=Value::Null;}}let cache_saved=store.save(next).is_ok();drop(store);if op=="action"{sync::badge(&app);return Ok(json!({"cacheSaved":cache_saved,"undo":undo}));}return Ok(patch);
         }
         let mut store=if matches!(op.as_str(),"saveAccount"|"removeAccount") {backend.store.try_lock().map_err(|_|"Mailane is busy with another mail operation. Try again when it finishes.".to_string())?}else{backend.store.lock().map_err(|_|"Local store unavailable".to_string())?};
         let policy_changed = op == "prefs" && (data.get("vault_timeout").is_some() || data.get("vault_screen_lock").is_some() || data.get("debug_logging").is_some() || data.get("log_level").is_some());

@@ -1106,6 +1106,13 @@ fn action_session(
         }
         select_ref(s, m)?;
         let uid = m.uid.to_string();
+        if !s
+            .uid_search(format!("UID {}", m.uid))
+            .map_err(err)?
+            .contains(&m.uid)
+        {
+            return Err("Message no longer exists; refresh your mailbox".into());
+        }
         s.uid_store(&uid, "+FLAGS.SILENT (\\Deleted)")
             .map_err(err)?;
         s.uid_expunge(&uid)
@@ -1206,32 +1213,103 @@ pub fn restore_trash(
     destination: &str,
     validity: &str,
 ) -> Res<String> {
+    with_session(a, p, |s| restore_trash_session(s, m, destination, Some(validity)))
+}
+
+fn restore_trash_session(
+    s: &mut Session,
+    m: &MessageRef,
+    destination: &str,
+    validity: Option<&str>,
+) -> Res<String> {
     crate::checked_folder(destination)?;
-    with_session(a, p, |s| {
-        let fs = list(s)?;
-        if !fs
-            .iter()
-            .any(|v| v["path"] == m.folder && v["specialUse"] == "\\Trash")
-            || destination == m.folder
-            || !fs.iter().any(|v| v["path"] == destination)
-        {
-            return Err("Original mailbox or Trash is unavailable".into());
-        }
+    let fs = list(s)?;
+    if !fs
+        .iter()
+        .any(|v| v["path"] == m.folder && v["specialUse"] == "\\Trash")
+        || destination == m.folder
+        || !fs.iter().any(|v| {
+            v["path"] == destination
+                || (destination.eq_ignore_ascii_case("INBOX")
+                    && v["path"]
+                        .as_str()
+                        .is_some_and(|path| path.eq_ignore_ascii_case("INBOX")))
+        })
+    {
+        return Err("Original mailbox or Trash is unavailable".into());
+    }
+    if let Some(validity) = validity {
         let target = s.select(destination).map_err(err)?;
         if target.uid_validity.map(|n| n.to_string()).as_deref() != Some(validity) {
-            return Err("Original mailbox changed; restore manually from Trash".into());
+            return Err("Original mailbox changed; choose a destination manually".into());
         }
-        select_ref(s, m)?;
-        if !s
-            .uid_search(format!("UID {}", m.uid))
-            .map_err(err)?
-            .contains(&m.uid)
-        {
-            return Err("Trashed message is no longer available".into());
+    }
+    select_ref(s, m)?;
+    if !s
+        .uid_search(format!("UID {}", m.uid))
+        .map_err(err)?
+        .contains(&m.uid)
+    {
+        return Err("Trashed message is no longer available".into());
+    }
+    s.uid_move_mapping(&[m.uid], destination)
+        .map_err(|_| "Restore not confirmed; check the mailbox before retrying".to_string())?;
+    Ok(destination.to_owned())
+}
+
+fn restore_target(origin: Option<&Value>) -> Res<(&str, Option<&str>)> {
+    match origin {
+        Some(receipt) => {
+            let Some(destination) = receipt["destination"].as_str() else {
+                return Err("Invalid restore record".into());
+            };
+            let Some(validity) = receipt["originalValidity"].as_str() else {
+                return Err("Invalid restore record".into());
+            };
+            Ok((destination, Some(validity)))
         }
-        s.uid_move_mapping(&[m.uid], destination)
-            .map_err(|_| "Restore not confirmed; check the mailbox before retrying".to_string())?;
-        Ok(destination.to_owned())
+        None => Ok(("INBOX", None)),
+    }
+}
+
+fn restore_deleted_session(s: &mut Session, m: &MessageRef, origin: Option<&Value>) -> Res<String> {
+    let (destination, validity) = restore_target(origin)?;
+    restore_trash_session(s, m, destination, validity)
+}
+
+pub fn restore_deleted(
+    a: &Account,
+    p: &str,
+    m: &MessageRef,
+    origin: Option<&Value>,
+) -> Res<String> {
+    with_session(a, p, |s| restore_deleted_session(s, m, origin))
+}
+
+// Reuse a single authenticated session for a batch, but validate each source
+// UID and destination independently. Never expunge an entire mailbox.
+pub fn bulk_trash_actions(
+    a: &Account,
+    p: &str,
+    items: &[MessageRef],
+    origins: &[Option<Value>],
+    action: &str,
+) -> Res<Vec<MutationResult>> {
+    if items.len() != origins.len() {
+        return Err("Invalid restore batch".into());
+    }
+    with_session(a, p, |s| {
+        Ok(items
+            .iter()
+            .zip(origins)
+            .map(|(m, origin)| match action {
+                "restoreDeleted" => {
+                    restore_deleted_session(s, m, origin.as_ref()).map(|dest| (Some(dest), None))
+                }
+                "permanentDelete" => action_session(s, m, action, "").map(|dest| (dest, None)),
+                _ => Err("Unknown Trash action".into()),
+            })
+            .collect())
     })
 }
 
@@ -1746,4 +1824,20 @@ fn folder_reconciliation_distinguishes_confirmed_and_ambiguous_changes() {
         &visible,
         &paths
     ));
+}
+
+#[cfg(test)]
+mod trash_restore_tests {
+    use super::*;
+
+    #[test]
+    fn restore_target_uses_only_confirmed_origin_or_inbox() {
+        assert_eq!(restore_target(None).unwrap(), ("INBOX", None));
+        let receipt = json!({"destination":"Projects","originalValidity":"12"});
+        assert_eq!(
+            restore_target(Some(&receipt)).unwrap(),
+            ("Projects", Some("12"))
+        );
+        assert!(restore_target(Some(&json!({"destination":"Projects"}))).is_err());
+    }
 }

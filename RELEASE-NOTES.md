@@ -1,8 +1,14 @@
-# Mailane v1.0.4
+# Mailane v1.0.6
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new in v1.0.4
+## What’s new in v1.0.6
+
+- Trash actions are folder-aware: restore to the original folder or permanently delete with confirmation, including multi-account selections. Confirmed IMAP move identities are retained in encrypted storage; messages with unknown origins restore to their own account’s Inbox. Changed or unavailable recorded destinations are not guessed.
+- Permanent deletion is UID-specific and requires server support; it never offers Undo.
+- Undo Send and Undo Delete use identical inverse-theme popups, with a shrinking time bar and no countdown digits or sending ellipsis.
+
+## Preserved v1.0.4 improvements
 
 - Shared bottom-center Undo Send and Undo Delete notices with shrinking time bars; delayed send closes the composer after saving an encrypted draft.
 - The All Accounts trigger no longer duplicates the Inbox unread count.

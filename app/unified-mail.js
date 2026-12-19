@@ -151,6 +151,15 @@ function recordDeleted(receipts,success){
  clearUndoNotice('delete');
  undoDeletes=(receipts||[]).filter(r=>r?.message?.accountId&&r.destination&&r.originalValidity).map(r=>({...r,identity:undoAccountIdentity(accounts.find(a=>a.id===r.message.accountId))})).filter(r=>r.identity);
 }
+function invalidateDeleteUndo(items){
+ const keys=new Set(items.map(id));
+ const remaining=undoDeletes.filter(r=>!keys.has(id(r.message)));
+ if(remaining.length===undoDeletes.length)return;
+ undoDeletes=remaining;
+ if(!remaining.length){clearUndoNotice('delete');return;}
+ const label=undoNotices.get('delete')?.el.querySelector('.undo-notice-label');
+ if(label)label.textContent=mailActionFeedback('trash',remaining.length);
+}
 function deleteFeedback(text,success){
  if(!vaultState.unlocked)return;
  clearUndoNotice('delete');

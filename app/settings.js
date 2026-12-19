@@ -11,7 +11,7 @@ function appearanceFontSelect(label,key,values,defaultValue){
 }
 function aboutSettings(c){
  const header=node('div','about-header'),logo=node('img','about-logo');logo.src='logo.svg';logo.alt='';logo.width=64;logo.height=64;
- header.append(logo,node('h3','','Mailane'),node('p','about-version','Version 1.0.4'),node('p','notice','A lightweight email client for macOS.'));
+ header.append(logo,node('h3','','Mailane'),node('p','about-version','Version 1.0.6'),node('p','notice','A lightweight email client for macOS.'));
  const details=node('dl','about-details');const detail=(label,value)=>{const row=node('div','about-detail'),dd=node('dd');dd.append(value);row.append(node('dt','',label),dd);details.append(row);};
  detail('Developer',node('span','','Mohammad Naeim'));
  const website=node('a','about-website','rootprompt.ir');website.href='https://rootprompt.ir/';website.addEventListener('click',async e=>{e.preventDefault();try{if(!api?.openLink)throw Error('Opening websites requires the packaged app.');await api.openLink('https://rootprompt.ir/');}catch(e){toast(e.message||String(e));}});

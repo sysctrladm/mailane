@@ -12,7 +12,7 @@ function sendIdentity(a){return a?JSON.stringify([a.id,a.email,a.username,a.smtp
 async function queueDelayedSend(draft,input,seconds){
  const identity=sendIdentity(accounts.find(a=>a.id===draft.accountId));const job={draft,controller:new AbortController(),sending:false};pendingSend=job;
  const undo=()=>{if(pendingSend!==job||job.sending)return;cancelPendingSend();if(!vaultState.unlocked)return;if($('modal').open){toast('Sending cancelled. Open Drafts to edit your message.');return;}compose(draft.original||null,draft.mode,draft);};
- showUndoNotice('send','Sending message…',seconds,undo);
+ showUndoNotice('send','Sending message',seconds,undo);
  try{
   if(!await waitToSend(seconds,()=>{},job.controller.signal)||job.controller.signal.aborted||pendingSend!==job||!vaultState.unlocked)return;
   clearUndoNotice('send');if(!identity||identity!==sendIdentity(accounts.find(a=>a.id===draft.accountId))){toast('Sending cancelled. Account changed; draft retained.');return;}
