@@ -110,7 +110,18 @@ const gateThemeKey='mailane-gate-theme';
 function validGateTheme(value){return ['system','light','dark'].includes(value);}
 function readGateTheme(){try{const value=localStorage.getItem(gateThemeKey);if(validGateTheme(value))return value;}catch{}return 'system';}
 function saveGateTheme(value){if(validGateTheme(value))try{localStorage.setItem(gateThemeKey,value);}catch{}}
-function theme(){document.documentElement.dataset.theme=prefs.theme==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):prefs.theme;}
+let nativeThemeRequested, nativeThemeTail=Promise.resolve();
+function theme(){
+ const mode=validGateTheme(prefs.theme)?prefs.theme:'system';
+ document.documentElement.dataset.theme=mode==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):mode;
+ if(!api?.windowTheme||nativeThemeRequested===mode)return;
+ nativeThemeRequested=mode;
+ nativeThemeTail=nativeThemeTail.then(async()=>{
+  if(nativeThemeRequested!==mode)return;
+  try{await api.windowTheme(mode==='system'?null:mode);}
+  catch{if(nativeThemeRequested===mode)nativeThemeRequested=undefined;}
+ });
+}
 if(api)prefs.theme=readGateTheme();theme();
 let preferenceTail=Promise.resolve(),preferenceRevision=0,preferenceSaved={},preferenceLatest=new Map();
 async function setPref(p){

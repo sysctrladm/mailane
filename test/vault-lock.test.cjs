@@ -156,3 +156,15 @@ test('security diagnostics distinguish timer, monitor delays, native dispatch an
  assert.match(ui,/api.diagnostics\('record','vaultUiGate'\)/);
  assert.match(ui,/api.diagnostics\('record','vaultReconcileFailed'\)/);
 });
+
+test('native window theme follows locked startup and explicit theme changes without repeated IPC',async()=>{
+ const code=ui.slice(ui.indexOf('const gateThemeKey='),ui.indexOf('let preferenceTail='));
+ const calls=[];const ctx={api:{windowTheme:async mode=>calls.push(mode)},prefs:{theme:'system'},localStorage:{getItem:()=> 'dark'},document:{documentElement:{dataset:{}}},matchMedia:()=>({matches:false})};
+ vm.createContext(ctx);vm.runInContext(code,ctx);
+ const flush=()=>vm.runInContext('nativeThemeTail',ctx);
+ await flush();assert.deepEqual(calls,['dark']);
+ ctx.theme();await flush();assert.deepEqual(calls,['dark']);
+ ctx.prefs.theme='light';ctx.theme();await flush();assert.deepEqual(calls,['dark','light']);
+ ctx.prefs.theme='system';ctx.theme();await flush();assert.deepEqual(calls,['dark','light',null]);
+ assert.equal(ctx.document.documentElement.dataset.theme,'light');
+});

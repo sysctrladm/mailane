@@ -11,7 +11,7 @@ test('all UI calls map to Rust operations',async()=>{
  for(const [op,args,data] of cases){await api[op](...args);assert.equal(calls.at(-1),JSON.stringify(['mail_request',{op,data}]));}
 });
 test('IPC rejection is surfaced to UI',async()=>{const api=init(async()=>{throw 'Keychain unavailable';});await assert.rejects(api.state(),/Keychain unavailable/);});
-test('all frontend assets are present and no Electron references in package',()=>{const p=JSON.parse(fs.readFileSync('package.json'));assert.equal(p.version,'1.0.6');assert.ok(!JSON.stringify(p).includes('electron'));const html=fs.readFileSync('app/index.html','utf8');for(const m of html.matchAll(/(?:src|href)="([^"#]+)"/g)){if(m[1]!=='vendor/editor.js'||process.env.MAILANE_REQUIRE_EDITOR==='1')assert.ok(fs.existsSync('app/'+m[1]),m[1]);}});
+test('all frontend assets are present and no Electron references in package',()=>{const p=JSON.parse(fs.readFileSync('package.json'));assert.equal(p.version,'1.0.8');assert.ok(!JSON.stringify(p).includes('electron'));const html=fs.readFileSync('app/index.html','utf8');for(const m of html.matchAll(/(?:src|href)="([^"#]+)"/g)){if(m[1]!=='vendor/editor.js'||process.env.MAILANE_REQUIRE_EDITOR==='1')assert.ok(fs.existsSync('app/'+m[1]),m[1]);}});
 
 test('Unicode mail body and subject cross the IPC bridge unchanged',async()=>{const message={subject:'سلام / שלום',body:'مرحبا بالعالم\nEnglish 123\nשלום עולם\nاردو'};const api=init(async(cmd,args)=>{assert.equal(cmd,'mail_request');assert.deepEqual(JSON.parse(JSON.stringify(args.data.message)),message);return {accepted:['a@example.com'],rejected:[]};});await api.send('account',message);});
 
@@ -37,3 +37,10 @@ test('starred cursor, forward attachment and delivery summary requests use minim
 test('conversation requests send only the selected account and identifiers',async()=>{const calls=[];const api=init(async(cmd,args)=>{calls.push(JSON.parse(JSON.stringify(args)));return {};});await api.conversationHeaders('a',['<a@x>','<a@x>']);await api.conversationSearch('a',['<a@x>']);assert.deepEqual(calls,[{op:'conversationHeaders',data:{id:'a',ids:['<a@x>']}},{op:'conversationSearch',data:{id:'a',ids:['<a@x>']}}]);});
 
 test('delivery recovery sends only scoped IDs and explicit discard confirmation, never SMTP content',async()=>{const calls=[];const api=init(async(cmd,args)=>{calls.push(JSON.parse(JSON.stringify(args)));return true;});await api.deliveryRecovery('a');await api.retrySentCopy('a','delivery');await api.dismissDelivery('a','delivery');assert.deepEqual(calls,[{op:'deliveryRecovery',data:{id:'a'}},{op:'retrySentCopy',data:{id:'a',deliveryId:'delivery'}},{op:'dismissDelivery',data:{id:'a',deliveryId:'delivery',confirm:'DISCARD'}}]);});
+
+test('native appearance bridge uses only the current window theme API',async()=>{
+ const calls=[];const window={__TAURI__:{core:{invoke:()=>{throw Error('unexpected command');}},window:{getCurrentWindow:()=>({setTheme:async mode=>calls.push(mode)})}}};
+ vm.runInNewContext(script,{window,Error});
+ for(const mode of ['dark','light',null])await window.mailAPI.windowTheme(mode);
+ assert.deepEqual(calls,['dark','light',null]);
+});
