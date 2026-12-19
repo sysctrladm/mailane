@@ -1,8 +1,14 @@
-# Mailane v1.0.2
+# Mailane v1.0.4
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new in v1.0.2
+## What’s new in v1.0.4
+
+- Shared bottom-center Undo Send and Undo Delete notices with shrinking time bars; delayed send closes the composer after saving an encrypted draft.
+- The All Accounts trigger no longer duplicates the Inbox unread count.
+- Responsive single-row formatting toolbar with More Formatting overflow.
+
+## Preserved v1.0.2 improvements
 
 - All Accounts combines standard mailboxes, unread and Todo counts, search and conversations while keeping each message tied to its original account. Choose an individual account for custom folders.
 - Compose from All Accounts requires choosing From. Reply, Forward and saved drafts retain their original account; the signature follows the selected sender.

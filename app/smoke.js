@@ -5,7 +5,8 @@
  window.__mailaneSmokeActive=true;
  const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
- const click=sel=>{const el=document.querySelector(sel);assert(el,'Missing '+sel);el.click();};
+ const formatControl=label=>{const selector='button[aria-label="'+label+'"]';let el=document.querySelector('.format-bar '+selector);if(!el){const overflow=document.querySelector('.format-overflow');if(overflow?.hidden)document.querySelector('.format-bar button[aria-label="More Formatting"]').click();el=overflow?.querySelector(selector);}return el;};
+ const click=sel=>{const match=sel.match(/^\.format-bar button\[aria-label="([^"]+)"\]$/);const el=match?formatControl(match[1]):document.querySelector(sel);assert(el,'Missing '+sel);el.click();};
  let stage='first launch';
  try{
   const smokePassword='local smoke test password';
@@ -151,7 +152,7 @@
   }
   await setPref({theme:originalTheme});selected=null;render();
   stage='connected mailbox and settings';
-  assert(!document.querySelector('.account-trigger .account-unread'),'Toolbar count still present');assert(document.querySelector('.sync-status svg'),'Sync status icon missing');assert(Math.abs(document.querySelector('.rail-settings').getBoundingClientRect().bottom-document.querySelector('.sync-status').getBoundingClientRect().bottom)<1,'Navigation footer alignment differs');assert(document.querySelector('#count').textContent.includes('Unread'),'Folder unread count missing');
+  assert(!document.querySelector('.account-trigger .account-unread,.account-trigger .all-account-count'),'Toolbar count still present');assert(document.querySelector('.sync-status svg'),'Sync status icon missing');assert(Math.abs(document.querySelector('.rail-settings').getBoundingClientRect().bottom-document.querySelector('.sync-status').getBoundingClientRect().bottom)<1,'Navigation footer alignment differs');assert(document.querySelector('#count').textContent.includes('Unread'),'Folder unread count missing');
   stage='compact synchronization popup';
   const syncKey=JSON.stringify([accountId,folder]),priorSync=syncStates[syncKey],priorSynced=folderStats.syncedAt;
   try{
@@ -287,7 +288,7 @@
   stage='continuous composer border';
   const frame=editor.closest('.rich-wrap'),host=editor.closest('.editor-host');assert(getComputedStyle(frame).overflow==='hidden'&&getComputedStyle(host).borderBottomLeftRadius!=='0px'&&getComputedStyle(host).borderBottomRightRadius!=='0px','Composer editor is not clipped to the rounded frame');
   stage='anchored formatting menus and palettes';
-  for(const label of ['Paragraph Style','Font Family','Font Size','Text Color','Highlight']){const trigger=document.querySelector('.format-bar button[aria-label="'+label+'"]');assert(trigger,'Missing '+label);trigger.click();const p=document.querySelector('.editor-popover');const a=trigger.getBoundingClientRect(),b=p.getBoundingClientRect();assert(!p.hidden&&Math.abs(b.top-a.bottom)<=1,'Popover has a gap: '+label);assert(p.scrollWidth<=p.clientWidth+1,'Popover horizontal overflow: '+label);if(label==='Text Color'||label==='Highlight')assert([...p.querySelectorAll('.palette-choice')].every(c=>!c.textContent),'Hex text visible in palette');trigger.click();}
+  for(const label of ['Paragraph Style','Font Family','Font Size','Text Color','Highlight']){const trigger=formatControl(label);assert(trigger,'Missing '+label);trigger.click();const p=document.querySelector('.editor-popover');const a=trigger.getBoundingClientRect(),b=p.getBoundingClientRect();assert(!p.hidden&&Math.abs(b.top-a.bottom)<=1,'Popover has a gap: '+label);assert(p.scrollWidth<=p.clientWidth+1,'Popover horizontal overflow: '+label);if(label==='Text Color'||label==='Highlight')assert([...p.querySelectorAll('.palette-choice')].every(c=>!c.textContent),'Hex text visible in palette');trigger.click();}
   stage='current formatting values';
   engine.commands.setTextSelection(1);engine.commands.setHeading({level:2});assert(document.querySelector('[aria-label="Paragraph Style"] span').textContent==='Heading 2','Paragraph label is stale');engine.commands.setParagraph();
   engine.commands.setTextSelection({from:1,to:5});engine.commands.setFontSize('18px');engine.commands.setFontFamily('Georgia, serif');assert(document.querySelector('[aria-label="Font Size"] span').textContent==='18'&&document.querySelector('[aria-label="Font Family"] span').textContent==='Georgia','Font labels are stale');engine.commands.unsetFontSize();engine.commands.unsetFontFamily();
@@ -295,7 +296,7 @@
   engine.commands.setTextSelection({from:1,to:5});click('.format-bar button[aria-label="Bold"]');assert(editor.querySelector('strong'),'Bold selection lost');
   click('.format-bar button[aria-label="Bold"]');
   engine.commands.setTextSelection(engine.state.doc.content.size-1);
-  const checkPopover=()=>{const p=document.querySelector('.editor-popover'),anchor=document.querySelector('.format-bar button[aria-expanded=true]').getBoundingClientRect(),r=p.getBoundingClientRect(),body=document.querySelector('#modal').getBoundingClientRect();assert(p.parentElement.id==='modal'&&p.classList.contains('app-popover')&&Math.abs(r.top-anchor.bottom)<=1&&r.bottom<=body.bottom+2&&r.height>20,'Popover detached from button or leaves modal');};
+  const checkPopover=()=>{const p=document.querySelector('.editor-popover'),anchor=document.querySelector('.format-bar button[aria-expanded=true]:not([aria-label="More Formatting"]),.format-overflow button[aria-expanded=true]').getBoundingClientRect(),r=p.getBoundingClientRect(),body=document.querySelector('#modal').getBoundingClientRect();assert(p.parentElement.id==='modal'&&p.classList.contains('app-popover')&&Math.abs(r.top-anchor.bottom)<=1&&r.bottom<=body.bottom+2&&r.height>20,'Popover detached from button or leaves modal');};
   stage='link popover escape';click('.format-bar button[aria-label="Insert Link"]');assert(!document.querySelector('.editor-popover').hidden&&getComputedStyle(document.querySelector('.editor-popover')).position==='absolute','Link popover not anchored');checkPopover();document.querySelector('[aria-label="Link URL"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));assert(document.querySelector('.editor-popover').hidden&&document.querySelector('#modal').open,'Escape closed composer or failed to dismiss popover');
   stage='link insertion';
   click('.format-bar button[aria-label="Insert Link"]');const link=document.querySelector('[aria-label="Link URL"]');link.value='https://example.invalid';document.querySelector('[aria-label="Link Text"]').value='Example';click('.editor-popover button[aria-label="Apply Link"]');

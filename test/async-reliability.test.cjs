@@ -9,7 +9,7 @@ test('older summary results cannot replace newer data or repopulate a locked mai
 });
 test('superseded draft open and lock cannot open a stale composer',async()=>{
  const a=defer(),b=defer(),c=defer(),queue=[a,b,c],opened=[];const code=ui.slice(ui.indexOf('async function openMessage('),ui.indexOf('selected=m;selectionAnchor=id(m);',ui.indexOf('async function openMessage(')))+'}';
- const ctx=vm.createContext({api:{draftGet:()=>queue.shift().promise},vaultState:{unlocked:true},accountId:'a',view:'drafts',readId:0,conversation:null,conversationDismissedKey:null,clearBulk(){},$:()=>({open:false}),compose:(_,mode,d)=>opened.push(d.id),toast(){}});vm.runInContext(code,ctx);
+ const ctx=vm.createContext({api:{draftGet:()=>queue.shift().promise},vaultState:{unlocked:true},accountId:'a',view:'drafts',pendingSend:null,readId:0,conversation:null,conversationDismissedKey:null,clearBulk(){},$:()=>({open:false}),compose:(_,mode,d)=>opened.push(d.id),toast(){}});vm.runInContext(code,ctx);
  const m={accountId:'a',draftId:'draft'};const first=ctx.openMessage(m),second=ctx.openMessage(m);b.resolve({id:'new'});await second;a.resolve({id:'old'});await first;assert.deepEqual(opened,['new']);const third=ctx.openMessage(m);ctx.vaultState.unlocked=false;c.resolve({id:'private'});await third;assert.deepEqual(opened,['new']);
 });
 test('attachment download does not open the save panel if the vault locks during retrieval',async()=>{

@@ -148,20 +148,21 @@ function undoAccountIdentity(a){
 }
 function recordDeleted(receipts,success){
  if(!success||!vaultState.unlocked)return;
+ clearUndoNotice('delete');
  undoDeletes=(receipts||[]).filter(r=>r?.message?.accountId&&r.destination&&r.originalValidity).map(r=>({...r,identity:undoAccountIdentity(accounts.find(a=>a.id===r.message.accountId))})).filter(r=>r.identity);
 }
 function deleteFeedback(text,success){
  if(!vaultState.unlocked)return;
+ clearUndoNotice('delete');
  if(!success||!undoDeletes.length){toast(text+(success?' · Undo unavailable for this server response.':''));return;}
  const count=undoDeletes.length;
- toast(text+(count<success?' · '+count+' can be restored':''));
- const undo=button('Undo Delete',null,undoLastDelete,'toast-undo');
- undo.title='Undo Delete (⌘Z)';$('toast').append(undo);
+ showUndoNotice('delete',text+(count<success?' · '+count+' can be restored':''),10,undoLastDelete,()=>{undoDeletes=[];});
 }
 async function undoLastDelete(){
  if(!vaultState.unlocked||$('modal').open||bulkBusy||pendingActions.size)return;
+ const notice=undoNotices.get('delete');if(notice&&performance.now()>=notice.deadline){undoDeletes=[];clearUndoNotice('delete');}
  if(!undoDeletes.length){toast('No deletion to undo');return;}
- const receipts=undoDeletes;undoDeletes=[];bulkBusy=true;
+ const receipts=undoDeletes;undoDeletes=[];clearUndoNotice('delete');bulkBusy=true;
  let success=0,failed=0;const changed=new Map();
  try{
   for(const receipt of receipts){

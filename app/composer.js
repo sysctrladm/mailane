@@ -1,5 +1,33 @@
 'use strict';
-let closeActiveComposer=null,undoActiveComposer=null;
+let closeActiveComposer=null,undoActiveComposer=null,pendingSend=null;
+const undoNotices=new Map();
+function clearUndoNotice(kind){const entry=undoNotices.get(kind);if(!entry)return;clearTimeout(entry.timer);entry.el.remove();undoNotices.delete(kind);}
+function showUndoNotice(kind,label,seconds,undo,expire){
+ clearUndoNotice(kind);const el=node('div','undo-notice'),row=node('div','undo-notice-row'),bar=node('div','undo-time-track'),fill=node('div','undo-time-fill');
+ row.setAttribute('role','status');row.append(icon(kind==='send'?'send':'trash'),node('span','undo-notice-label',label),button('Undo',null,()=>{const entry=undoNotices.get(kind);if(entry&&performance.now()<entry.deadline)undo();},'undo-notice-button'));bar.setAttribute('aria-hidden','true');bar.append(fill);el.append(row,bar);$('undo-notices').append(el);
+ fill.style.animationDuration=seconds+'s';const deadline=performance.now()+seconds*1000;const timer=setTimeout(()=>{clearUndoNotice(kind);expire?.();},seconds*1000);undoNotices.set(kind,{el,timer,deadline});
+}
+function cancelPendingSend(){if(!pendingSend||pendingSend.sending)return;pendingSend.controller.abort();pendingSend=null;clearUndoNotice('send');}
+function sendIdentity(a){return a?JSON.stringify([a.id,a.email,a.username,a.smtpHost,a.smtpPort,a.smtpSecure]):null;}
+async function queueDelayedSend(draft,input,seconds){
+ const identity=sendIdentity(accounts.find(a=>a.id===draft.accountId));const job={draft,controller:new AbortController(),sending:false};pendingSend=job;
+ const undo=()=>{if(pendingSend!==job||job.sending)return;cancelPendingSend();if(!vaultState.unlocked)return;if($('modal').open){toast('Sending cancelled. Open Drafts to edit your message.');return;}compose(draft.original||null,draft.mode,draft);};
+ showUndoNotice('send','Sending message…',seconds,undo);
+ try{
+  if(!await waitToSend(seconds,()=>{},job.controller.signal)||job.controller.signal.aborted||pendingSend!==job||!vaultState.unlocked)return;
+  clearUndoNotice('send');if(!identity||identity!==sendIdentity(accounts.find(a=>a.id===draft.accountId))){toast('Sending cancelled. Account changed; draft retained.');return;}
+  job.sending=true;
+  if(!await authoriseMailAccount(draft.accountId)||!vaultState.unlocked||pendingSend!==job)return;
+  await api.draftSave({...draft,deliveryPending:true});
+  if(!vaultState.unlocked||pendingSend!==job||identity!==sendIdentity(accounts.find(a=>a.id===draft.accountId)))return;
+  let r;try{r=await api.send(draft.accountId,input);}catch(e){if(e.message.startsWith('Not Sent: ')&&vaultState.unlocked)await api.draftSave(draft);throw e;}
+  if(!r.accepted?.length||r.rejected?.length){if(vaultState.unlocked)toast('Delivery may be incomplete. Check Sent before retrying.');return;}
+  try{await api.draftDelete(draft.accountId,draft.draftId);}catch{if(vaultState.unlocked)toast('Message accepted, but draft cleanup failed. Check Sent before retrying.');return;}
+  if(vaultState.unlocked)toast(r.deliveryRecorded===false?'Message accepted; local delivery record failed. Check Sent, do not resend.':'Message sent');
+ }catch(e){if(vaultState.unlocked)toast(e.message+' · Draft retained. Check Sent before retrying.');}
+ finally{if(pendingSend===job){pendingSend=null;clearUndoNotice('send');if(vaultState.unlocked&&view==='drafts')load();}}
+}
+
 function compose(m,mode=m?'reply':'new',draft=null){if(!accounts.length){accountForm();return;}if(m&&!draft&&!isDemo()&&!m.mimeVersion){toast('Wait for this message to finish loading before replying or forwarding.');return;}const d=$('modal'),c=modal({new:'New Message',reply:'Reply',replyAll:'Reply All',forward:'Forward'}[mode],false),f=node('form','compose-form');d.classList.add('compose-dialog');f.id='compose-form';c.append(f);const from=node('label','field','From'),s=node('select');const chosen=senderFor(accounts,draft,m,accountId);if(!chosen){const pick=new Option('Choose sending account','');pick.disabled=true;s.append(pick);}for(const a of accounts)s.append(new Option(a.label+' · '+a.email,a.id));s.required=true;s.setAttribute('aria-label','Sending Account');s.value=chosen;from.append(s);f.append(from);
  const initial=m?replyRecipients(m,accounts.map(a=>a.email),mode):{to:'',cc:''};const to=technicalInput(field(f,'to','To',draft?.to??initial.to));to.required=false;const controls=node('div','recipient-controls');to.parentElement.classList.add('to-field');const recipientRow=node('div','recipient-row');to.parentElement.append(recipientRow);recipientRow.append(to,controls);
  for(const [name,value] of [['cc',draft?.cc??initial.cc],['bcc',draft?.bcc??'']]){const input=technicalInput(field(f,name,name==='cc'?'Cc':'Bcc',value)),label=input.parentElement;label.hidden=!value;const b=button(name==='cc'?'Cc':'Bcc',null,()=>{if(!label.hidden&&input.value.trim()){input.focus();return;}label.hidden=!label.hidden;b.setAttribute('aria-expanded',String(!label.hidden));if(!label.hidden)input.focus();},'recipient-toggle');b.setAttribute('aria-expanded',String(!label.hidden));controls.append(b);}
@@ -13,7 +41,7 @@ function compose(m,mode=m?'reply':'new',draft=null){if(!accounts.length){account
  // Keep only the original fields required for reply headers and forwarding; never store a password or an entire cached message.
  const original=m?Object.fromEntries(['accountId','from','address','date','subject','to','cc','replyTo','messageId','references'].map(k=>[k,m[k]])):null;
  if(original){original.body=m.body||safeTree(m.html).textContent;original.html=m.html||'';}
- let deliveryPending=!!draft?.deliveryPending,working=false,delayController=null,delayFinished=null;
+ let deliveryPending=!!draft?.deliveryPending,working=false;
  const snapshot=()=>{if(editor.engine.getHTML().length>1_900_000)throw Error('Message formatting exceeds the draft size limit. Remove some inline images.');return {draftId,accountId:s.value,mode,original,to:to.value,cc:f.elements.cc.value,bcc:f.elements.bcc.value,subject:subject.value,html:editor.html(),preview:editor.text().slice(0,220),files:files.map(x=>({...x})),includeSignature,includeQuote:includeQuote.checked,deliveryPending};};
  const persistence=draftPersistence(api,draftId,draft?.accountId??null);
  const writer=draftWriter({snapshot,...persistence,existing:!!draft,report:(state,e)=>{saveStatus.textContent=state==='waiting'?'Unsaved Changes…':state==='saving'?'Saving Draft…':state==='saved'?'Draft Saved Locally':'Draft not saved: '+e.message;saveStatus.classList.toggle('danger',state==='error');}});
@@ -26,33 +54,27 @@ function compose(m,mode=m?'reply':'new',draft=null){if(!accounts.length){account
  }
  if(deliveryPending)err.textContent='A previous send may have reached your provider. Check Sent before trying again to avoid duplicate delivery.';
  const refreshDrafts=()=>{if(view==='drafts')load();};
- function finish(){delayController?.abort();stopWatchingClose();writer.stop();closeActiveComposer=null;undoActiveComposer=null;window.removeEventListener('focus',resetPicker);editor.dispose();d.close();refreshDrafts();}
+ function finish(){stopWatchingClose();writer.stop();closeActiveComposer=null;undoActiveComposer=null;window.removeEventListener('focus',resetPicker);editor.dispose();d.close();refreshDrafts();}
  function applySender(){const chosen=!!s.value;for(const child of f.children)if(child!==from&&child!==err)child.inert=!chosen;send.disabled=add.disabled=!chosen||working;}
  function lock(on){working=on;f.inert=on;keep.disabled=discard.disabled=on;applySender();if(on)d.setAttribute('aria-busy','true');else d.removeAttribute('aria-busy');}
  function canLeave(){if(working)return false;if(forwardFailed){err.textContent='Retry or explicitly omit the original attachments first.';return false;}if(attachmentPicker||readingFiles||editor.pending?.()){err.textContent='Wait for the attachments or inline picture to finish loading.';return false;}return true;}
  const saveClose=async()=>{if(!canLeave())return false;lock(true);try{await writer.flush();finish();return true;}catch(e){err.textContent='Could not save draft: '+e.message;return false;}finally{lock(false);}};
  const discard=button('Discard','trash',async()=>{if(working||readingFiles||attachmentPicker||editor.pending?.())return;if(writer.hasChanges()&&!confirm('Permanently discard this unsent draft?'))return;lock(true);try{if(writer.hasChanges())await writer.discard();finish();}catch(e){err.textContent='Could not discard draft: '+e.message;}finally{lock(false);}},'outline danger');
  const keep=button('Save and Close','save',saveClose,'outline');
- const cancelSend=button('Undo Send',null,()=>delayController?.abort(),'outline');cancelSend.hidden=true;
- closeActiveComposer=async()=>{if(delayController){delayController.abort();await delayFinished;}return saveClose();};
- d.oncancel=e=>{e.preventDefault();if(!attachmentPicker&&Date.now()>=attachmentGrace&&!editor.dismissTransient())saveClose();};const stopWatchingClose=watchComposerClose(d,f,()=>{delayController?.abort();window.removeEventListener('focus',resetPicker);editor.dispose();writer.stop();closeActiveComposer=null;undoActiveComposer=null;});
- add.classList.add('footer-attach');foot.append(saveStatus,add,discard,keep,cancelSend,send);$('modal-content').append(foot);applySender();
- f.onsubmit=async e=>{e.preventDefault();if(!api||s.value==='demo'){err.textContent='Connect a real mail account first.';return;}if(!canLeave())return;if(!s.value){err.textContent='Choose a sending account.';s.focus();return;}
+ closeActiveComposer=async()=>{return saveClose();};
+ d.oncancel=e=>{e.preventDefault();if(!attachmentPicker&&Date.now()>=attachmentGrace&&!editor.dismissTransient())saveClose();};const stopWatchingClose=watchComposerClose(d,f,()=>{window.removeEventListener('focus',resetPicker);editor.dispose();writer.stop();closeActiveComposer=null;undoActiveComposer=null;});
+ add.classList.add('footer-attach');foot.append(saveStatus,add,discard,keep,send);$('modal-content').append(foot);applySender();
+ f.onsubmit=async e=>{e.preventDefault();if(!api||s.value==='demo'){err.textContent='Connect a real mail account first.';return;}if(!canLeave())return;if(pendingSend){err.textContent='Finish or undo the pending send first.';return;}if(!s.value){err.textContent='Choose a sending account.';s.focus();return;}
  const input=Object.fromEntries(new FormData(f));delete input[''];const attachments=files.map(x=>({...x}));const quoteHtml=includeQuote.checked?quote.innerHTML:'';try{Object.assign(input,outgoingContent(editor.html(),sigContent.innerHTML+quoteHtml,attachments),{attachments});}catch(e){err.textContent=e.message;return;}if(!input.to.trim()&&!input.cc.trim()&&!input.bcc.trim()){err.textContent='Enter at least one recipient.';return;}if(mode==='reply'||mode==='replyAll'){input.inReplyTo=m?.messageId;input.references=m?.references;}
- const priorDeliveryPending=deliveryPending;let smtpStarted=false;if(!confirm(deliveryPending?'Previous delivery is uncertain. Have you checked Sent, and do you want to send again?':'Send this email to the entered recipients?'))return;
- lock(true);sendProgress(true);err.textContent='';let finishDelay;
+ const priorDeliveryPending=deliveryPending;let smtpStarted=false;if((deliveryPending||!sendDelay(prefs.send_delay))&&!confirm(deliveryPending?'Previous delivery is uncertain. Have you checked Sent, and do you want to send again?':'Send this email to the entered recipients?'))return;
+ lock(true);sendProgress(true);err.textContent='';
  try{const delay=sendDelay(prefs.send_delay);if(delay){
-   // Persist an ordinary unsent draft before starting the cancellable countdown.
-   // Do not create a delivery record or contact SMTP until the timer completes.
-   delayController=new AbortController();delayFinished=new Promise(resolve=>{finishDelay=resolve;});
+   if(!await authoriseMailAccount(s.value)||!vaultState.unlocked||!d.open||!f.isConnected)return;
    writer.touch();await writer.flush();
-   cancelSend.hidden=false;cancelSend.focus();const controller=delayController;
-   const proceed=await waitToSend(delay,n=>{send.querySelector('span').textContent='Sending in '+n+'s…';saveStatus.textContent='Undo Send available';},controller.signal);
-   cancelSend.hidden=true;
-   if(!proceed||controller.signal.aborted||!vaultState.unlocked||!d.open||!f.isConnected){err.textContent='Sending cancelled. Your draft is saved.';return;}
-   delayController=null;
+   if(!vaultState.unlocked||!d.open||!f.isConnected)return;
+   const saved=snapshot();finish();void queueDelayedSend(saved,input,delay);return;
  }
  if(!await authoriseMailAccount(s.value))return;
  if(!vaultState.unlocked||!d.open||!f.isConnected)return;
- deliveryPending=true;writer.touch();await writer.flush();if(!vaultState.unlocked||!d.open||!f.isConnected)throw Error('Sending cancelled');smtpStarted=true;const r=await api.send(s.value,input);if(r.rejected?.length||!r.accepted?.length){err.textContent='Delivery may be incomplete. Draft retained. Check with your provider before retrying.';return;}try{await writer.discard();finish();toast(r.deliveryRecorded===false?'Message accepted; local delivery record failed. Check Sent, do not resend.':'Message sent');}catch(e){finish();toast('Message accepted, but local draft cleanup failed. Check Sent before retrying.');}}catch(e){if(!smtpStarted||e.message.startsWith('Not Sent: ')){deliveryPending=priorDeliveryPending;writer.touch();await writer.flush().catch(()=>{});err.textContent=e.message+' · This attempt did not send a message.';}else err.textContent=e.message+' · Draft retained if saved. If delivery is uncertain, check with your provider before retrying.';}finally{delayController=null;cancelSend.hidden=true;sendProgress(false);lock(false);finishDelay?.();}};
+ deliveryPending=true;writer.touch();await writer.flush();if(!vaultState.unlocked||!d.open||!f.isConnected)throw Error('Sending cancelled');smtpStarted=true;const r=await api.send(s.value,input);if(r.rejected?.length||!r.accepted?.length){err.textContent='Delivery may be incomplete. Draft retained. Check with your provider before retrying.';return;}try{await writer.discard();finish();toast(r.deliveryRecorded===false?'Message accepted; local delivery record failed. Check Sent, do not resend.':'Message sent');}catch(e){finish();toast('Message accepted, but local draft cleanup failed. Check Sent before retrying.');}}catch(e){if(!smtpStarted||e.message.startsWith('Not Sent: ')){deliveryPending=priorDeliveryPending;writer.touch();await writer.flush().catch(()=>{});err.textContent=e.message+' · This attempt did not send a message.';}else err.textContent=e.message+' · Draft retained if saved. If delivery is uncertain, check with your provider before retrying.';}finally{sendProgress(false);lock(false);}};
  if(s.value)editor.engine.commands.focus();else s.focus();}

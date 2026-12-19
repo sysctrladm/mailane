@@ -1,5 +1,6 @@
 'use strict';
 function removeAccountForm(a){
+ if(pendingSend?.draft.accountId===a.id){toast('Finish or undo the pending send before removing this account.');return;}
  const c=modal('Remove Account',false),d=$('modal');
  c.append(node('p','notice',`Remove ${a.label} (${a.email}) from Mailane? Its local cache and drafts will be deleted. Mail on the server is not affected.`));
  const label=node('label','setting credential-cleanup'),desc=node('div'),check=node('input');check.type='checkbox';check.checked=true;check.setAttribute('aria-label','Clear Account Credentials');desc.append(node('h3','','Clear Stored Credentials'),node('p','','Delete Mailane’s stored credentials for this account only. Other accounts and apps are not affected.'));label.append(desc,check);c.append(label);
@@ -31,6 +32,7 @@ function accountTestProgress(save,active){
  save.classList.toggle('is-testing',active);save.replaceChildren(...(active?[icon('spinner')]:[]),node('span','',active?'Testing…':'Test and Save'));save.setAttribute('aria-busy',String(active));
 }
 function accountForm(a){
+ if(a&&pendingSend?.draft.accountId===a.id){toast('Finish or undo the pending send before editing this account.');return;}
  const c=modal(a?'Edit Account':'Add Mail Account',false),d=$('modal'),f=node('form','account-form');d.classList.add('account-dialog');f.id='mail-account-form';
  c.append(node('p','notice','Use your mail login password, or an app-specific password if your provider requires one (Gmail, iCloud or Yahoo). Microsoft OAuth is not supported yet. Both servers are tested before saving.'),f);
  const email=technicalInput(field(f,'email','Email Address',a?.email,'email'),'email');email.required=true;

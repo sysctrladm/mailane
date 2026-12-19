@@ -27,11 +27,11 @@ test('toolbar bounds selector to 240px, truncates label only and retains centere
  assert.match(css,/grid-template-columns:minmax\(0,1fr\) min\(48%,640px\) minmax\(0,1fr\)/);
 });
 
-test('All Accounts appears first and shows the combined unread count',()=>{
+test('All Accounts appears first without duplicating the unread count in the trigger',()=>{
  const accounts=[{id:'a',label:'Alpha',email:'a@example.invalid'},{id:'b',label:'Beta',email:'b@example.invalid'}];
  const {trigger,menu}=fixture({id:ALL_ACCOUNTS,label:'All Accounts'},accounts,{a:{unread:8},b:{unread:7}});
  assert.equal(trigger.children[0].text,'All Accounts');
- assert.equal(trigger.children[1].text,'15');
+ assert.equal(trigger.children.length,2);assert.equal(trigger.children[1].cls,'down');
  assert.equal(menu.children[0].dataset.accountId,ALL_ACCOUNTS);
  assert.equal(menu.children[0].children[2].text,'15');
  assert.equal(menu.children[1].children[2].text,'8');

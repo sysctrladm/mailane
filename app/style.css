@@ -595,6 +595,27 @@ html[data-theme=dark]{--message-selected:#263b53;--message-selection-border:#466
 
 /* The unified view keeps the original rows, with a compact account identifier. */
 .message-account-label{font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:38%;flex:0 1 auto;margin-inline-start:auto}
-.all-account-count{flex:none;white-space:nowrap}
 
-#toast .toast-undo{display:inline-flex;margin-inline-start:12px;padding:3px 9px;color:inherit;border:1px solid currentColor;background:transparent;min-height:25px;font-weight:600}
+
+/* Shared undo notices: independent of ordinary status messages. */
+#undo-notices{position:fixed;bottom:23px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:4;width:max-content;max-width:90vw;pointer-events:none}
+#undo-notices:not(:empty)~#toast{bottom:150px}
+.undo-notice{pointer-events:auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 4px 24px #0002;width:320px;max-width:90vw}
+.undo-notice-row{display:flex;align-items:center;gap:10px;padding:9px 12px;min-height:40px}
+.undo-notice-row>svg{width:17px;height:17px;flex:none;color:var(--soft)}
+.undo-notice-label{flex:1;min-width:0;overflow-wrap:anywhere}
+.undo-notice-button{color:var(--accent);font-weight:600;background:transparent;border:0;min-height:28px;padding:4px 6px}
+.undo-time-track{height:3px;background:var(--line)}
+.undo-time-fill{height:100%;background:var(--muted);transform-origin:left;animation:undo-time linear forwards}
+@keyframes undo-time{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+@media(prefers-reduced-motion:reduce){.undo-time-fill{animation-timing-function:steps(10,end)}}
+.rich-wrap .format-bar{display:flex;flex-wrap:nowrap;overflow:hidden;min-width:0}
+.rich-wrap .format-bar .format-group{flex:none;flex-wrap:nowrap}
+.rich-wrap .format-bar>button{flex:none}
+.format-overflow{position:absolute;z-index:12;display:flex;flex-direction:column;gap:6px;padding:8px;max-width:calc(100% - 12px);overflow:auto;background:var(--card)}
+.format-overflow[hidden],.format-bar>button[hidden]{display:none!important}
+.format-overflow .format-group{border:0;flex-wrap:wrap;padding:2px;gap:4px}
+#modal .format-overflow .format-button{width:30px;height:30px;min-height:30px;padding:5px;background:transparent;border:1px solid transparent}
+#modal .format-overflow .format-button:hover,#modal .format-overflow .format-button[aria-pressed=true]{background:var(--hover);border-color:var(--line)}
+#modal .format-overflow .format-dropdown{min-height:30px;height:30px;font-size:12px;padding:0 8px}
+#modal .format-overflow .color-control{width:28px;height:28px;min-height:28px}
