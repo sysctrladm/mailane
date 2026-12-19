@@ -9,8 +9,9 @@ use futures_executor::block_on;
 use imap_proto::{
     rfc3501::{
         body::{MessageSection, SectionPath},
-        AttributeValue, Capability, Status,
+        AttributeValue, Capability, ResponseCode, Status,
     },
+    rfc4315::UidSetMember,
     MailboxDatum, Response,
 };
 use native_tls::TlsStream;
@@ -160,6 +161,8 @@ impl FetchedMessage {
     }
 }
 
+type UidMoveMapping = Option<(u32, Vec<(u32, u32)>)>;
+
 pub(crate) struct Session<T: Read + Write + Unpin = Transport> {
     inner: async_imap::Session<BlockingIo<T>>,
     usable: bool,
@@ -231,7 +234,10 @@ impl<T: Read + Write + Unpin + Send> Session<T> {
                         }
                         self.usable = true;
                         return match status {
-                            Status::Ok => Ok(()),
+                            Status::Ok => {
+                                accept(reply.parsed());
+                                Ok(())
+                            }
                             Status::No => {
                                 Err(async_imap::error::Error::No("IMAP command refused".into()))
                             }
@@ -385,10 +391,99 @@ impl<T: Read + Write + Unpin + Send> Session<T> {
         block_on(self.inner.uid_mv(set, folder))
     }
 
+    // UID MOVE returns COPYUID when the server supports UID mapping. Accept only
+    // a bounded, complete mapping for the exact requested set. A successful move
+    // without COPYUID still succeeds, but cannot be safely undone.
+    pub(crate) fn uid_move_mapping(
+        &mut self,
+        uids: &[u32],
+        folder: &str,
+    ) -> ImapResult<UidMoveMapping> {
+        let set = uids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let quoted = folder.replace('\\', "\\\\").replace('"', "\\\"");
+        let mut mapping = None;
+        let mut conflict = false;
+        self.checked_command(&format!("UID MOVE {set} \"{quoted}\""), |response| {
+            let outcome = match response {
+                Response::Done {
+                    status: Status::Ok,
+                    outcome,
+                    ..
+                }
+                | Response::Data {
+                    status: Status::Ok,
+                    outcome,
+                } => outcome,
+                _ => return,
+            };
+            if let Some(ResponseCode::CopyUid(validity, from, to)) = &outcome.code {
+                let next = copy_uid_mapping(uids, *validity, from, to);
+                if next.is_none() || (mapping.is_some() && mapping != next) {
+                    conflict = true;
+                }
+                mapping = next;
+            }
+        })?;
+        Ok(if conflict { None } else { mapping })
+    }
+
     pub(crate) fn append_seen(&mut self, folder: &str, raw: &[u8]) -> ImapResult<()> {
         self.ensure_usable()?;
         block_on(self.inner.append(folder, Some("(\\Seen)"), None, raw))
     }
+}
+
+fn expand_uid_set(set: &[UidSetMember], limit: usize) -> Option<Vec<u32>> {
+    let mut out = Vec::new();
+    for member in set {
+        match member {
+            UidSetMember::Uid(uid) => out.push(*uid),
+            UidSetMember::UidRange(range) => {
+                let first = *range.start();
+                let last = *range.end();
+                if u64::from(first.abs_diff(last)) + 1 > limit.saturating_sub(out.len()) as u64 {
+                    return None;
+                }
+                if first <= last {
+                    out.extend(first..=last);
+                } else {
+                    out.extend((last..=first).rev());
+                }
+            }
+        }
+        if out.len() > limit {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+fn copy_uid_mapping(
+    requested: &[u32],
+    validity: u32,
+    source: &[UidSetMember],
+    destination: &[UidSetMember],
+) -> UidMoveMapping {
+    if requested.is_empty() || requested.len() > 100 || validity == 0 {
+        return None;
+    }
+    let from = expand_uid_set(source, requested.len())?;
+    let to = expand_uid_set(destination, requested.len())?;
+    if from.len() != requested.len()
+        || to.len() != requested.len()
+        || from.contains(&0)
+        || to.contains(&0)
+        || from.iter().copied().collect::<HashSet<_>>() != requested.iter().copied().collect()
+        || from.iter().copied().collect::<HashSet<_>>().len() != requested.len()
+        || to.iter().copied().collect::<HashSet<_>>().len() != requested.len()
+    {
+        return None;
+    }
+    Some((validity, from.into_iter().zip(to).collect()))
 }
 
 #[cfg(test)]
@@ -422,6 +517,23 @@ mod tests {
             "password",
         )
         .unwrap()
+    }
+
+    #[test]
+    fn move_receipts_require_success_and_exact_server_uids() {
+        let mut s = session("* OK [COPYUID 42 7:8 91:92] moved\r\nA0002 OK done\r\nA0003 OK no mapping\r\nA0004 NO [COPYUID 42 7 91] refused\r\nA0005 OK [COPYUID 43 7 109] moved\r\n");
+        assert_eq!(
+            s.uid_move_mapping(&[7, 8], "Trash").unwrap(),
+            Some((42, vec![(7, 91), (8, 92)]))
+        );
+        assert_eq!(s.uid_move_mapping(&[7], "Trash").unwrap(), None);
+        assert!(s.uid_move_mapping(&[7], "Trash").is_err());
+        assert_eq!(
+            s.uid_move_mapping(&[7], "Trash").unwrap(),
+            Some((43, vec![(7, 109)]))
+        );
+        assert!(copy_uid_mapping(&[7], 1, &[8.into()], &[9.into()]).is_none());
+        assert!(copy_uid_mapping(&[7], 1, &[(1..=u32::MAX).into()], &[9.into()]).is_none());
     }
 
     #[test]

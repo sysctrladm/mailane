@@ -1,8 +1,16 @@
-# Mailane v1.0.0
+# Mailane v1.0.2
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new
+## What’s new in v1.0.2
+
+- All Accounts combines standard mailboxes, unread and Todo counts, search and conversations while keeping each message tied to its original account. Choose an individual account for custom folders.
+- Compose from All Accounts requires choosing From. Reply, Forward and saved drafts retain their original account; the signature follows the selected sender.
+- Undo Delete (Command+Z or Edit → Undo Delete) restores the last deletion batch when the server supplies exact COPYUID identities. No undo for permanent deletion or unconfirmed mappings. Undo history is cleared when the vault locks or the app exits.
+- Send Delay in General defaults to ten seconds (Off, 5, 10, 15, 30 or 60 seconds). Undo Send cancels the countdown before SMTP and retains the draft. If the vault locks or the app stops during the countdown, the saved draft stays unsent.
+- The previous Mailane layout, settings, notification sounds and vault design are preserved.
+
+## Preserved v1.0.0 improvements
 
 - Refined conversation rows with dashed guides, centered junction dots, visible subjects, symmetrical row selection and distinct read/unread text.
 - Sender Display preference: Resolved Name uses the original message display name when available; Email Address displays the sender address. Both fall back safely if a header is missing.

@@ -1,5 +1,5 @@
 'use strict';
-function conversationCurrent(state){return conversation===state&&selected&&id(selected)===state.key&&accountId===state.accountId;}
+function conversationCurrent(state){return conversation===state&&selected&&id(selected)===state.key&&includesAccount(state.accountId);}
 function conversationMembers(state,anchor){
  const merged=new Map();for(const m of [...state.headers,...rows,...state.loaded.values()]){const k=id(m);if(!state.removed.has(k))merged.set(k,{...merged.get(k),...m});}
  // Current list flags are authoritative; retain freshly loaded MIME bodies.
@@ -37,12 +37,12 @@ async function conversationMessageAction(state,m,action){
  if(id(m)===state.key){await mutate(m,action);return;}
  const moving=action==='archive'||action==='trash';
  if(moving&&!confirm((action==='archive'?'Archive':'Move to Trash')+' this message only?'))return;
- if(action==='trash'&&m.folder===folders.find(f=>f.specialUse==='\\Trash')?.path){toast('Open Trash to permanently delete this message.');return;}
- const key=id(m);state.pending.add(key);reader();let cacheSaved=true;
- try{if(!isDemo()){if(!await authoriseMailAccount(m.accountId)||!conversationCurrent(state))return;cacheSaved=(await api.action(m,action))?.cacheSaved!==false;}if(!conversationCurrent(state))return;
+ if(action==='trash'&&m.folder===(allAccounts()?allFolders.get(m.accountId):folders)?.find(f=>f.specialUse==='\\Trash')?.path){toast('Open Trash to permanently delete this message.');return;}
+ const key=id(m);state.pending.add(key);reader();let cacheSaved=true,receipt=null;
+ try{if(!isDemo()){if(!await authoriseMailAccount(m.accountId)||!conversationCurrent(state))return;const result=await api.action(m,action);cacheSaved=result?.cacheSaved!==false;receipt=result?.undo;if(action==='trash')recordDeleted(receipt?[receipt]:[],1);}if(!conversationCurrent(state))return;
   if(moving){state.removed.add(key);state.expanded.delete(key);state.loaded.delete(key);const had=rows.some(x=>id(x)===key);rows=rows.filter(x=>id(x)!==key);if(had){total=Math.max(0,total-1);if(m.unread&&typeof folderStats.unread==='number')folderStats.unread=Math.max(0,folderStats.unread-1);}}
   else{const patch=action==='star'||action==='unstar'?{star:action==='star'}:{unread:action==='unread'};Object.assign(m,patch);state.loaded.set(key,m);for(const row of rows.filter(x=>id(x)===key))Object.assign(row,patch);}
-  await refreshSummaries();if(conversationCurrent(state)){list();updateFolderCount();}toast(mailActionFeedback(action,1,0,cacheSaved));
+  await refreshSummaries();if(conversationCurrent(state)){list();updateFolderCount();}if(action==='trash')deleteFeedback(mailActionFeedback(action,1,0,cacheSaved),1);else toast(mailActionFeedback(action,1,0,cacheSaved));
  }catch(e){toast(e.message||String(e));}finally{state.pending.delete(key);if(conversationCurrent(state))reader();}
 }
 function conversationView(anchor){

@@ -32,7 +32,7 @@ test('message avatars and previews are independent opt-in preferences, including
  assert.match(settings,/appearanceToggle\('Show Message Preview','show_message_preview'\)/);
 });
 test('row reconciliation includes both display choices and repeated subjects survive hidden previews',()=>{
- assert.match(ui,/repeatSubject,avatars,preview,prefs.sender_email_only,info.visibleCount/);
+ assert.match(ui,/repeatSubject,avatars,preview,prefs.sender_email_only,allAccounts\(\),allAccounts\(\)\?accounts\.find[^,]+,info.visibleCount/);
  assert.doesNotMatch(ui,/thread-repeat-subject/);
  assert.match(ui,/if\(preview\)content.append\(directional\('div','preview'/);
  assert.match(ui,/if\(avatars\)b.append\(avatar\(m\)\)/);

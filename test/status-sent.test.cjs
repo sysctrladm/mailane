@@ -54,7 +54,7 @@ test('SMTP acceptance is recorded before detached copy; copy failures never repl
 test('composer Send shows progress and restores controls on every outcome',()=>{
  const composer=fs.readFileSync('app/composer.js','utf8');
  assert.match(composer,/lock\(true\);sendProgress\(true\)/);
- assert.match(composer,/finally\{sendProgress\(false\);lock\(false\);\}/);
+ assert.match(composer,/finally\{delayController=null;cancelSend.hidden=true;sendProgress\(false\);lock\(false\);finishDelay\?\.\(\);\}/);
  assert.match(composer,/active\?'Sending…':'Send'/);
  assert.match(composer,/await writer\.discard\(\);finish\(\)/);
  assert.match(css,/\.compose-send\.is-sending svg\.loading-spinner\{animation:mailane-sync-spin/);
@@ -62,13 +62,13 @@ test('composer Send shows progress and restores controls on every outcome',()=>{
 });
 
 // Exercise the real composer submit handler with a controlled native bridge.
-function sendFixture(){
+function sendFixture(delay=0,waitToSend=async()=>true){
  const source=fs.readFileSync('app/composer.js','utf8');
- const handler=source.slice(source.indexOf('f.onsubmit=async e=>'),source.indexOf('\n editor.engine.commands.focus();'));
- const events=[],err={textContent:''},f={};let busy=false,resolve,reject,markStarted;
+ const handler=source.slice(source.indexOf('f.onsubmit=async e=>'),source.indexOf('\n if(s.value)editor.engine.commands.focus();'));
+ const events=[],err={textContent:''},f={isConnected:true};let busy=false,resolve,reject,markStarted;
  const started=new Promise(yes=>{markStarted=yes;});
  const response=new Promise((yes,no)=>{resolve=yes;reject=no;});
- const ctx=vm.createContext({f,err,api:{send:()=>{events.push('smtp');markStarted();return response;}},s:{value:'account'},canLeave:()=>!busy,
+ const ctx=vm.createContext({f,err,sendDelay:n=>n,prefs:{send_delay:delay},waitToSend,AbortController,delayController:null,delayFinished:null,cancelSend:{hidden:true,focus(){}},vaultState:{unlocked:true},d:{open:true},send:{querySelector:()=>({textContent:''})},saveStatus:{textContent:''},api:{send:()=>{events.push('smtp');markStarted();return response;}},s:{value:'account'},canLeave:()=>!busy,
  FormData:class{constructor(){return [['to','test@example.org'],['cc',''],['bcc','']];}},files:[],includeQuote:{checked:false},quote:{innerHTML:''},editor:{html:()=>''},sigContent:{innerHTML:''},outgoingContent:()=>({}),mode:'new',deliveryPending:false,confirm:()=>true,
  lock:v=>{busy=v;events.push(v?'locked':'unlocked');},sendProgress:v=>events.push(v?'sending':'ready'),authoriseMailAccount:async()=>true,
  writer:{touch:()=>{},flush:async()=>{events.push('draft-saved');},discard:async()=>{events.push('draft-discarded');}},finish:()=>events.push('closed'),toast:v=>events.push(v)});
@@ -86,4 +86,20 @@ test('definite SMTP rejection leaves draft recoverable and restores Send',async(
  t.reject(new Error('Not Sent: offline'));await pending;
  assert.ok(!t.events.includes('closed'));assert.ok(!t.events.includes('draft-discarded'));assert.equal(t.ctx.deliveryPending,false);
  assert.match(t.err.textContent,/This attempt did not send a message/);assert.deepEqual(t.events.slice(-2),['ready','unlocked']);
+});
+
+test('send delay saves an ordinary draft, cancels without SMTP and restores controls',async()=>{
+ let ready;const waiting=new Promise(r=>{ready=r});
+ const t=sendFixture(10,async(seconds,update,signal)=>{assert.equal(seconds,10);ready();return new Promise(resolve=>signal.addEventListener('abort',()=>resolve(false),{once:true}));});
+ const pending=t.send();await waiting;
+ assert.equal(t.ctx.deliveryPending,false);assert.ok(t.events.includes('draft-saved'));assert.ok(!t.events.includes('smtp'));
+ t.ctx.delayController.abort();await pending;
+ assert.ok(!t.events.includes('smtp'));assert.ok(!t.events.includes('draft-discarded'));assert.match(t.err.textContent,/Sending cancelled/);
+ assert.deepEqual(t.events.slice(-2),['ready','unlocked']);
+});
+test('vault lock during delay cannot transmit',async()=>{
+ let advance;const t=sendFixture(10,()=>new Promise(r=>{advance=r;}));
+ const pending=t.send();while(!advance)await Promise.resolve();
+ t.ctx.vaultState.unlocked=false;advance(true);await pending;
+ assert.ok(!t.events.includes('smtp'));assert.equal(t.ctx.deliveryPending,false);
 });

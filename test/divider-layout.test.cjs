@@ -14,7 +14,7 @@ test('render synchronizes divider orientation, geometry and visibility without o
  $('workspace').getBoundingClientRect=()=>prefs.reader_position==='bottom'?{left:70,top:40,width:800,height:240}:{left:70,top:40,width:280,height:600};
  let handle,connected=true;
  main.append=h=>{handle=h;};
- const ctx=vm.createContext({$,node,document:{body,querySelector:()=>main},prefs,innerWidth:1190,current:()=>connected?{email:'test@example.invalid'}:null,ResizeObserver:class{observe(){}},api:null,theme(){},applyAppearance(){},applyWidths(){},rail(){},heading(){},listActions(){},list(){},reader(){ $('reader').hidden=!prefs.pane; },view:'inbox',empty(){},button(){}});
+ const ctx=vm.createContext({$,node,document:{body,querySelector:()=>main},prefs,innerWidth:1190,allAccounts:()=>false,current:()=>connected?{email:'test@example.invalid'}:null,ResizeObserver:class{observe(){}},api:null,theme(){},applyAppearance(){},applyWidths(){},rail(){},heading(){},listActions(){},list(){},reader(){ $('reader').hidden=!prefs.pane; },view:'inbox',empty(){},button(){}});
  vm.runInContext(ui.slice(ui.indexOf('function bottomReader()'),ui.indexOf('function applyWidths()'))+ui.slice(ui.indexOf('let locateMessageDivider='),ui.indexOf('const allowedImages='))+ui.match(/^function render\(\)\{.*$/m)[0]+';render();',ctx);
  assert.equal(handle.attrs['aria-orientation'],'vertical');assert.equal(handle.style.left,'341px');assert.equal(handle.style.height,'600px');assert.equal(handle.hidden,false);
  prefs.reader_position='bottom';vm.runInContext('render()',ctx);

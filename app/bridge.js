@@ -15,6 +15,7 @@ if (window.__TAURI__?.core?.invoke) {
     folderVisibility:(id,path,hidden)=>call("folderVisibility",{id,path,hidden}), createFolder:(id,name)=>call("createFolder",{id,name}), renameFolder:(id,path,name)=>call("renameFolder",{id,path,name}), deleteFolder:(id,path)=>call("deleteFolder",{id,path}), folders: id => call('folders', {id}), cachedFolders:id=>call('cachedFolders',{id}), syncSummary:()=>call('syncSummary'), ackNew:(id,folder)=>call('ackNew',{id,folder}), cache: (id, folder) => call('cache', {id, folder}),
     sync: (id, folder) => call('sync', {id, folder}), page:(id,folder,before,validity,query,filter)=>call('page',{id,folder,before,validity,query,filter}), bulkAction:(messages,action,destination)=>call('bulkAction',{messages:messages.map(m=>({accountId:m.accountId,folder:m.folder,uid:m.uid,uidValidity:m.uidValidity})),action,destination}), read: m => call('read', m),
     action: (m, action, destination) => call('action', {message:{accountId:m.accountId,folder:m.folder,uid:m.uid,uidValidity:m.uidValidity}, action, ...(destination===undefined?{}:{destination})}),
+    restoreTrash: receipt => call('action', {message:receipt.message,action:'restoreTrash',destination:receipt.destination,originalValidity:receipt.originalValidity}),
     diagnostics: (op, event) => window.__TAURI__.core.invoke('diagnostics_request',{op,event:event||''}),
     signature: (id, signature, replies, enabled=true) => call('signature', {id, signature, replies, enabled}),
     deliverySummary: id => call('deliverySummary',{id}),

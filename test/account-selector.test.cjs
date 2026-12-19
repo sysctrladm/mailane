@@ -1,12 +1,13 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const {ALL_ACCOUNTS,summaryFor}=require('../app/multi-account.js');
 const ui=fs.readFileSync('app/ui.js','utf8'),css=fs.readFileSync('app/style.css','utf8');
-function fixture(account){
- const node=(tag,cls='',text='')=>({tag,cls,text,children:[],attrs:{},dataset:{},classList:{add(){}},append(...children){this.children.push(...children);},replaceChildren(...children){this.children=children;},setAttribute(key,value){this.attrs[key]=value;}});
+function fixture(account,all=account?[account]:[],counts={}){
+ const node=(tag,cls='',text='')=>({tag,cls,text,children:[],attrs:{},dataset:{},get lastChild(){return this.children.at(-1);},insertBefore(n,r){this.children.splice(this.children.indexOf(r),0,n);},classList:{add(){}},append(...children){this.children.push(...children);},replaceChildren(...children){this.children=children;},setAttribute(key,value){this.attrs[key]=value;}});
  const button=(label,ic,click,cls)=>Object.assign(node('button',cls,label),{click});
  const icon=name=>node('svg',name),directional=(tag,cls,text)=>Object.assign(node(tag,cls,text),{dir:'auto'});
  let added=0;
- const context=vm.createContext({node,button,icon,directional,current:()=>account,accounts:account?[account]:[],accountId:account?.id,summaries:{},switchAccount(){},accountForm(){added++;},settings(){}});
+ const context=vm.createContext({node,button,icon,directional,current:()=>account,accounts:all,accountId:account?.id,summaries:counts,ALL_ACCOUNTS,summaryFor,scopeSummary:()=>summaryFor(all,counts,account?.id),allAccounts:()=>account?.id===ALL_ACCOUNTS,switchAccount(){},accountForm(){added++;},settings(){}});
  vm.runInContext(ui.slice(ui.indexOf('function accountMenu()'),ui.indexOf("document.addEventListener('click',e=>{if(!e.target.closest('.sync-details-popover")),context);
  const wrap=context.accountMenu();return {trigger:wrap.children[0],menu:wrap.children[1],added:()=>added};
 }
@@ -24,4 +25,15 @@ test('toolbar bounds selector to 240px, truncates label only and retains centere
  assert.match(css,/\.account-trigger-label\{[^}]*min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap/);
  assert.match(css,/\.account-trigger svg\{flex:0 0 15px\}/);
  assert.match(css,/grid-template-columns:minmax\(0,1fr\) min\(48%,640px\) minmax\(0,1fr\)/);
+});
+
+test('All Accounts appears first and shows the combined unread count',()=>{
+ const accounts=[{id:'a',label:'Alpha',email:'a@example.invalid'},{id:'b',label:'Beta',email:'b@example.invalid'}];
+ const {trigger,menu}=fixture({id:ALL_ACCOUNTS,label:'All Accounts'},accounts,{a:{unread:8},b:{unread:7}});
+ assert.equal(trigger.children[0].text,'All Accounts');
+ assert.equal(trigger.children[1].text,'15');
+ assert.equal(menu.children[0].dataset.accountId,ALL_ACCOUNTS);
+ assert.equal(menu.children[0].children[2].text,'15');
+ assert.equal(menu.children[1].children[2].text,'8');
+ assert.equal(menu.children[2].children[2].text,'7');
 });

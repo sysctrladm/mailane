@@ -1165,13 +1165,85 @@ fn action_session(
     s.uid_store(&uid, flag).map_err(err)?;
     Ok(None)
 }
+fn trash_receipt(a: &Account, m: &MessageRef, dest: &str, validity: u32, uid: u32) -> Value {
+    json!({
+        "message": {"accountId": a.id, "folder": dest, "uidValidity": validity.to_string(), "uid": uid},
+        "destination": m.folder,
+        "originalValidity": m.uid_validity
+    })
+}
+
+pub fn trash(a: &Account, p: &str, m: &MessageRef) -> Res<(String, Option<Value>)> {
+    with_session(a, p, |s| {
+        let fs = list(s)?;
+        let dest = fs
+            .iter()
+            .find(|v| v["specialUse"] == "\\Trash")
+            .and_then(|v| v["path"].as_str())
+            .filter(|f| *f != m.folder)
+            .ok_or("No distinct Trash folder available")?;
+        select_ref(s, m)?;
+        if !s
+            .uid_search(format!("UID {}", m.uid))
+            .map_err(err)?
+            .contains(&m.uid)
+        {
+            return Err("Message no longer exists; refresh your mailbox".into());
+        }
+        let mapping = s
+            .uid_move_mapping(&[m.uid], dest)
+            .map_err(|_| "Server did not confirm UID MOVE; refresh your mailbox".to_string())?;
+        let receipt =
+            mapping.map(|(validity, pairs)| trash_receipt(a, m, dest, validity, pairs[0].1));
+        Ok((dest.to_owned(), receipt))
+    })
+}
+
+pub fn restore_trash(
+    a: &Account,
+    p: &str,
+    m: &MessageRef,
+    destination: &str,
+    validity: &str,
+) -> Res<String> {
+    crate::checked_folder(destination)?;
+    with_session(a, p, |s| {
+        let fs = list(s)?;
+        if !fs
+            .iter()
+            .any(|v| v["path"] == m.folder && v["specialUse"] == "\\Trash")
+            || destination == m.folder
+            || !fs.iter().any(|v| v["path"] == destination)
+        {
+            return Err("Original mailbox or Trash is unavailable".into());
+        }
+        let target = s.select(destination).map_err(err)?;
+        if target.uid_validity.map(|n| n.to_string()).as_deref() != Some(validity) {
+            return Err("Original mailbox changed; restore manually from Trash".into());
+        }
+        select_ref(s, m)?;
+        if !s
+            .uid_search(format!("UID {}", m.uid))
+            .map_err(err)?
+            .contains(&m.uid)
+        {
+            return Err("Trashed message is no longer available".into());
+        }
+        s.uid_move_mapping(&[m.uid], destination)
+            .map_err(|_| "Restore not confirmed; check the mailbox before retrying".to_string())?;
+        Ok(destination.to_owned())
+    })
+}
+
+pub(crate) type MutationResult = Res<(Option<String>, Option<Value>)>;
+
 pub fn bulk(
     a: &Account,
     p: &str,
     items: &[MessageRef],
     action: &str,
     destination: &str,
-) -> Res<Vec<Res<Option<String>>>> {
+) -> Res<Vec<MutationResult>> {
     with_session(a, p, |s| {
         use std::collections::BTreeMap;
         let mut groups: BTreeMap<(&str, &str), Vec<(usize, u32)>> = BTreeMap::new();
@@ -1223,13 +1295,35 @@ pub fn bulk(
                     .map(|(_, u)| u.to_string())
                     .collect::<Vec<_>>()
                     .join(",");
+                if action == "trash" {
+                    let Some(d) = dest.as_ref().filter(|d| *d != &items[group[0].0].folder) else {
+                        continue;
+                    };
+                    let requested = chunk.iter().map(|(_, uid)| *uid).collect::<Vec<_>>();
+                    let Ok(mapping) = s.uid_move_mapping(&requested, d) else {
+                        break;
+                    };
+                    for &(i, uid) in chunk {
+                        let receipt = mapping.as_ref().and_then(|(validity, pairs)| {
+                            pairs
+                                .iter()
+                                .find(|(from, _)| *from == uid)
+                                .map(|(_, to)| trash_receipt(a, &items[i], d, *validity, *to))
+                        });
+                        out[i] = Ok((Some(d.clone()), receipt));
+                    }
+                    continue;
+                }
                 let result = if moving {
                     match dest.as_ref().filter(|d| *d != &items[group[0].0].folder) {
-                        Some(d) => s.uid_mv(&set, d).map(|_| Some(d.clone())).map_err(err),
+                        Some(d) => s
+                            .uid_mv(&set, d)
+                            .map(|_| (Some(d.clone()), None))
+                            .map_err(err),
                         None => Err("No distinct destination folder available".into()),
                     }
                 } else {
-                    s.uid_store(&set, flag).map(|_| None).map_err(err)
+                    s.uid_store(&set, flag).map(|_| (None, None)).map_err(err)
                 };
                 let failed = result.is_err();
                 for &(i, _) in chunk {

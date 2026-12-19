@@ -94,8 +94,7 @@ with sync_playwright() as p:
  print('Conversation hierarchy, row insets, arrow alignment, visible subjects, sender modes and SVG preview passed')
  print('Actual DOM interactions, menus, Todo count, focus, sound controls, theme and widths passed')
  # Test the real unlock gate with simulated biometric availability (no auth call).
- rail_path=page.locator('#rail .rail-lock svg path').get_attribute('d')
- assert page.locator('#rail .rail-lock svg').evaluate("e=>getComputedStyle(e).width")=='20px'
+ rail_path=page.evaluate("icon('lock').querySelector('path').getAttribute('d')")
  for theme in ['light','dark']:
   page.evaluate("(t)=>{prefs.theme=t;vaultState={exists:true,unlocked:false,touchEnabled:true,touchAvailable:true};showMailboxGate()}",theme)
   gate=page.locator('#vault-gate')
