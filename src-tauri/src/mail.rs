@@ -1213,7 +1213,9 @@ pub fn restore_trash(
     destination: &str,
     validity: &str,
 ) -> Res<String> {
-    with_session(a, p, |s| restore_trash_session(s, m, destination, Some(validity)))
+    with_session(a, p, |s| {
+        restore_trash_session(s, m, destination, Some(validity))
+    })
 }
 
 fn restore_trash_session(
