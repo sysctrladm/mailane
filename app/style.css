@@ -598,9 +598,9 @@ html[data-theme=dark]{--message-selected:#263b53;--message-selection-border:#466
 
 
 /* Shared undo notices: independent of ordinary status messages. */
-#undo-notices{position:fixed;bottom:23px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:4;width:max-content;max-width:90vw;pointer-events:none}
+#undo-notices{position:fixed;bottom:23px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;align-items:center;z-index:4;width:max-content;max-width:90vw;pointer-events:none}
 #undo-notices:not(:empty)~#toast{bottom:150px}
-.undo-notice{--undo-bg:#29292b;--undo-ink:#f5f5f5;--undo-icon:#eeeeef;--undo-line:#4e4e51;--undo-fill:#c4c4c6;--undo-accent:#a9caff;pointer-events:auto;background:var(--undo-bg);color:var(--undo-ink);border:1px solid var(--undo-line);border-radius:10px;overflow:hidden;box-shadow:0 4px 24px #0002;width:320px;max-width:90vw}
+.undo-notice{--undo-bg:#29292b;--undo-ink:#f5f5f5;--undo-icon:#eeeeef;--undo-line:#4e4e51;--undo-fill:#c4c4c6;--undo-accent:#a9caff;pointer-events:auto;background:var(--undo-bg);color:var(--undo-ink);border:1px solid var(--undo-line);border-radius:10px;overflow:hidden;box-shadow:0 4px 24px #0002;width:max-content;min-width:min(280px,90vw);max-width:min(360px,90vw)}
 html[data-theme=dark] .undo-notice{--undo-bg:#eeeeef;--undo-ink:#242427;--undo-icon:#303033;--undo-line:#d1d1d3;--undo-fill:#606065;--undo-accent:#235fa8}
 .undo-notice-row{display:flex;align-items:center;gap:10px;padding:9px 12px;min-height:40px}
 .undo-notice-row>svg{width:17px;height:17px;flex:none;color:var(--undo-icon)}

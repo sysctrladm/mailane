@@ -12,6 +12,10 @@ class DmgLayoutTests(unittest.TestCase):
             init_globals={"defines": {"app": "Mailane.app", "background": "build/dmg-background.png"}},
         )
 
+    def test_reference_display_center(self):
+        (x, y), (w, h) = self.settings["window_rect"]
+        self.assertEqual((2*x+w, 2*y+h), (1440, 900))
+
     def test_icon_row_is_centered_and_symmetric(self):
         w, h = self.settings["window_rect"][1]
         left = self.settings["icon_locations"]["Mailane.app"]

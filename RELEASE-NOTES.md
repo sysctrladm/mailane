@@ -1,8 +1,13 @@
-# Mailane v1.0.8
+# Mailane v1.0.10
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new in v1.0.8
+## What’s new in v1.0.10
+
+- Undo notices adapt from 280 to 360 CSS pixels, constrained by viewport width.
+- DMG Finder window starts at a position centered for a 1440 × 900 reference display; Finder may adjust it on other displays.
+
+## Preserved v1.0.8 improvements
 
 - Native macOS window appearance follows Mailane’s Light, Dark or System preference, including the locked startup screen. Native window controls remain intact.
 

@@ -4,7 +4,9 @@ compression_level = 9
 files = [defines["app"]]
 symlinks = {"Applications": "/Applications"}
 background = defines["background"]
-window_rect = ((200, 200), (640, 380))
+# Finder stores a static rectangle, not a runtime centering instruction.
+# Center on a representative 1440 x 900 logical-point display.
+window_rect = ((400, 260), (640, 380))
 
 # Background artwork is sized to the content area, excluding Finder chrome.
 # Coordinates are in logical points, matching both background resolutions.
