@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/sysctrladm/mailane/releases/latest"><img alt="Version 1.0.10" src="https://img.shields.io/badge/version-1.0.10-24292f?style=flat-square"></a>
+  <a href="https://github.com/sysctrladm/mailane/releases/latest"><img alt="Version 1.0.12" src="https://img.shields.io/badge/version-1.0.12-24292f?style=flat-square"></a>
   <img alt="macOS 15+" src="https://img.shields.io/badge/macOS-15%2B-24292f?style=flat-square">
   <img alt="Apple Silicon and Intel" src="https://img.shields.io/badge/architecture-Universal-24292f?style=flat-square">
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-2e7d65?style=flat-square">

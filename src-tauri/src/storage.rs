@@ -57,6 +57,7 @@ pub fn open(c: &mut Connection) -> Res<Data> {
         .map_err(err)?;
     let tx = c.transaction().map_err(err)?;
     tx.execute_batch(SCHEMA).map_err(err)?;
+    crate::recipients::schema(&tx)?;
     match meta(&tx, "schema")?.as_deref() {
         None => {
             let data = Data::default();
@@ -137,6 +138,14 @@ pub fn persist(c: &Connection, old: &Data, next: &Data) -> Res<()> {
         put(c, "trash_origins", &encode(&next.trash_origins)?)?;
     }
     for a in &old.accounts {
+        if !next
+            .accounts
+            .iter()
+            .any(|b| b.id == a.id && crate::same_mailbox(a, b))
+        {
+            c.execute("DELETE FROM recipient_history WHERE account=?1", [&a.id])
+                .map_err(err)?;
+        }
         if !next.accounts.iter().any(|b| b.id == a.id) {
             c.execute("DELETE FROM accounts WHERE id=?1", [&a.id])
                 .map_err(err)?;
@@ -167,6 +176,7 @@ pub fn persist(c: &Connection, old: &Data, next: &Data) -> Res<()> {
                 .map_err(err)?;
         }
     }
+    let mut history_rows = Vec::new();
     for (k, v) in &next.cache {
         if old.cache.get(k) == Some(v) {
             continue;
@@ -188,10 +198,20 @@ pub fn persist(c: &Connection, old: &Data, next: &Data) -> Res<()> {
         }
         for (id, r) in rows {
             if prev.get(&id).copied() != Some(r) {
+                if next.prefs.recipient_suggestions
+                    && prev.get(&id).is_none_or(|old| {
+                        ["address", "from", "to", "cc", "bcc", "messageId"]
+                            .iter()
+                            .any(|field| old[*field] != r[*field])
+                    })
+                {
+                    history_rows.push(r);
+                }
                 c.execute("INSERT INTO messages(bucket,identity,uid,data) VALUES(?1,?2,?3,?4) ON CONFLICT(bucket,identity) DO UPDATE SET uid=excluded.uid,data=excluded.data",params![k,id,r["uid"].as_i64().unwrap_or(0),encode(r)?]).map_err(err)?;
             }
         }
     }
+    crate::recipients::learn_changes(c, next, history_rows.into_iter())?;
     Ok(())
 }
 fn body_bytes(row: &Value) -> usize {

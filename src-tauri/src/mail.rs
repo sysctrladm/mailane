@@ -529,7 +529,7 @@ pub fn incremental(
                     .internal_date()
                     .map(|d| d.to_rfc3339())
                     .unwrap_or_else(|| "1970-01-01T00:00:00Z".into());
-                let fresh = json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":crate::headers::subject(&h),"date":date,"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default(),"references":h.get_first_value("References").unwrap_or_default(),"inReplyTo":h.get_first_value("In-Reply-To").unwrap_or_default(),"headerVersion":crate::headers::VERSION});
+                let fresh = json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":crate::headers::subject(&h),"date":date,"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default(),"references":h.get_first_value("References").unwrap_or_default(),"inReplyTo":h.get_first_value("In-Reply-To").unwrap_or_default(),"to":addresses(&h,"To"),"cc":addresses(&h,"Cc"),"bcc":addresses(&h,"Bcc"),"headerVersion":crate::headers::VERSION});
                 let row = rows.entry(uid).or_insert_with(|| json!({}));
                 merge_refreshed_header(row, &fresh);
             }
@@ -651,7 +651,7 @@ fn page_session(s: &mut Session, a: &Account, request: PageQuery<'_>) -> Res<Val
             }
             let (h, _) = checked_headers(m.header().unwrap_or(b"\r\n")).unwrap_or_default();
             let (name, email) = address(&h, "From");
-            rows.push(json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":crate::headers::subject(&h),"date":m.internal_date().map(|d|d.to_rfc3339()).unwrap_or_default(),"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default(),"references":h.get_first_value("References").unwrap_or_default(),"inReplyTo":h.get_first_value("In-Reply-To").unwrap_or_default(),"headerVersion":crate::headers::VERSION,"unread":!m.flags().contains(&Flag::Seen),"star":m.flags().contains(&Flag::Flagged)}));
+            rows.push(json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":crate::headers::subject(&h),"date":m.internal_date().map(|d|d.to_rfc3339()).unwrap_or_default(),"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default(),"references":h.get_first_value("References").unwrap_or_default(),"inReplyTo":h.get_first_value("In-Reply-To").unwrap_or_default(),"to":addresses(&h,"To"),"cc":addresses(&h,"Cc"),"bcc":addresses(&h,"Bcc"),"headerVersion":crate::headers::VERSION,"unread":!m.flags().contains(&Flag::Seen),"star":m.flags().contains(&Flag::Flagged)}));
         }
     }
     rows.sort_by_key(|r| std::cmp::Reverse(r["uid"].as_u64().unwrap_or(0)));
@@ -742,7 +742,7 @@ pub fn conversation_search(a: &Account, p: &str, ids: &[String]) -> Res<Value> {
                     continue;
                 };
                 let (name, email) = address(&h, "From");
-                rows.push(json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":crate::headers::subject(&h),"date":m.internal_date().map(|d|d.to_rfc3339()).unwrap_or_default(),"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default(),"references":h.get_first_value("References").unwrap_or_default(),"inReplyTo":h.get_first_value("In-Reply-To").unwrap_or_default(),"headerVersion":crate::headers::VERSION,"unread":!m.flags().contains(&Flag::Seen),"star":m.flags().contains(&Flag::Flagged)}));
+                rows.push(json!({"accountId":a.id,"folder":folder,"uid":uid,"uidValidity":validity,"from":if name.is_empty(){"Unknown Sender".into()}else{name},"address":email,"subject":crate::headers::subject(&h),"date":m.internal_date().map(|d|d.to_rfc3339()).unwrap_or_default(),"preview":"","messageId":h.get_first_value("Message-ID").unwrap_or_default(),"references":h.get_first_value("References").unwrap_or_default(),"inReplyTo":h.get_first_value("In-Reply-To").unwrap_or_default(),"to":addresses(&h,"To"),"cc":addresses(&h,"Cc"),"bcc":addresses(&h,"Bcc"),"headerVersion":crate::headers::VERSION,"unread":!m.flags().contains(&Flag::Seen),"star":m.flags().contains(&Flag::Flagged)}));
             }
         }
         Ok(json!({"rows":rows,"foldersSearched":searched,"failedFolders":failed,"limited":limited}))

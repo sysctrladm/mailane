@@ -5,7 +5,7 @@ use base64::{
 };
 use mailparse::{MailHeader, MailHeaderMap};
 
-pub const VERSION: u64 = 2;
+pub const VERSION: u64 = 3;
 
 fn decode_word(word: &str) -> Option<String> {
     let mut parts = word.strip_prefix("=?")?.strip_suffix("?=")?.splitn(3, '?');

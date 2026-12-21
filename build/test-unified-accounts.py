@@ -49,6 +49,8 @@ with sync_playwright() as p:
        switch(op){
         case 'state':return {accounts,prefs,summaries:summaries()};
         case 'prefs':Object.assign(prefs,d);return prefs;
+        case 'recipientSearch':return [{name:'Recipient Name',email:'recipient@example.invalid'}].filter(x=>x.email.includes(d.query));
+        case 'recipientClear':return true;
         case 'syncSummary':return summaries();
         case 'cachedFolders':case 'folders':return folderList;
         case 'cache':case 'sync':return structuredClone(detail(d.id,d.folder));
@@ -87,10 +89,13 @@ with sync_playwright() as p:
     page.wait_for_function("view==='inbox' && rows.length===2 && !busy")
     page.locator('#sidebar .compose-button').click()
     sender=page.locator('select[aria-label="Sending Account"]')
-    assert sender.input_value()=='' and page.locator('.compose-send').is_disabled()
+    assert sender.input_value()=='a' and not page.locator('.compose-send').is_disabled()
     sender.select_option('b')
     assert 'Signature b' in page.locator('.signature-content').inner_text()
-    page.locator('input[name=to]').fill('recipient@example.invalid')
+    page.locator('input[name=to]').fill('reci')
+    page.locator('.recipient-suggestion').wait_for()
+    page.locator('input[name=to]').press('Enter')
+    assert page.locator('input[name=to]').input_value()=='recipient@example.invalid'
     page.locator('input[name=subject]').fill('Delay smoke test')
     page.locator('.compose-send').click()
     page.get_by_role('button',name='Undo Send',exact=True).wait_for()

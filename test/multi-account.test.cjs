@@ -21,11 +21,13 @@ test('message ordering, deduplication and bulk grouping include account and fold
  assert.deepEqual([...groupedMessages(rows).keys()],['b','a']);
  assert.equal(groupedMessages(rows).get('a').length,2);
 });
-test('new unified compose requires sender while reply and drafts retain owner',()=>{
- assert.equal(senderFor(accounts,null,null,ALL_ACCOUNTS),'');
+test('new compose uses default or first account while reply and drafts retain owner',()=>{
+ assert.equal(senderFor(accounts,null,null,ALL_ACCOUNTS),'a');
  assert.equal(senderFor(accounts,null,{accountId:'b'},ALL_ACCOUNTS),'b');
  assert.equal(senderFor(accounts,{accountId:'a'},{accountId:'b'},ALL_ACCOUNTS),'a');
  assert.equal(senderFor(accounts,null,null,'b'),'b');
+ assert.equal(senderFor(accounts,null,null,'removed'),'a');
+ assert.equal(senderFor([],null,null,'removed'),'');
  assert.equal(senderFor(accounts,{accountId:'removed'},null,ALL_ACCOUNTS),'');
  assert.equal(draftRows([{draftId:'x',accountId:'wrong',to:'x@example.invalid'}],'b')[0].accountId,'b');
 });

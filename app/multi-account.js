@@ -34,8 +34,9 @@ function groupedMessages(items){
  return groups;
 }
 function senderFor(accounts,draft,message,scope){
- const id=draft?.accountId||message?.accountId||scope;
- return accounts.some(a=>a.id===id)?id:'';
+ const id=draft?.accountId||message?.accountId;
+ if(id)return accounts.some(a=>a.id===id)?id:'';
+ return accounts.some(a=>a.id===scope)?scope:(accounts[0]?.id||'');
 }
 const SEND_DELAYS=[0,5,10,15,30,60];
 function sendDelay(value){return SEND_DELAYS.includes(value)?value:10;}

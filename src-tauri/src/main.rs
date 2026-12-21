@@ -6,6 +6,7 @@ mod headers;
 mod imap_session;
 mod mail;
 mod network;
+mod recipients;
 mod remote_image;
 mod storage;
 mod sync;
@@ -65,6 +66,10 @@ struct Prefs {
     send_delay: u64,
     #[serde(default)]
     last_account: String,
+    #[serde(default)]
+    default_account: String,
+    #[serde(default = "sidebar_default")]
+    recipient_suggestions: bool,
     #[serde(default = "default_body_mib")]
     cache_body_mib: u64,
     #[serde(default = "sidebar_default")]
@@ -205,6 +210,8 @@ impl Default for Prefs {
             confirm_quit: true,
             send_delay: default_send_delay(),
             last_account: String::new(),
+            default_account: String::new(),
+            recipient_suggestions: true,
             cache_body_mib: 64,
             auto_mark_read: true,
             group_conversations: true,
@@ -344,6 +351,19 @@ fn validate_account(v: &Value, id: String) -> Res<Account> {
         signature_replies: false,
         signature_enabled: true,
     })
+}
+fn normalize_default_account(data: &mut Data) {
+    if !data
+        .accounts
+        .iter()
+        .any(|a| a.id == data.prefs.default_account)
+    {
+        data.prefs.default_account = data
+            .accounts
+            .first()
+            .map(|a| a.id.clone())
+            .unwrap_or_default();
+    }
 }
 fn bucket(id: &str, folder: &str) -> String {
     json!([id, folder]).to_string()
@@ -506,7 +526,14 @@ impl Store {
             let key = self.vault.database_key()?;
             let mut db = database::open(&path, &key, !self.vault.database_ready())?;
             drafts::schema(&db)?;
-            let data = storage::open(&mut db)?;
+            let mut data = storage::open(&mut db)?;
+            normalize_default_account(&mut data);
+            storage::persist_preferences(&db, &data.prefs)?;
+            {
+                let tx = db.transaction().map_err(err)?;
+                recipients::initialize(&tx, &data)?;
+                tx.commit().map_err(err)?;
+            }
             if data
                 .accounts
                 .iter()
@@ -636,6 +663,7 @@ impl Store {
         }
     }
     fn save(&mut self, mut next: Data) -> Res<()> {
+        normalize_default_account(&mut next);
         let start = std::time::Instant::now();
         storage::trim_bodies(&mut next);
         let result = (|| -> Res<()> {
@@ -916,8 +944,26 @@ impl Store {
             }
             _ => {}
         }
+        if op == "recipientSearch" {
+            return recipients::search(
+                self.db.as_ref().ok_or("Mailbox locked")?,
+                &self.data,
+                text(&v, "query"),
+            );
+        }
+        if op == "recipientClear" {
+            recipients::clear(self.db.as_mut().ok_or("Mailbox locked")?)?;
+            return Ok(json!(true));
+        }
         if op == "prefs" {
             let mut prefs = self.data.prefs.clone();
+            if let Some(id) = v["default_account"].as_str() {
+                self.account(id)?;
+                prefs.default_account = id.into();
+            }
+            if let Some(b) = v["recipient_suggestions"].as_bool() {
+                prefs.recipient_suggestions = b;
+            }
             if let Some(b) = v["confirm_quit"].as_bool() {
                 prefs.confirm_quit = b;
             }
@@ -1104,6 +1150,7 @@ impl Store {
                 let a = self.account(text(&v, "id"))?;
                 let clear = v["clearCredentials"].as_bool().unwrap_or(true);
                 next.accounts.retain(|x| x.id != a.id);
+                normalize_default_account(&mut next);
                 Self::clear_cache(&mut next, &a.id);
                 // Stage local removal atomically, then delete the selected credential if requested.
                 let vault_delete = clear && a.credential_storage == "vault" && self.vault.exists();
@@ -1237,6 +1284,19 @@ fn submit_with_sent_copy(
                 .is_some_and(|db| delivery::finish(db, &id, "accepted").is_ok())
     });
     if recorded {
+        if let Ok(mut store) = backend.store.lock() {
+            store.enforce_vault_lock();
+            if store.require_unlocked().is_ok()
+                && store
+                    .account(&a.id)
+                    .is_ok_and(|current| same_mailbox(a, &current))
+            {
+                if let Some(db) = store.db.as_ref() {
+                    // History is optional; never reinterpret an accepted SMTP delivery as failed.
+                    let _ = recipients::sent(db, &store.data, &a.id, &id, &accepted, message);
+                }
+            }
+        }
         queue_sent_copy(app, a, p, &id);
     }
     // Return SMTP acceptance without waiting for IMAP. The durable record is

@@ -625,3 +625,21 @@ html[data-theme=dark] .undo-notice{--undo-bg:#eeeeef;--undo-ink:#242427;--undo-i
 .trash-menu-divider{height:1px;background:var(--line);margin:4px 6px}
 .message-context-menu .trash-destructive{color:#a72c30}
 html[data-theme=dark] .message-context-menu .trash-destructive{color:#f0a4a4}
+
+/* Mail Accounts: equal compact controls underneath the address. */
+#modal .mail-account-settings>h3:first-child{margin:0 0 8px}
+#modal .mail-account-row{padding:12px 0;gap:12px;align-items:center}
+#modal .mail-account-row>div:first-child{flex:1;min-width:0}
+#modal .mail-account-row p{margin:4px 0 6px;overflow-wrap:anywhere}
+#modal .mail-account-row .account-buttons{gap:6px;flex:none;align-items:center}
+#modal .default-account-control{display:inline-flex;align-items:center;justify-content:center;min-height:24px;height:24px;padding:0 8px;border:1px solid var(--line);border-radius:6px;font-size:11px;font-weight:550;line-height:1;background:transparent;color:var(--ink)}
+#modal .default-account-label{color:var(--soft)}
+#modal button.default-account-control:hover{background:var(--hover)}
+#modal .mail-account-settings .add-account-setting{margin:16px 0 0}
+@media(max-width:660px){#modal .mail-account-row{flex-wrap:wrap}#modal .mail-account-row .account-buttons{flex:1;justify-content:flex-start}}
+/* Recipient options are within the compose dialog's scrollable content. */
+#modal .recipient-field{position:relative}
+#modal .recipient-suggestions{position:absolute;top:100%;inset-inline:0;z-index:15;margin-top:4px;max-height:200px;overflow-y:auto;overscroll-behavior:contain;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 6px 20px #0002}
+#modal .recipient-suggestion{display:flex;flex-direction:column;gap:2px;padding:7px 9px;border-radius:5px;cursor:pointer;overflow-wrap:anywhere;font-size:12px}
+#modal .recipient-suggestion strong{font-size:13px;font-weight:550}
+#modal .recipient-suggestion[aria-selected=true],#modal .recipient-suggestion:hover{background:var(--hover)}

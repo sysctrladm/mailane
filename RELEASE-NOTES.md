@@ -1,8 +1,14 @@
-# Mailane v1.0.10
+# Mailane v1.0.12
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new in v1.0.10
+## What’s new in v1.0.12
+
+- Set the default sending account from Mail Accounts. New mail uses it automatically; replies, forwards and drafts retain their account.
+- Local encrypted recipient history suggests addresses in To, Cc and Bcc. It learns from synchronized headers and accepted sends, with an enable switch and clear option in General.
+- Consistent account controls, row spacing and margins.
+
+## Preserved v1.0.10 improvements
 
 - Undo notices adapt from 280 to 360 CSS pixels, constrained by viewport width.
 - DMG Finder window starts at a position centered for a 1440 × 900 reference display; Finder may adjust it on other displays.
