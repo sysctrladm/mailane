@@ -107,7 +107,14 @@ pub fn learn_row(db: &Connection, data: &Data, row: &Value, cutoff: i64) -> Res<
     if matches!(role, "\\Junk" | "\\Trash" | "\\Drafts")
         || matches!(
             leaf.as_str(),
-            "junk" | "junk email" | "spam" | "trash" | "bin" | "deleted items" | "deleted messages" | "drafts"
+            "junk"
+                | "junk email"
+                | "spam"
+                | "trash"
+                | "bin"
+                | "deleted items"
+                | "deleted messages"
+                | "drafts"
         )
     {
         return Ok(());
@@ -224,7 +231,10 @@ pub fn sent(
         if let Ok(addrs) = mailparse::addrparse(input[field].as_str().unwrap_or("")) {
             for addr in addrs.iter() {
                 if let mailparse::MailAddr::Single(a) = addr {
-                    names.insert(a.addr.to_lowercase(), a.display_name.clone().unwrap_or_default());
+                    names.insert(
+                        a.addr.to_lowercase(),
+                        a.display_name.clone().unwrap_or_default(),
+                    );
                 }
             }
         }
@@ -252,12 +262,18 @@ pub fn search(db: &Connection, data: &Data, query: &str) -> Res<Value> {
     }
     // Literal substring matching (no SQL wildcard interpretation), ranked by
     // prefix, frequency and recency; return only a small bounded result.
-    let mut stmt = db.prepare("SELECT email,max(name),count(*),max(seen) FROM recipient_history
+    let mut stmt = db
+        .prepare(
+            "SELECT email,max(name),count(*),max(seen) FROM recipient_history
         WHERE instr(email,?1)>0 OR instr(lower(name),?1)>0 GROUP BY email
         ORDER BY max(CASE WHEN instr(email,?1)=1 OR instr(lower(name),?1)=1 THEN 1 ELSE 0 END) DESC,
-        count(*) DESC,max(seen) DESC,email LIMIT 12").map_err(err)?;
+        count(*) DESC,max(seen) DESC,email LIMIT 12",
+        )
+        .map_err(err)?;
     let rows = stmt
-        .query_map([q], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .query_map([q], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
         .map_err(err)?;
     let mut result = Vec::new();
     for item in rows {
