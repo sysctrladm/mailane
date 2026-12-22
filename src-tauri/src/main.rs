@@ -17,7 +17,10 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 use tauri::Emitter;
@@ -1982,6 +1985,31 @@ async fn pick_inline_image(app: tauri::AppHandle) -> Res<Option<Value>> {
         Ok(Some(json!({"name":path.file_name().and_then(|n|n.to_str()).unwrap_or("Inline image"),"mime":mime,"data":base64::engine::general_purpose::STANDARD.encode(&bytes)})))
     }).await.map_err(err)?
 }
+// Reveal the initial window once. Locking reloads the WebView, not the
+// process, and must never bring a minimized or hidden window to the front.
+#[derive(Default)]
+struct StartupWindow(AtomicBool);
+
+fn reveal_startup_window(app: &tauri::AppHandle) -> Res<()> {
+    let state = app.state::<StartupWindow>();
+    if state.0.swap(true, Ordering::AcqRel) {
+        return Ok(());
+    }
+    let result = app
+        .get_webview_window("main")
+        .ok_or_else(|| "Main window is unavailable".to_string())
+        .and_then(|window| window.show().map_err(err));
+    if result.is_err() {
+        state.0.store(false, Ordering::Release);
+    }
+    result
+}
+
+#[tauri::command]
+fn startup_ready(app: tauri::AppHandle) -> Res<()> {
+    reveal_startup_window(&app)
+}
+
 #[tauri::command]
 fn quit_confirmed(app: tauri::AppHandle) {
     app.exit(0);
@@ -2131,6 +2159,7 @@ fn main() {
             }
         })
         .setup(move |app| {
+            app.manage(StartupWindow::default());
             let dir = if smoke {
                 std::env::temp_dir().join(format!("mailane-smoke-{}", uuid::Uuid::new_v4()))
             } else {
@@ -2185,6 +2214,18 @@ fn main() {
                 sync::start(handle.clone());
             }
             start_vault_monitor(app.handle().clone());
+            // A broken or stalled frontend must not leave the app permanently
+            // invisible. This fallback cannot unlock or read mailbox data.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(10));
+                let startup_handle = handle.clone();
+                let _ = handle.run_on_main_thread(move || {
+                    if let Err(error) = reveal_startup_window(&startup_handle) {
+                        eprintln!("Could not reveal startup window: {error}");
+                    }
+                });
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -2204,6 +2245,7 @@ fn main() {
             open_mail_link,
             pick_inline_image,
             fetch_remote_image,
+            startup_ready,
             quit_confirmed,
             smoke_mode,
             smoke_idle,

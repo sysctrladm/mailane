@@ -431,6 +431,10 @@ html[data-input-mode=pointer] .message:focus .sender,html[data-input-mode=arrow]
 .todo-action.marked{background:var(--ink);color:var(--card)}
 .todo-action.marked:hover{background:var(--ink);color:var(--card)}
 
+/* Startup and lock views are presented without app-controlled motion. */
+body.starting,body.starting *,body.starting *::before,body.starting *::after{animation:none!important;transition:none!important}
+html{background:var(--bg)}
+
 /* A password-protected startup screen; no mailbox content is rendered while locked. */
 #vault-gate{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:100;padding:24px;overflow:auto}
 .vault-gate-card{width:min(360px,100%);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px;display:grid;gap:12px;text-align:center}

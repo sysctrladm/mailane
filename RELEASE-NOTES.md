@@ -1,8 +1,14 @@
-# Mailane v1.0.14
+# Mailane v1.0.16
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new in v1.0.14
+## What’s new in v1.0.16
+
+- Apply the saved Light, Dark or System theme before the initial document paint.
+- Prepare the locked startup view and restore native window geometry before revealing the window; no app-controlled startup transitions.
+- Retain the existing vault lock, reload and window-size behavior. macOS may still animate native window or fullscreen transitions.
+
+## Preserved v1.0.14 improvements
 
 - Set the default sending account from Mail Accounts. New mail uses it automatically; replies, forwards and drafts retain their account.
 - Local encrypted recipient history suggests addresses in To, Cc and Bcc. It learns from synchronized headers and accepted sends, with an enable switch and clear option in General.

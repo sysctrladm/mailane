@@ -9,6 +9,7 @@ if (window.__TAURI__?.core?.invoke) {
     draftSave: draft => call('draftSave',draft), draftList: accountId => call('draftList',{accountId}),
     draftGet: (accountId,draftId) => call('draftGet',{accountId,draftId}), draftDelete: (accountId,draftId) => call('draftDelete',{accountId,draftId}),
     vault: async (op,data={})=>{try{return await window.__TAURI__.core.invoke('vault_request',{op,data});}catch(e){throw new Error(typeof e==='string'?e:e?.message||'Vault operation failed');}},
+    startupReady: () => window.__TAURI__.core.invoke('startup_ready'),
     windowTheme: theme => window.__TAURI__.window.getCurrentWindow().setTheme(theme),
     quit: () => window.__TAURI__.core.invoke('quit_confirmed'),
     recipientSearch: query => call('recipientSearch',{query}), recipientClear: () => call('recipientClear'),
