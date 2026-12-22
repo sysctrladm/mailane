@@ -1998,7 +1998,15 @@ fn reveal_startup_window(app: &tauri::AppHandle) -> Res<()> {
     let result = app
         .get_webview_window("main")
         .ok_or_else(|| "Main window is unavailable".to_string())
-        .and_then(|window| window.show().map_err(err));
+        .and_then(|window| {
+            window.show().map_err(err)?;
+            // A window created hidden may not become key when shown.
+            // Focus only on the first reveal, never on vault reload.
+            if let Err(error) = window.set_focus() {
+                eprintln!("Could not focus startup window: {error}");
+            }
+            Ok(())
+        });
     if result.is_err() {
         state.0.store(false, Ordering::Release);
     }

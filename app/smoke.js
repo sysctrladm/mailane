@@ -103,6 +103,9 @@
   arrow('ArrowDown',document.activeElement,true);assert(selected?.uid===rows[2].uid,'Held arrow did not advance');
   arrow('ArrowUp');assert(selected?.uid===rows[1].uid,'Up arrow did not open previous message');
   arrow('ArrowUp');arrow('ArrowUp');assert(selected?.uid===rows[0].uid,'Up arrow wrapped at first message');
+  // Hidden-window startup must finish native activation before testing WebKit focus styling.
+  for(let i=0;i<50&&!document.hasFocus();i++)await wait(100);
+  assert(document.hasFocus(),'Startup window did not acquire keyboard focus');
   const input=document.querySelector('.global-search input');input.focus();heading();assert(document.activeElement===input&&document.querySelector('#title-search input')===input,'Search focus lost during heading refresh');assert(getComputedStyle(input).outlineStyle==='none','Search input shows a second focus outline');const searchBox=getComputedStyle(input.closest('.global-search'));assert(searchBox.outlineStyle==='none'&&searchBox.borderTopWidth==='1px'&&searchBox.borderTopColor!==getComputedStyle($('workspace')).borderTopColor,'Search focus border incorrect');assert(!input.hasAttribute('title'),'Search tooltip remains');arrow('ArrowDown',input);assert(selected?.uid===rows[0].uid,'Arrow navigation stole search input keys');
   const bottomSave=setPref({reader_position:'bottom',list_height:null});
   assert(document.querySelector('.resize-handle[data-target=workspace]').getAttribute('aria-orientation')==='horizontal','Divider orientation did not update synchronously');

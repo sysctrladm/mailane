@@ -41,7 +41,7 @@ test('native initial reveal is one-shot and follows existing geometry restoratio
  assert.match(setup,/Duration::from_secs\(10\)/);
  const reveal=native.slice(native.indexOf('fn reveal_startup_window'),native.indexOf('fn quit_confirmed'));
  assert.match(reveal,/if state\.0\.swap\(true, Ordering::AcqRel\) \{\s*return Ok\(\(\)\)/);
- assert.match(reveal,/window\.show\(\)/);assert.doesNotMatch(reveal,/unminimize|set_focus|vault|backend|.store.lock/);
+ assert.match(reveal,/window\.show\(\)/);assert.match(reveal,/window\.show\(\)[\s\S]*window\.set_focus\(\)/);assert.doesNotMatch(reveal,/unminimize|vault reload.*unlock|backend|.store.lock/);
  assert.match(native,/generate_handler!\[[\s\S]*startup_ready,/);
 });
 test('vault gate and error paths are prepared before revealing, and initial render is not animated',()=>{

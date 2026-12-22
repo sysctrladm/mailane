@@ -4,6 +4,9 @@ Mailane is a lightweight, privacy-conscious email client for macOS, built with R
 
 ## What’s new in v1.0.16
 
+- Explicitly activate the main window on its first reveal; native smoke checks wait for keyboard focus before checking search styling.
+
+
 - Apply the saved Light, Dark or System theme before the initial document paint.
 - Prepare the locked startup view and restore native window geometry before revealing the window; no app-controlled startup transitions.
 - Retain the existing vault lock, reload and window-size behavior. macOS may still animate native window or fullscreen transitions.
