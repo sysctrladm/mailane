@@ -6,6 +6,19 @@
  const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
  const formatControl=label=>{const selector='button[aria-label="'+label+'"]';let el=document.querySelector('.format-bar '+selector);if(!el){const overflow=document.querySelector('.format-overflow');if(overflow?.hidden)document.querySelector('.format-bar button[aria-label="More Formatting"]').click();el=overflow?.querySelector(selector);}return el;};
+ // Test the actual shared toolbar dimensions across all supported captions.
+ const assertStableDropdowns=()=>{
+  const labels=[['Paragraph Style',['Paragraph','Heading 1','Heading 2','Heading 3','Quote','Mixed']],['Font Family',['Default','Vazirmatn','Helvetica','Georgia','Tahoma','Monospace','Mixed']],['Font Size',['12','14','16','18','20','24','28','Mixed']]];
+  const visible=[...document.querySelectorAll('.format-bar button')].filter(b=>b.getClientRects().length);
+  const geometry=()=>visible.map(b=>{const r=b.getBoundingClientRect();return [r.x,r.y,r.width,r.height];});
+  const initial=geometry();
+  for(const [label,captions] of labels){
+   const b=document.querySelector('.format-bar button[aria-label="'+label+'"]'),value=b?.querySelector('span');assert(value&&b.getBoundingClientRect().width>0,'Missing visible dropdown: '+label);
+   const original=value.textContent;
+   try{for(const caption of captions){value.textContent=caption;const current=geometry();assert(current.every((r,i)=>r.every((v,j)=>Math.abs(v-initial[i][j])<1)),'Formatting toolbar shifted: '+label+' / '+caption);assert(value.scrollWidth<=value.clientWidth+1,'Formatting caption clipped: '+label+' / '+caption);}}
+   finally{value.textContent=original;}
+  }
+ };
  const click=sel=>{const match=sel.match(/^\.format-bar button\[aria-label="([^"]+)"\]$/);const el=match?formatControl(match[1]):document.querySelector(sel);assert(el,'Missing '+sel);el.click();};
  let stage='first launch';
  try{
@@ -173,6 +186,13 @@
   const listHandle=document.querySelector('.resize-handle[data-target=workspace]');assert(listHandle,'Message list resize handle missing');
   listHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
   assert(Math.abs(document.querySelector('#sidebar').getBoundingClientRect().width-sideBefore)<1,'Resizing the list changed the sidebar');await setPref({list_width:null});
+  stage='account action colors and signature dropdown widths';
+  settings('Mail Accounts');
+  const addAccountButton=document.querySelector('.add-account-setting'),editAccountButton=document.querySelector('.account-buttons [aria-label="Edit"]'),previousTheme=document.documentElement.dataset.theme;
+  const addRect=addAccountButton.getBoundingClientRect();
+  try{for(const mode of ['light','dark']){document.documentElement.dataset.theme=mode;const a=getComputedStyle(addAccountButton),b=getComputedStyle(editAccountButton);assert((addAccountButton.matches(':hover')!==editAccountButton.matches(':hover')||a.backgroundColor===b.backgroundColor)&&a.color===b.color&&a.boxShadow.includes(b.borderTopColor),'Add Account colors mismatch: '+mode);const r=addAccountButton.getBoundingClientRect();assert(Math.abs(r.width-addRect.width)<1&&Math.abs(r.height-addRect.height)<1,'Add Account geometry changed with theme');}}
+  finally{document.documentElement.dataset.theme=previousTheme;}
+  click('.account-buttons button[aria-label="Signature"]');await wait(100);assertStableDropdowns();click('.modal-foot button[aria-label="Cancel"]');
   settings('Mail Accounts');click('.account-buttons button[aria-label="Remove"]');assert(document.querySelector('.credential-cleanup input').checked,'Credential cleanup not selected by default');click('.modal-foot button[aria-label="Cancel"]');
   stage='custom shortcut recording';click('.settings-tab[aria-label="Keyboard Shortcuts"]');assert(!document.querySelector('.shortcut-search'),'Shortcut search still present');const first=document.querySelector('.shortcut-key'),firstRow=first.closest('.shortcut-row'),normalHeight=firstRow.getBoundingClientRect().height,normalKey=first.getBoundingClientRect(),normalReset=firstRow.querySelector('.shortcut-reset').getBoundingClientRect();first.click();let record=document.querySelector('.shortcut-record');const recordingRow=record.closest('.shortcut-row'),captureRect=record.getBoundingClientRect(),clearRect=recordingRow.querySelector('.shortcut-clear').getBoundingClientRect(),cancelRect=recordingRow.querySelector('.shortcut-cancel').getBoundingClientRect();assert(Math.abs(recordingRow.getBoundingClientRect().height-normalHeight)<1&&Math.abs(captureRect.x-normalKey.x)<1&&Math.abs(captureRect.width-normalKey.width)<1&&Math.abs(cancelRect.x-normalReset.x)<1&&Math.abs(clearRect.y-captureRect.y)<1&&Math.abs(cancelRect.y-captureRect.y)<1,'Shortcut recording shifted the row layout');record.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));assert(!document.querySelector('.shortcut-record'),'Escape did not cancel recording');document.querySelector('.shortcut-key').click();record=document.querySelector('.shortcut-record');record.dispatchEvent(new KeyboardEvent('keydown',{key:'n',code:'KeyN',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));for(let i=0;i<30&&document.querySelector('.shortcut-record');i++)await wait(100);assert((await window.mailAPI.state()).prefs.shortcuts.compose==='Meta+Shift+KeyN','Shortcut did not persist');await setPref({shortcuts:{}});document.querySelector('#modal').close();
   stage='account selector layout';
@@ -307,6 +327,7 @@
   const frame=editor.closest('.rich-wrap'),host=editor.closest('.editor-host');assert(getComputedStyle(frame).overflow==='hidden'&&getComputedStyle(host).borderBottomLeftRadius!=='0px'&&getComputedStyle(host).borderBottomRightRadius!=='0px','Composer editor is not clipped to the rounded frame');
   stage='anchored formatting menus and palettes';
   for(const label of ['Paragraph Style','Font Family','Font Size','Text Color','Highlight']){const trigger=formatControl(label);assert(trigger,'Missing '+label);trigger.click();const p=document.querySelector('.editor-popover');const a=trigger.getBoundingClientRect(),b=p.getBoundingClientRect();assert(!p.hidden&&Math.abs(b.top-a.bottom)<=1,'Popover has a gap: '+label);assert(p.scrollWidth<=p.clientWidth+1,'Popover horizontal overflow: '+label);if(label==='Text Color'||label==='Highlight')assert([...p.querySelectorAll('.palette-choice')].every(c=>!c.textContent),'Hex text visible in palette');trigger.click();}
+  stage='stable composer dropdown widths';assertStableDropdowns();
   stage='current formatting values';
   engine.commands.setTextSelection(1);engine.commands.setHeading({level:2});assert(document.querySelector('[aria-label="Paragraph Style"] span').textContent==='Heading 2','Paragraph label is stale');engine.commands.setParagraph();
   engine.commands.setTextSelection({from:1,to:5});engine.commands.setFontSize('18px');engine.commands.setFontFamily('Georgia, serif');assert(document.querySelector('[aria-label="Font Size"] span').textContent==='18'&&document.querySelector('[aria-label="Font Family"] span').textContent==='Georgia','Font labels are stale');engine.commands.unsetFontSize();engine.commands.unsetFontFamily();

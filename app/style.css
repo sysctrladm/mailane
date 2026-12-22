@@ -624,6 +624,13 @@ html[data-theme=dark] .undo-notice{--undo-bg:#eeeeef;--undo-ink:#242427;--undo-i
 #modal .format-overflow .format-button:hover,#modal .format-overflow .format-button[aria-pressed=true]{background:var(--hover);border-color:var(--line)}
 #modal .format-overflow .format-dropdown{min-height:30px;height:30px;font-size:12px;padding:0 8px}
 #modal .format-overflow .color-control{width:28px;height:28px;min-height:28px}
+/* Stable widths for the longest built-in captions, including Mixed.
+   The same controls can move between the toolbar and its overflow menu. */
+#modal :is(.format-bar,.format-overflow) .format-dropdown{flex:none;min-width:0;white-space:nowrap}
+#modal :is(.format-bar,.format-overflow) .format-dropdown[aria-label="Paragraph Style"]{width:104px}
+#modal :is(.format-bar,.format-overflow) .format-dropdown[aria-label="Font Family"]{width:108px}
+#modal :is(.format-bar,.format-overflow) .format-dropdown[aria-label="Font Size"]{width:72px}
+#modal :is(.format-bar,.format-overflow) .format-dropdown span{min-width:0;white-space:nowrap}
 
 .undo-notice-button:hover{background:var(--undo-line);color:var(--undo-accent)}
 .trash-menu-divider{height:1px;background:var(--line);margin:4px 6px}
@@ -640,6 +647,10 @@ html[data-theme=dark] .message-context-menu .trash-destructive{color:#f0a4a4}
 #modal .mail-account-row .default-account-label{color:var(--muted);opacity:.65}
 #modal .mail-account-row button.default-account-control:hover{background:var(--hover)}
 #modal .mail-account-settings .add-account-setting{margin:16px 0 0}
+/* Match outlined actions without changing the existing primary button geometry. */
+#modal .mail-account-settings .add-account-setting{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1px var(--add-account-border,var(--line))}
+#modal .mail-account-settings .add-account-setting:hover{background:var(--hover);color:var(--ink)}
+#modal .mail-account-settings .add-account-setting:focus-visible{--add-account-border:var(--keyboard-ring)}
 @media(max-width:660px){#modal .mail-account-row{flex-wrap:wrap}#modal .mail-account-row .account-buttons{flex:1;justify-content:flex-start}}
 /* Recipient options are within the compose dialog's scrollable content. */
 #modal .recipient-field{position:relative}
