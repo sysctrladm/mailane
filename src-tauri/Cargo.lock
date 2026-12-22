@@ -2371,7 +2371,7 @@ dependencies = [
 
 [[package]]
 name = "mailane"
-version = "1.0.12"
+version = "1.0.14"
 dependencies = [
  "argon2",
  "async-imap",
