@@ -50,7 +50,7 @@ function icon(name){const n=document.createElementNS('http://www.w3.org/2000/svg
 function button(label,ic,fn,cls='',only=false){const b=node('button',cls);b.type='button';if(only){b.classList.add('icon-only');b.title=label;}b.setAttribute('aria-label',label);if(ic)b.append(icon(ic));if(!only)b.append(document.createTextNode(label));b.addEventListener('click',fn);return b;}
 const empty=(ic,title,description,action)=>{const e=node('div','empty');e.append(icon(ic),node('strong','',title),node('p','',description));if(action)e.append(action);return e;};
 let vaultState={exists:false,unlocked:false};
-let summaries={},folderStats={},syncStates={},syncErrors={},accounts=[],prefs={confirm_quit:true,send_delay:10,last_account:"",default_account:"",recipient_suggestions:true,auto_sync:true,background_sync:true,sync_minutes:1,notifications:true,notification_sound:true,notification_tone:'default',dock_badge:true,notification_preview:false,group_notifications:true,muted_accounts:[],hidden_folders:{},debug_logging:false,log_level:"debug",log_days:7,pane:true,sidebar:true,theme:'system',compact:true,spacious:false,interface_font_size:13,reading_font_size:14,show_sender_avatars:false,show_message_preview:false,sender_email_only:false,group_conversations:true,list_width:null,reader_position:'right',list_height:null},accountId=null,folders=[],folder='INBOX',view='inbox',rows=[],total=0,selected=null,query='',unreadOnly=false,loadId=0,readId=0,busy=false,toastTimer, searchInput;
+let summaries={},folderStats={},syncStates={},syncErrors={},accounts=[],prefs={confirm_quit:true,auto_update_check:true,skipped_update_version:"",send_delay:10,last_account:"",default_account:"",recipient_suggestions:true,auto_sync:true,background_sync:true,sync_minutes:1,notifications:true,notification_sound:true,notification_tone:'default',dock_badge:true,notification_preview:false,group_notifications:true,muted_accounts:[],hidden_folders:{},debug_logging:false,log_level:"debug",log_days:7,pane:true,sidebar:true,theme:'system',compact:true,spacious:false,interface_font_size:13,reading_font_size:14,show_sender_avatars:false,show_message_preview:false,sender_email_only:false,group_conversations:true,list_width:null,reader_position:'right',list_height:null},accountId=null,folders=[],folder='INBOX',view='inbox',rows=[],total=0,selected=null,query='',unreadOnly=false,loadId=0,readId=0,busy=false,toastTimer, searchInput;
 let serverPage=null,historyScrollBlocked=false,accountSwitchRevision=0,summaryRevision=0;
 let navigationHistory=null;
 let undoDeletes=[];
@@ -387,7 +387,7 @@ document.addEventListener('keydown',e=>{
  // Recording must get the keys first; the assigned lock shortcut works in every app context.
  if(e.defaultPrevented||e.isComposing||e.target.closest?.('.shortcut-record'))return;
  if(api&&vaultState.unlocked&&vaultLockMatch(e,prefs)){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)requestVaultLock().catch(error=>toast(error.message));return;}
- if(document.querySelector('.account-vault-dialog[open]')||e.target.closest?.('.message-context-menu'))return;
+ if(document.querySelector('.account-vault-dialog[open],.update-dialog[open]')||e.target.closest?.('.message-context-menu'))return;
  const modalOpen=$('modal').open, editor=$('modal').querySelector('.rich-editor'), composer=modalOpen&&!!editor;
  if(modalOpen&&!composer)return;if(composer&&($('modal').getAttribute('aria-busy')==='true'||!$('modal').querySelector('.editor-popover')?.hidden))return;
  const editing=e.target.isContentEditable||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName);
@@ -415,7 +415,7 @@ async function reconcileVaultLock(){
  try{const state=await api.vault('lockState');if(!state.unlocked)lockMailboxView();else if(!document.hidden)document.body.classList.remove('vault-resume-check');}catch(e){console.error('Could not verify vault lock state',e.message);if(api.diagnostics)api.diagnostics('record','vaultReconcileFailed').catch(()=>{});}finally{lockStatusPending=false;}
 }
 function lockMailboxView(){
- if(lockingView)return;closeMessageMenu();lockingView=true;vaultState={...vaultState,unlocked:false};
+ if(lockingView)return;dismissPendingUpdate();closeMessageMenu();lockingView=true;vaultState={...vaultState,unlocked:false};
  // Invalidate all pending reader/list requests and hide the WebView immediately.
  ++loadId;++readId;++accountSwitchRevision;++summaryRevision;rows=[];selected=null;conversation=null;accounts=[];accountId=null;folders=[];summaries={};folderStats={};syncStates={};syncErrors={};query='';searchInput=null;navigationHistory=null;expandedThreads.clear();bulkKeys.clear();selectionAnchor=null;pendingActions.clear();clearTimeout(allRefreshTimer);allFolders.clear();allCaches.clear();allReadErrors.clear();undoDeletes=[];cancelPendingSend();clearUndoNotice('delete');allowedImages.clear();document.body.classList.add('starting');document.body.classList.remove('vault-resume-check');document.body.classList.add('vault-locking');
  document.querySelectorAll('dialog[open]').forEach(d=>d.close());
@@ -454,7 +454,7 @@ function showMailboxStartupError(error){
 }
 async function enterMailbox(){
  if(mailboxBooting)return;mailboxBooting=true;
- try{const s=await api.state();if(lockingView||!vaultState.unlocked)return;accounts=s.accounts;summaries=s.summaries||{};prefs={...prefs,...s.prefs};saveGateTheme(prefs.theme);theme();preferenceSaved={...prefs};const switching=switchAccount(prefs.last_account||accounts[0]?.id||null);$('vault-gate').hidden=true;$('vault-gate').replaceChildren();await Promise.all([switching,revealStartupWindow()]);}
+ try{const s=await api.state();if(lockingView||!vaultState.unlocked)return;accounts=s.accounts;summaries=s.summaries||{};prefs={...prefs,...s.prefs};saveGateTheme(prefs.theme);theme();preferenceSaved={...prefs};const switching=switchAccount(prefs.last_account||accounts[0]?.id||null);$('vault-gate').hidden=true;$('vault-gate').replaceChildren();await Promise.all([switching,revealStartupWindow().then(startUpdateCheck)]);}
  catch(e){if(!lockingView){showMailboxStartupError(e);await revealStartupWindow();}}
  finally{mailboxBooting=false;}
 }

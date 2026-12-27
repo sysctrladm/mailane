@@ -10,6 +10,7 @@ mod recipients;
 mod remote_image;
 mod storage;
 mod sync;
+mod updates;
 mod vault;
 mod window_size;
 use serde::{Deserialize, Serialize};
@@ -65,6 +66,10 @@ struct MessageRef {
 struct Prefs {
     #[serde(default = "sidebar_default")]
     confirm_quit: bool,
+    #[serde(default = "sidebar_default")]
+    auto_update_check: bool,
+    #[serde(default)]
+    skipped_update_version: String,
     #[serde(default = "default_send_delay")]
     send_delay: u64,
     #[serde(default)]
@@ -211,6 +216,8 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             confirm_quit: true,
+            auto_update_check: true,
+            skipped_update_version: String::new(),
             send_delay: default_send_delay(),
             last_account: String::new(),
             default_account: String::new(),
@@ -966,6 +973,14 @@ impl Store {
             }
             if let Some(b) = v["recipient_suggestions"].as_bool() {
                 prefs.recipient_suggestions = b;
+            }
+            if let Some(b) = v["auto_update_check"].as_bool() {
+                prefs.auto_update_check = b;
+            }
+            if let Some(value) = v["skipped_update_version"].as_str() {
+                if value.is_empty() || updates::version(value).is_some() {
+                    prefs.skipped_update_version = value.into();
+                }
             }
             if let Some(b) = v["confirm_quit"].as_bool() {
                 prefs.confirm_quit = b;
@@ -1843,6 +1858,34 @@ fn safe_attachment_name(name: &str) -> String {
     }
 }
 #[tauri::command]
+async fn check_updates(app: tauri::AppHandle, automatic: bool) -> Res<Option<updates::Update>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let backend = app.state::<Backend>();
+        let generation = {
+            let mut store = backend.store.lock().map_err(err)?;
+            let generation = store.unlocked_generation()?;
+            if backend.smoke {
+                return Ok(None);
+            }
+            let auto_disabled = automatic && !store.data.prefs.auto_update_check;
+            if auto_disabled || (automatic && !updates::claim_automatic_check()) {
+                return Ok(None);
+            }
+            generation
+        };
+        let result = updates::check()?;
+        let mut store = backend.store.lock().map_err(err)?;
+        store.require_generation(generation)?;
+        if automatic && !store.data.prefs.auto_update_check {
+            return Ok(None);
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
 async fn open_mail_link(app: tauri::AppHandle, url: String) -> Res<()> {
     if app.state::<Backend>().smoke {
         return Err("Links disabled during smoke tests".into());
@@ -2251,6 +2294,7 @@ fn main() {
             mail_request,
             save_attachment,
             open_mail_link,
+            check_updates,
             pick_inline_image,
             fetch_remote_image,
             startup_ready,
@@ -2387,6 +2431,17 @@ mod tests {
         let a = validate_account(&input(), "id".into()).unwrap();
         assert!(!serde_json::to_string(&a).unwrap().contains("password"));
     }
+    #[test]
+    fn existing_preferences_default_update_checks() {
+        let mut value = serde_json::to_value(Prefs::default()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("auto_update_check");
+        object.remove("skipped_update_version");
+        let prefs: Prefs = serde_json::from_value(value).unwrap();
+        assert!(prefs.auto_update_check);
+        assert!(prefs.skipped_update_version.is_empty());
+    }
+
     #[test]
     fn existing_preferences_default_sidebar() {
         let p: Prefs =

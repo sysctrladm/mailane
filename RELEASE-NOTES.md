@@ -1,8 +1,13 @@
-# Mailane v1.0.18
+# Mailane v1.0.20
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new in v1.0.18
+## What’s new in v1.0.20
+
+- Check for stable Mailane releases after startup, or manually in Settings → General.
+- Review release notes, skip a version, defer the notice or open the official universal DMG download in the browser. No background installation.
+
+## Preserved v1.0.18 improvements
 
 - Match the Add Account button colors to the outlined account actions without changing its dimensions.
 - Stabilize paragraph, font family and font size dropdown widths in the composer and signature editor.

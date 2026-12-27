@@ -658,3 +658,17 @@ html[data-theme=dark] .message-context-menu .trash-destructive{color:#f0a4a4}
 #modal .recipient-suggestion{display:flex;flex-direction:column;gap:2px;padding:7px 9px;border-radius:5px;cursor:pointer;overflow-wrap:anywhere;font-size:12px}
 #modal .recipient-suggestion strong{font-size:13px;font-weight:550}
 #modal .recipient-suggestion[aria-selected=true],#modal .recipient-suggestion:hover{background:var(--hover)}
+
+/* Notification-only update checker; reuse the existing theme and actions. */
+.update-status{margin:8px 0 0}
+.update-status:empty{display:none}
+.update-dialog{width:min(420px,calc(100vw - 32px));padding:0;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink)}
+.update-dialog .modal-head{padding:18px 18px 0;margin:0}
+.update-dialog .modal-body{padding:16px 18px}
+.update-version{font-weight:600;margin:0 0 6px}
+.update-dialog .notice{margin:0}
+.update-notes{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.update-notes h3{font-size:13px;margin:0 0 8px}
+.update-note-text{font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto;margin:0 0 8px}
+.update-dialog .error:empty{display:none}
+.update-dialog .modal-foot{margin:0;padding:12px 18px 18px}

@@ -60,7 +60,19 @@
   assert(!(await api.vault('lock')).unlocked,'Vault did not lock');blocked=false;try{await api.state();}catch{blocked=true;}assert(blocked,'Locked mailbox leaked state');
   blocked=false;try{await api.vault('unlock',{password:'incorrect password'});}catch{blocked=true;}assert(blocked,'Wrong password unlocked vault');
   vaultState=await api.vault('unlock',{password:smokePassword});assert(vaultState.unlocked,'Password unlock failed');
-  settings();assert(document.querySelector('.settings-tab.active').textContent==='General','Settings default is not General');assert(document.querySelector('[aria-label="Confirm Before Quitting"]'),'Quit preference missing');document.querySelector('#modal').close();
+  settings();assert(document.querySelector('.settings-tab.active').textContent==='General','Settings default is not General');assert(document.querySelector('[aria-label="Confirm Before Quitting"]'),'Quit preference missing');
+  stage='update settings and notification';
+  const autoUpdate=document.querySelector('[aria-label="Automatically Check for Updates"]');
+  assert(autoUpdate?.checked,'Automatic update preference missing or disabled by default');
+  click('[aria-label="Check for Updates"]');
+  for(let i=0;i<50&&document.querySelector('[aria-label="Check for Updates"]').disabled;i++)await wait(100);
+  assert(document.querySelector('.update-status').textContent==="You're using the latest version.",'Manual update check status missing');
+  // A synthetic release exercises the actual popup without contacting GitHub.
+  showUpdateDialog({version:'99.0.0',notes:'<img src=x>',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v99.0.0',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v99.0.0/Mailane-Universal.dmg'});
+  const updateDialog=document.querySelector('.update-dialog[open]');
+  assert(updateDialog&&updateDialog.textContent.includes('99.0.0')&&!updateDialog.querySelector('img'),'Update notification missing or interpreted remote markup');
+  click('.update-dialog [aria-label="Later"]');assert(!document.querySelector('.update-dialog[open]'),'Later did not dismiss notification');
+  document.querySelector('#modal').close();
   await requestQuit();assert(document.querySelector('.quit-dialog[open]'),'Quit confirmation missing');click('.quit-dialog [aria-label="Cancel"]');assert(!document.querySelector('.quit-dialog'),'Quit dialog did not cancel');
   // In-memory fixtures are enabled only in the native --smoke-test run; no real mail access.
   stage='connected mailbox and settings';
