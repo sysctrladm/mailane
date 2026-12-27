@@ -1,5 +1,5 @@
 'use strict';
-const MAILANE_VERSION='1.0.24';
+const MAILANE_VERSION='1.0.26';
 let startupUpdateTask=null,manualUpdateBusy=false,pendingUpdate=null,updateTimer=null;
 function updateSessionReady(){return !!api&&vaultState.unlocked&&!lockingView;}
 function dismissPendingUpdate(){
@@ -64,7 +64,10 @@ function updateSettings(c){
  };
  const status=node('p','notice update-status');status.setAttribute('role','status');
  const check=button('Check for Updates',null,()=>manualUpdateCheck(check,status),'outline');
- c.append(setting('Automatically Check for Updates','Check for new versions when Mailane starts.',auto),setting('Current Version','Mailane '+MAILANE_VERSION,check),status);
+ const versionRow=setting('Current Version','Mailane '+MAILANE_VERSION,check);
+ versionRow.classList.add('update-version-setting');
+ versionRow.firstElementChild.append(status);
+ c.append(setting('Automatically Check for Updates','Check for new versions when Mailane starts.',auto),versionRow);
 }
 function showUpdateDialog(release){
  if(!updateSessionReady()||document.querySelector('.update-dialog[open]'))return;

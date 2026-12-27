@@ -1,8 +1,13 @@
-# Mailane v1.0.24
+# Mailane v1.0.26
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new in v1.0.24
+## What’s new in v1.0.26
+
+- Compact Settings rows with balanced 10 px spacing on either side of section dividers.
+- Show the update check result directly below the current version, without an extra row.
+
+## Preserved v1.0.24 improvements
 
 - Settings uses subtle dividers between sections only, including shortcut groups, notification groups, diagnostics and About. Individual settings rows no longer have visible separators.
 

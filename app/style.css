@@ -673,9 +673,31 @@ html[data-theme=dark] .message-context-menu .trash-destructive{color:#f0a4a4}
 .update-dialog .error:empty{display:none}
 .update-dialog .modal-foot{margin:0;padding:12px 18px 18px}
 
-/* Settings: separators mark section boundaries, not individual controls.
-   Preserve row geometry; do not affect account forms or folder management. */
+/* Settings: compact rows with separators at section boundaries only.
+   Keep control sizes and scope the layout to Settings. */
 #modal.settings-dialog .settings-section .setting,
 #modal.settings-dialog .settings-section .shortcut-row{border-bottom-color:transparent}
-#modal.settings-dialog .settings-section>h3:not(:first-child){margin-top:0;padding-top:15px;border-top:1px solid var(--line)}
-#modal.settings-dialog .shortcut-list>.shortcut-group{margin-top:6px;padding-top:11px;border-top:1px solid var(--line)}
+/* Match the content-to-divider gap on both sides. The hidden row border
+   occupies one pixel, so its bottom padding accounts for that pixel. */
+#modal.settings-dialog .settings-section{--settings-divider-gap:10px;--settings-row-half-gap:5px}
+#modal.settings-dialog .settings-section .setting{padding-block:var(--settings-row-half-gap) calc(var(--settings-row-half-gap) - 1px)}
+#modal.settings-dialog .settings-section .setting p{margin-top:4px}
+#modal.settings-dialog .settings-section>h3{margin-bottom:8px}
+#modal.settings-dialog .settings-section .shortcut-row{min-height:40px;padding-block:var(--settings-row-half-gap) calc(var(--settings-row-half-gap) - 1px)}
+#modal.settings-dialog .settings-section>.shortcut-feedback{margin:0 0 8px}
+#modal.settings-dialog .settings-section .update-version-setting>div:first-child{min-width:0;flex:1 1 160px}
+#modal.settings-dialog .settings-section .update-version-setting>button{align-self:flex-start;flex:none}
+#modal.settings-dialog .settings-section .update-version-setting .update-status{margin:6px 0 0;overflow-wrap:anywhere;color:var(--soft);font-size:12px;line-height:1.6}
+#modal.settings-dialog .settings-section .diagnostic-log-overview{padding-bottom:var(--settings-row-half-gap)}
+#modal.settings-dialog .settings-section .diagnostic-storage,
+#modal.settings-dialog .settings-section .about-detail{padding-block:var(--settings-row-half-gap)}
+#modal.settings-dialog .settings-section>h3:not(:first-child){margin-top:0;padding-top:var(--settings-divider-gap);border-top:1px solid var(--line)}
+#modal.settings-dialog .settings-section>.shortcut-list{padding-top:0}
+#modal.settings-dialog .shortcut-list>.shortcut-group{margin-top:0;padding-top:var(--settings-divider-gap);border-top:1px solid var(--line)}
+#modal.settings-dialog .settings-section>.setting:has(+ h3,+ .shortcut-list,+ .diagnostic-log-overview),
+#modal.settings-dialog .shortcut-list>.shortcut-row:has(+ .shortcut-group){padding-bottom:calc(var(--settings-divider-gap) - 1px)}
+#modal.settings-dialog .diagnostic-log-overview{padding-top:var(--settings-divider-gap)}
+#modal.settings-dialog .about-header{padding-bottom:var(--settings-divider-gap)}
+#modal.settings-dialog .settings-section .about-details>.about-detail:first-child{padding-top:var(--settings-divider-gap)}
+#modal.settings-dialog .settings-section .about-details>.about-detail:last-child{padding-bottom:var(--settings-divider-gap)}
+#modal.settings-dialog .about-privacy{margin-top:var(--settings-divider-gap)}

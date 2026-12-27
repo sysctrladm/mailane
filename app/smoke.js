@@ -67,6 +67,8 @@
   click('[aria-label="Check for Updates"]');
   for(let i=0;i<50&&document.querySelector('[aria-label="Check for Updates"]').disabled;i++)await wait(100);
   assert(document.querySelector('.update-status').textContent==="You're using the latest version.",'Manual update check status missing');
+  const updateStatus=document.querySelector('.update-status'),versionDescription=updateStatus.previousElementSibling;
+  assert(updateStatus.closest('.update-version-setting')&&Math.abs(updateStatus.getBoundingClientRect().top-versionDescription.getBoundingClientRect().bottom-6)<1,'Update status must sit 6px below the current version');
   // A synthetic release exercises the actual popup without contacting GitHub.
   showUpdateDialog({version:'99.0.0',notes:'<img src=x>',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v99.0.0',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v99.0.0/Mailane-Universal.dmg'});
   const updateDialog=document.querySelector('.update-dialog[open]');
@@ -188,6 +190,19 @@
     assert([...section.querySelectorAll('.setting,.shortcut-row,.diagnostic-storage,.about-detail')].every(el=>!visibleBorder(el,'Bottom')),'Unexpected Settings row divider: '+mode+' '+tab);
     const boundaries=[...section.querySelectorAll(':scope > h3:not(:first-child),.shortcut-group,.diagnostic-log-overview,.about-details')];
     assert(boundaries.every(el=>visibleBorder(el,'Top')),'Missing Settings section divider: '+mode+' '+tab);
+    const bottomOfContent=el=>Math.max(...[...el.children].map(child=>child.getBoundingClientRect().bottom));
+    const topOfContent=el=>Math.min(...[...el.children].map(child=>child.getBoundingClientRect().top));
+    for(const boundary of boundaries){
+     const previous=boundary.previousElementSibling||boundary.parentElement.previousElementSibling;
+     const rect=boundary.getBoundingClientRect(),lineWidth=parseFloat(getComputedStyle(boundary).borderTopWidth);
+     const above=rect.top-bottomOfContent(previous);
+     const below=boundary.matches('.about-details')?topOfContent(boundary.firstElementChild)-rect.top-lineWidth:parseFloat(getComputedStyle(boundary).paddingTop);
+     assert(Math.abs(above-10)<1&&Math.abs(below-10)<1,'Unbalanced divider spacing: '+mode+' '+tab+' '+above+'/'+below);
+     if(boundary.matches('.about-details')){
+      const bottomLineWidth=parseFloat(getComputedStyle(boundary).borderBottomWidth);
+      assert(Math.abs(rect.bottom-bottomLineWidth-bottomOfContent(boundary.lastElementChild)-10)<1&&Math.abs(boundary.nextElementSibling.getBoundingClientRect().top-rect.bottom-10)<1,'Unbalanced About footer divider');
+     }
+    }
     if(tab==='General')assert(boundaries.length===2,'General section divider count incorrect');
     if(tab==='Notifications')assert(boundaries.length===1,'Notification section divider count incorrect');
     assert(visibleBorder(document.querySelector('.settings-footer'),'Top'),'Settings footer divider missing');
