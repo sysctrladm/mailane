@@ -2167,8 +2167,21 @@ fn main() {
         .menu(|app| {
             use tauri::menu::{Menu, MenuItem, MenuItemKind};
             let menu = Menu::default(app)?;
-            for kind in menu.items()? {
+            for (index, kind) in menu.items()?.into_iter().enumerate() {
                 if let MenuItemKind::Submenu(edit) = kind {
+                    // The default macOS application menu begins with About.
+                    if cfg!(target_os = "macos") && index == 0 {
+                        edit.insert(
+                            &MenuItem::with_id(
+                                app,
+                                "mail-check-updates",
+                                "Check for Updates",
+                                true,
+                                None::<&str>,
+                            )?,
+                            1,
+                        )?;
+                    }
                     if edit.text()? == "Edit" {
                         // Route Cmd+Z by the WebView's focused context. Keep
                         // the other standard macOS editing menu items.
@@ -2203,9 +2216,15 @@ fn main() {
             let name = match event.id().as_ref() {
                 "mail-undo" => "mail-undo",
                 "mail-undo-delete" => "mail-undo-delete",
+                "mail-check-updates" => "mail-check-updates",
                 _ => return,
             };
             if let Some(window) = app.get_webview_window("main") {
+                if name == "mail-check-updates" {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
                 let _ = window.emit(name, ());
             }
         })

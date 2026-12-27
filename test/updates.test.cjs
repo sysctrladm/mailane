@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('app/updates.js','utf8');
-const release={version:'1.0.22',notes:'<img src=x>',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v1.0.22/Mailane-Universal.dmg',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v1.0.22'};
+const release={version:'1.0.24',notes:'<img src=x>',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v1.0.24/Mailane-Universal.dmg',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v1.0.24'};
 function fixture(check=async()=>release){
  const calls=[],shown=[],timers=new Map();let timer=0;
  const document={hidden:false,busy:false,body:{classList:{contains:()=>false}},querySelector:()=>document.busy?{}:null};
@@ -68,4 +68,40 @@ test('bridge forwards only the automatic/manual flag to the dedicated native com
  vm.runInNewContext(fs.readFileSync('app/bridge.js','utf8'),{window});
  await window.mailAPI.checkUpdates(true);await window.mailAPI.checkUpdates(false);
  assert.equal(JSON.stringify(calls),JSON.stringify([['check_updates',{automatic:true}],['check_updates',{automatic:false}]]));
+});
+
+function menuFixture(check){
+ const f=fixture(check),dialogs=[];
+ const element=(tag,cls,text='')=>({tag,cls,textContent:text,children:[],open:false,isConnected:true,
+  append(...children){this.children.push(...children);},setAttribute(){},addEventListener(){},focus(){},
+  showModal(){this.open=true;},close(){this.open=false;},remove(){this.isConnected=false;}
+ });
+ f.document.body.append=d=>dialogs.push(d);
+ f.document.querySelector=()=>dialogs.find(d=>d.open)||null;
+ f.ctx.node=element;f.ctx.button=(label,_,action)=>Object.assign(element('button','',label),{action});
+ f.ctx.$=()=>({open:false});
+ return {...f,dialogs,dialog:()=>dialogs.at(-1),status:()=>dialogs.at(-1).children[1].children[0]};
+}
+test('native menu checks manually even with automatic updates disabled or a skipped version',async()=>{
+ const f=menuFixture(async()=>release);f.ctx.prefs.auto_update_check=false;f.ctx.prefs.skipped_update_version=release.version;
+ await f.ctx.handleCheckUpdatesMenu();assert.deepEqual(f.calls,[false]);assert.deepEqual(f.shown,[release]);assert.equal(f.dialog().open,false);
+});
+test('native menu displays current-version and connection-error results outside Settings',async()=>{
+ const f=menuFixture(async()=>null);await f.ctx.handleCheckUpdatesMenu();assert.equal(f.dialog().open,true);assert.equal(f.status().textContent,"You're using the latest version.");
+ const g=menuFixture(async()=>{throw Error('Connection failed');});await g.ctx.handleCheckUpdatesMenu();assert.equal(g.status().textContent,'Connection failed');
+});
+test('native menu shows an unlock requirement without making a network request',async()=>{
+ const f=menuFixture();f.ctx.vaultState.unlocked=false;await f.ctx.handleCheckUpdatesMenu();
+ assert.deepEqual(f.calls,[]);assert.equal(f.status().textContent,'Unlock Mailane to check for updates.');
+});
+test('native menu deduplicates repeated requests and ignores a dismissed result',async()=>{
+ let resolve;const f=menuFixture(()=>new Promise(r=>resolve=r));const task=f.ctx.handleCheckUpdatesMenu();
+ assert.equal(f.status().textContent,'Checking for updates…');f.ctx.handleCheckUpdatesMenu();assert.equal(f.dialogs.length,1);
+ f.dialog().close();resolve(release);await task;assert.deepEqual(f.calls,[false]);assert.deepEqual(f.shown,[]);
+});
+test('native application menu inserts update item after About and dispatches the shared frontend handler',()=>{
+ const rust=fs.readFileSync('src-tauri/src/main.rs','utf8'),ui=fs.readFileSync('app/ui.js','utf8');
+ assert.match(rust,/cfg!\(target_os = "macos"\) && index == 0[\s\S]*?"mail-check-updates",\s*"Check for Updates",[\s\S]*?None::<&str>,\s*\)\?,\s*1,/);
+ assert.match(rust,/"mail-check-updates" => "mail-check-updates"/);
+ assert.match(ui,/listen\('mail-check-updates',handleCheckUpdatesMenu\)/);
 });

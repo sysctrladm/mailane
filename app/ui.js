@@ -472,6 +472,7 @@ async function requestQuit(confirm=(api&&!vaultState.unlocked?vaultState.confirm
  await listen('mail-quit-requested',e=>requestQuit(e.payload!==false));
  await listen('mail-undo-delete',handleUndoDeleteMenu);
  await listen('mail-undo',handleUndoMenu);
+ await listen('mail-check-updates',handleCheckUpdatesMenu);
  await listen('mail-sync-start',e=>{if(!vaultState.unlocked)return;const p=e.payload;syncStates[JSON.stringify([p.accountId,p.folder])]='Syncing…';updateSyncStatus();});
  await listen('mail-sync-updated',e=>{if(vaultState.unlocked)syncEvent(e.payload);});
  await listen('mail-delivery-changed',e=>{if(vaultState.unlocked&&syncDetails?.account===e.payload.accountId)refreshSyncDetailsRecovery();else if(vaultState.unlocked&&allAccounts()&&syncDetails)refreshSyncDetailsRecovery();});

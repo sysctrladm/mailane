@@ -1,5 +1,5 @@
 'use strict';
-const MAILANE_VERSION='1.0.20';
+const MAILANE_VERSION='1.0.22';
 let startupUpdateTask=null,manualUpdateBusy=false,pendingUpdate=null,updateTimer=null;
 function updateSessionReady(){return !!api&&vaultState.unlocked&&!lockingView;}
 function dismissPendingUpdate(){
@@ -23,20 +23,35 @@ function startUpdateCheck(){
   }catch{/* Startup checks must never interrupt mail or report connection errors. */}
  })();
 }
-async function manualUpdateCheck(control,status){
+async function manualUpdateCheck(control,status,dialog=null){
  if(!updateSessionReady()||!api.checkUpdates)return;
  if(manualUpdateBusy){status.textContent='An update check is already running.';return;}
- manualUpdateBusy=true;dismissPendingUpdate();control.disabled=true;status.textContent='Checking for updates…';
+ manualUpdateBusy=true;dismissPendingUpdate();if(control)control.disabled=true;status.textContent='Checking for updates…';
+ const active=()=>updateSessionReady()&&status.isConnected&&(dialog?dialog.open:$('modal').open);
  try{
   // Let an automatic request finish first; a manual check never honors Skip Version.
   if(startupUpdateTask)await startupUpdateTask;
   if(!updateSessionReady())return;
   const release=await api.checkUpdates(false);
-  if(!updateSessionReady()||!status.isConnected||!$('modal').open)return;
+  if(!active())return;
   status.textContent=release?'Update available: '+release.version:"You're using the latest version.";
-  if(release&&!document.hidden&&!document.body.classList.contains('vault-resume-check'))showUpdateDialog(release);
- }catch(e){if(updateSessionReady()&&status.isConnected)status.textContent=e?.message||String(e)||'Could not check for updates.';}
- finally{manualUpdateBusy=false;control.disabled=false;}
+  if(release&&(dialog||!document.hidden&&!document.body.classList.contains('vault-resume-check'))){if(dialog)dialog.close();showUpdateDialog(release);}
+ }catch(e){if(active())status.textContent=e?.message||String(e)||'Could not check for updates.';}
+ finally{manualUpdateBusy=false;if(control)control.disabled=false;}
+}
+function handleCheckUpdatesMenu(){
+ if(!api||!api.checkUpdates||lockingView)return;
+ const existing=document.querySelector('.update-dialog[open]');
+ if(existing||(manualUpdateBusy&&$('modal').open))return;
+ const d=node('dialog','update-dialog'),head=node('div','modal-head'),body=node('div','modal-body'),foot=node('div','modal-foot');
+ const status=node('p','notice');status.setAttribute('role','status');d.setAttribute('aria-label','Check for Updates');
+ const close=()=>{if(d.open)d.close();};
+ d.addEventListener('close',()=>d.remove(),{once:true});d.oncancel=e=>{e.preventDefault();close();};
+ head.append(node('h2','','Check for Updates'));body.append(status);
+ const done=button('Close',null,close,'outline');foot.append(done);d.append(head,body,foot);
+ document.body.append(d);d.showModal();done.focus();
+ if(!updateSessionReady()){status.textContent='Unlock Mailane to check for updates.';return;}
+ return manualUpdateCheck(null,status,d);
 }
 function updateSettings(c){
  c.append(node('h3','','Updates'));

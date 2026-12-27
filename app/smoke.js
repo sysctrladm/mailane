@@ -73,6 +73,9 @@
   assert(updateDialog&&updateDialog.textContent.includes('99.0.0')&&!updateDialog.querySelector('img'),'Update notification missing or interpreted remote markup');
   click('.update-dialog [aria-label="Later"]');assert(!document.querySelector('.update-dialog[open]'),'Later did not dismiss notification');
   document.querySelector('#modal').close();
+  await handleCheckUpdatesMenu();
+  assert(document.querySelector('.update-dialog[open]')?.textContent.includes("You're using the latest version."),'Native menu update check result missing');
+  click('.update-dialog [aria-label="Close"]');
   await requestQuit();assert(document.querySelector('.quit-dialog[open]'),'Quit confirmation missing');click('.quit-dialog [aria-label="Cancel"]');assert(!document.querySelector('.quit-dialog'),'Quit dialog did not cancel');
   // In-memory fixtures are enabled only in the native --smoke-test run; no real mail access.
   stage='connected mailbox and settings';

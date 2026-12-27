@@ -1,8 +1,12 @@
-# Mailane v1.0.20
+# Mailane v1.0.22
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new in v1.0.20
+## What’s new in v1.0.22
+
+- Check for Updates is also available in the native Mailane menu, directly below About Mailane.
+
+## Preserved v1.0.20 improvements
 
 - Check for stable Mailane releases after startup, or manually in Settings → General.
 - Review release notes, skip a version, defer the notice or open the official universal DMG download in the browser. No background installation.
