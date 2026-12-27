@@ -1,5 +1,5 @@
 'use strict';
-const MAILANE_VERSION='1.0.22';
+const MAILANE_VERSION='1.0.24';
 let startupUpdateTask=null,manualUpdateBusy=false,pendingUpdate=null,updateTimer=null;
 function updateSessionReady(){return !!api&&vaultState.unlocked&&!lockingView;}
 function dismissPendingUpdate(){

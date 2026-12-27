@@ -13,7 +13,7 @@ function aboutFixture(openLink){
 test('About uses bundled identity, exact developer credit and neutral website styling',()=>{
  const {nodes}=aboutFixture();
  assert.equal(nodes.find(n=>n.cls==='about-logo').src,'logo.svg');
- assert.equal(nodes.find(n=>n.cls==='about-version').text,'Version 1.0.22');
+ assert.equal(nodes.find(n=>n.cls==='about-version').text,'Version 1.0.24');
  assert.ok(nodes.some(n=>n.text==='Mohammad Naeim'));
  assert.equal(nodes.find(n=>n.cls==='about-copyright').text,'© 2026 RootPrompt');
  const website=nodes.find(n=>n.cls==='about-website');assert.equal(website.tag,'a');assert.equal(website.text,'rootprompt.ir');assert.equal(website.href,'https://rootprompt.ir/');
@@ -32,5 +32,5 @@ test('Log viewing and folder actions share a compact left-aligned group with wra
  assert.match(diagnosticsSource,/folderActions\.append\(button\('View Logs',null,\(\)=>openDiagnosticViewer\(refresh\),'outline'\),button\('Open Logs Folder',null,\(\)=>diagnosticInvoke\('open'\),'outline diagnostic-folder'\)\)/);
  assert.match(diagnosticsSource,/overview\.append\(node\('h3','','Application Logs'\),description,folderActions\);c\.append\(overview\)/);
  assert.match(css,/\.diagnostic-folder-actions\{[^}]*justify-content:flex-start;[^}]*flex-wrap:wrap/);
- assert.match(css,/\.diagnostic-log-overview\{[^}]*border-bottom:1px solid var\(--line\)/);
+ assert.match(css,/\.diagnostic-log-overview\{[^}]*border-top:1px solid var\(--line\)/);
 });

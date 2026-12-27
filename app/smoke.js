@@ -180,6 +180,19 @@
    const logGroup=logs.closest('.diagnostic-folder-actions');assert(logGroup&&logGroup.children.length===2&&logGroup.firstElementChild.textContent==='View Logs'&&logGroup.closest('.diagnostic-log-overview'),'Log actions are not grouped');$('modal').close();
    settings('About');const site=document.querySelector('a.about-website');assert(site&&site.textContent==='rootprompt.ir'&&site.getAttribute('href')==='https://rootprompt.ir/'&&getComputedStyle(site).textDecorationLine==='none','About website styling incorrect');assert(document.querySelector('.about-details').textContent.includes('Mohammad Naeim')&&document.querySelector('.about-copyright').textContent==='© 2026 RootPrompt','About credit missing');const aboutLogo=document.querySelector('.about-logo');await aboutLogo.decode();assert(aboutLogo.naturalWidth>0,'About logo did not load');$('modal').close();
    settings('Keyboard Shortcuts');assert([...document.querySelectorAll('.shortcut-reset')].length>0&&[...document.querySelectorAll('.shortcut-reset')].every(b=>b.querySelector('svg')&&!b.textContent.trim()&&b.title==='Reset Shortcut'&&b.getAttribute('aria-label').startsWith('Reset Shortcut: ')),'Shortcut reset icons missing');$('modal').close();
+   // Section dividers must be consistent across every Settings page and theme.
+   for(const [tab] of settingsNavigation){
+    settings(tab);
+    const section=document.querySelector('.settings-section');
+    const visibleBorder=(el,side)=>{const style=getComputedStyle(el),color=style['border'+side+'Color'];return parseFloat(style['border'+side+'Width'])>0&&style['border'+side+'Style']!=='none'&&color!=='transparent'&&color!=='rgba(0, 0, 0, 0)';};
+    assert([...section.querySelectorAll('.setting,.shortcut-row,.diagnostic-storage,.about-detail')].every(el=>!visibleBorder(el,'Bottom')),'Unexpected Settings row divider: '+mode+' '+tab);
+    const boundaries=[...section.querySelectorAll(':scope > h3:not(:first-child),.shortcut-group,.diagnostic-log-overview,.about-details')];
+    assert(boundaries.every(el=>visibleBorder(el,'Top')),'Missing Settings section divider: '+mode+' '+tab);
+    if(tab==='General')assert(boundaries.length===2,'General section divider count incorrect');
+    if(tab==='Notifications')assert(boundaries.length===1,'Notification section divider count incorrect');
+    assert(visibleBorder(document.querySelector('.settings-footer'),'Top'),'Settings footer divider missing');
+    $('modal').close();
+   }
   }
   await setPref({theme:originalTheme});selected=null;render();
   stage='connected mailbox and settings';
