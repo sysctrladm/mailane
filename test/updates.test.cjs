@@ -1,13 +1,13 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('app/updates.js','utf8');
-const release={version:'1.0.28',notes:'<img src=x>',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v1.0.28/Mailane-Universal.dmg',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v1.0.28'};
+const release={version:'1.0.30',notes:'<img src=x>',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v1.0.30/Mailane-Universal.dmg',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v1.0.30'};
 function fixture(check=async()=>release){
- const calls=[],shown=[],timers=new Map();let timer=0;
+ const calls=[],shown=[],timers=new Map(),delays=[];let timer=0;
  const document={hidden:false,busy:false,body:{classList:{contains:()=>false}},querySelector:()=>document.busy?{}:null};
- const ctx=vm.createContext({api:{checkUpdates:async automatic=>{calls.push(automatic);return check(automatic);}},prefs:{auto_update_check:true,skipped_update_version:''},vaultState:{unlocked:true},lockingView:false,document,$:()=>({open:true}),setTimeout:fn=>{timers.set(++timer,fn);return timer;},clearTimeout:id=>timers.delete(id),shown});
+ const ctx=vm.createContext({api:{checkUpdates:async automatic=>{calls.push(automatic);return check(automatic);}},prefs:{auto_update_check:true,skipped_update_version:''},vaultState:{unlocked:true},lockingView:false,document,$:()=>({open:true}),setTimeout:(fn,delay)=>{delays.push(delay);timers.set(++timer,fn);return timer;},clearTimeout:id=>timers.delete(id),shown});
  vm.runInContext(source+'\nshowUpdateDialog=release=>shown.push(release);',ctx);
- return {ctx,calls,shown,timers,document,flush:()=>vm.runInContext('startupUpdateTask',ctx),tick(){const [id,fn]=timers.entries().next().value;timers.delete(id);fn();}};
+ return {ctx,calls,shown,timers,delays,document,flush:()=>vm.runInContext('startupUpdateTask',ctx),tick(){const [id,fn]=timers.entries().next().value;timers.delete(id);fn();}};
 }
 test('startup checks once, respects lock and automatic preference',async()=>{
  const f=fixture();
@@ -61,7 +61,7 @@ test('release transport uses a fixed HTTPS endpoint, bounded download metadata a
  assert.match(source,/node\('p','update-note-text',release.notes\)/);
  assert.doesNotMatch(source,/innerHTML|fetch\(/);
  const version=JSON.parse(fs.readFileSync('package.json')).version;assert.ok(source.includes("MAILANE_VERSION='"+version+"'"));
- assert.ok(fs.readFileSync('app/ui.js','utf8').includes('revealStartupWindow().then(startUpdateCheck)'));
+ assert.ok(fs.readFileSync('app/ui.js','utf8').includes('scheduleStartupUpdateCheck();await Promise.all([switching,revealStartupWindow()])'));
 });
 test('bridge forwards only the automatic/manual flag to the dedicated native command',async()=>{
  const calls=[],window={__TAURI__:{core:{invoke:async(...args)=>calls.push(args)}}};
@@ -104,4 +104,49 @@ test('native application menu inserts update item after About and dispatches the
  assert.match(rust,/cfg!\(target_os = "macos"\) && index == 0[\s\S]*?"mail-check-updates",\s*"Check for Updates",[\s\S]*?None::<&str>,\s*\)\?,\s*1,/);
  assert.match(rust,/"mail-check-updates" => "mail-check-updates"/);
  assert.match(ui,/listen\('mail-check-updates',handleCheckUpdatesMenu\)/);
+});
+
+test('startup scheduling is independent, delayed, and never duplicated',async()=>{
+ const f=fixture();f.ctx.scheduleStartupUpdateCheck();f.ctx.scheduleStartupUpdateCheck();
+ assert.deepEqual(f.calls,[]);assert.deepEqual(f.delays,[1500]);assert.equal(f.timers.size,1);
+ f.tick();await f.flush();assert.deepEqual(f.calls,[true]);assert.deepEqual(f.shown,[release]);
+ f.ctx.scheduleStartupUpdateCheck();assert.equal(f.timers.size,0);
+});
+test('temporary startup failures retry twice and show a newer release once',async()=>{
+ let attempts=0;const f=fixture(async()=>{if(++attempts<3)throw Error('Could not connect to GitHub');return release;});
+ f.ctx.scheduleStartupUpdateCheck();f.tick();await f.flush();assert.deepEqual(f.delays,[1500,10000]);assert.deepEqual(f.shown,[]);
+ f.tick();await f.flush();assert.deepEqual(f.delays,[1500,10000,30000]);f.tick();await f.flush();
+ assert.deepEqual(f.calls,[true,true,true]);assert.deepEqual(f.shown,[release]);assert.equal(f.timers.size,0);
+});
+test('persistent startup failure is bounded and silent',async()=>{
+ const f=fixture(async()=>{throw Error('Could not connect to GitHub');});
+ f.ctx.startUpdateCheck();await f.flush();f.tick();await f.flush();f.tick();await f.flush();
+ assert.deepEqual(f.calls,[true,true,true]);assert.equal(f.timers.size,0);assert.deepEqual(f.shown,[]);
+});
+test('a successful no-update response is not retried',async()=>{
+ const f=fixture(async()=>null);f.ctx.startUpdateCheck();await f.flush();
+ assert.equal(f.timers.size,0);f.ctx.startUpdateCheck();assert.deepEqual(f.calls,[true]);assert.deepEqual(f.shown,[]);
+});
+test('lock and disabled automatic checks prevent scheduled retries',async()=>{
+ const f=fixture(async()=>{throw Error('offline');});f.ctx.startUpdateCheck();await f.flush();
+ f.ctx.vaultState.unlocked=false;f.tick();await f.flush();assert.deepEqual(f.calls,[true]);assert.equal(f.timers.size,0);
+ const g=fixture(async()=>{throw Error('offline');});g.ctx.startUpdateCheck();await g.flush();
+ g.ctx.prefs.auto_update_check=false;g.tick();await g.flush();assert.deepEqual(g.calls,[true]);assert.equal(g.timers.size,0);
+});
+test('a manual success cancels a pending automatic retry',async()=>{
+ const f=fixture(async automatic=>{if(automatic)throw Error('offline');return release;});
+ f.ctx.startUpdateCheck();await f.flush();assert.equal(f.timers.size,1);
+ await f.ctx.manualUpdateCheck({}, {isConnected:true});assert.deepEqual(f.calls,[true,false]);assert.deepEqual(f.shown,[release]);assert.equal(f.timers.size,0);
+});
+test('notification display failure retains the release for a later attempt',async()=>{
+ const f=fixture();let attempts=0;f.ctx.showUpdateDialog=r=>{if(++attempts===1)throw Error('window not ready');f.shown.push(r);return true;};
+ f.ctx.startUpdateCheck();await f.flush();assert.deepEqual(f.shown,[]);assert.equal(f.timers.size,1);
+ f.tick();assert.deepEqual(f.shown,[release]);assert.deepEqual(f.calls,[true]);assert.equal(f.timers.size,0);
+});
+test('native automatic slot releases failures, records outcomes, and completes after vault generation validation',()=>{
+ const rust=fs.readFileSync('src-tauri/src/updates.rs','utf8'),main=fs.readFileSync('src-tauri/src/main.rs','utf8'),diag=fs.readFileSync('src-tauri/src/diagnostics.rs','utf8');
+ assert.match(rust,/compare_exchange\(0, 1, Ordering::AcqRel, Ordering::Acquire\)/);
+ assert.match(rust,/compare_exchange\(1, 0, Ordering::AcqRel, Ordering::Acquire\)/);
+ assert.match(main,/store.require_generation\(generation\)\?;[\s\S]*?claim.complete\(\);/);
+ for(const event of ['updateCheckAutomatic','updateCheckManual','updateAvailable','updateNotificationShown','updatePresentationFailed'])assert.ok(diag.includes('"'+event+'"'));
 });

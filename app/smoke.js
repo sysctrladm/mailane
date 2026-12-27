@@ -69,12 +69,15 @@
   assert(document.querySelector('.update-status').textContent==="You're using the latest version.",'Manual update check status missing');
   const updateStatus=document.querySelector('.update-status'),versionDescription=updateStatus.previousElementSibling;
   assert(updateStatus.closest('.update-version-setting')&&Math.abs(updateStatus.getBoundingClientRect().top-versionDescription.getBoundingClientRect().bottom-6)<1,'Update status must sit 6px below the current version');
-  // A synthetic release exercises the actual popup without contacting GitHub.
-  showUpdateDialog({version:'99.0.0',notes:'<img src=x>',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v99.0.0',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v99.0.0/Mailane-Universal.dmg'});
-  const updateDialog=document.querySelector('.update-dialog[open]');
-  assert(updateDialog&&updateDialog.textContent.includes('99.0.0')&&!updateDialog.querySelector('img'),'Update notification missing or interpreted remote markup');
-  click('.update-dialog [aria-label="Later"]');assert(!document.querySelector('.update-dialog[open]'),'Later did not dismiss notification');
+  // A synthetic release exercises startup's actual deferred popup without GitHub.
+  pendingUpdate={version:'99.0.0',notes:'<img src=x>',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v99.0.0',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v99.0.0/Mailane-Universal.dmg'};
+  showDeferredUpdate();
+  assert(!document.querySelector('.update-dialog[open]')&&pendingUpdate,'Automatic update must defer while Settings is open');
   document.querySelector('#modal').close();
+  for(let i=0;i<50&&!document.querySelector('.update-dialog[open]');i++)await wait(100);
+  const updateDialog=document.querySelector('.update-dialog[open]');
+  assert(updateDialog&&updateDialog.textContent.includes('99.0.0')&&!updateDialog.querySelector('img'),'Deferred automatic update notification missing or interpreted remote markup');
+  click('.update-dialog [aria-label="Later"]');assert(!document.querySelector('.update-dialog[open]')&&!pendingUpdate,'Later did not dismiss notification');
   await handleCheckUpdatesMenu();
   assert(document.querySelector('.update-dialog[open]')?.textContent.includes("You're using the latest version."),'Native menu update check result missing');
   click('.update-dialog [aria-label="Close"]');

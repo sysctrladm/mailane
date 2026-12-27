@@ -1765,6 +1765,10 @@ async fn diagnostics_request(app: tauri::AppHandle, op: String, event: String) -
             "record" => {
                 if matches!(event.as_str(), "editor_error" | "frontend_error") {
                     d.record(&event, Err("frontend failure"), 0);
+                } else if event == "updateNotificationShown" {
+                    d.record("updateNotificationShown", Ok(()), 0);
+                } else if event == "updatePresentationFailed" {
+                    d.record("updatePresentationFailed", Err("frontend failure"), 0);
                 } else if event == "vaultUiGate" {
                     d.record("vaultUiGate", Ok(()), 0);
                 } else if event == "vaultReconcileFailed" {
@@ -1861,25 +1865,48 @@ fn safe_attachment_name(name: &str) -> String {
 async fn check_updates(app: tauri::AppHandle, automatic: bool) -> Res<Option<updates::Update>> {
     tauri::async_runtime::spawn_blocking(move || {
         let backend = app.state::<Backend>();
-        let generation = {
+        let (generation, automatic_claim) = {
             let mut store = backend.store.lock().map_err(err)?;
             let generation = store.unlocked_generation()?;
-            if backend.smoke {
+            if backend.smoke || (automatic && !store.data.prefs.auto_update_check) {
                 return Ok(None);
             }
-            let auto_disabled = automatic && !store.data.prefs.auto_update_check;
-            if auto_disabled || (automatic && !updates::claim_automatic_check()) {
-                return Ok(None);
-            }
-            generation
+            let claim = if automatic {
+                match updates::claim_automatic_check()? {
+                    Some(claim) => Some(claim),
+                    None => return Ok(None),
+                }
+            } else {
+                None
+            };
+            (generation, claim)
         };
-        let result = updates::check()?;
-        let mut store = backend.store.lock().map_err(err)?;
-        store.require_generation(generation)?;
-        if automatic && !store.data.prefs.auto_update_check {
-            return Ok(None);
+        let started = std::time::Instant::now();
+        let result = (|| -> Res<Option<updates::Update>> {
+            let result = updates::check()?;
+            let mut store = backend.store.lock().map_err(err)?;
+            store.require_generation(generation)?;
+            if automatic && !store.data.prefs.auto_update_check {
+                return Ok(None);
+            }
+            if let Some(claim) = &automatic_claim {
+                claim.complete();
+            }
+            Ok(result)
+        })();
+        backend.diagnostics.record(
+            if automatic {
+                "updateCheckAutomatic"
+            } else {
+                "updateCheckManual"
+            },
+            result.as_ref().map(|_| ()).map_err(String::as_str),
+            started.elapsed().as_millis(),
+        );
+        if matches!(&result, Ok(Some(_))) {
+            backend.diagnostics.record("updateAvailable", Ok(()), 0);
         }
-        Ok(result)
+        result
     })
     .await
     .map_err(err)?

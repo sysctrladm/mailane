@@ -1,43 +1,69 @@
 'use strict';
-const MAILANE_VERSION='1.0.26';
-let startupUpdateTask=null,manualUpdateBusy=false,pendingUpdate=null,updateTimer=null;
+const MAILANE_VERSION='1.0.28';
+const STARTUP_UPDATE_RETRY_DELAYS=[10000,30000];
+let startupUpdateTask=null,startupUpdateDone=false,startupUpdateAttempts=0,startupRetryTimer=null;
+let manualUpdateBusy=false,pendingUpdate=null,updateTimer=null,updatePresentationFailures=0;
 function updateSessionReady(){return !!api&&vaultState.unlocked&&!lockingView;}
 function dismissPendingUpdate(){
- clearTimeout(updateTimer);updateTimer=null;pendingUpdate=null;
+ clearTimeout(updateTimer);updateTimer=null;pendingUpdate=null;updatePresentationFailures=0;
 }
 function showDeferredUpdate(){
- updateTimer=null;
+ clearTimeout(updateTimer);updateTimer=null;
  if(!pendingUpdate||!updateSessionReady()||prefs.auto_update_check===false||prefs.skipped_update_version===pendingUpdate.version){dismissPendingUpdate();return;}
  if(manualUpdateBusy||document.hidden||document.body.classList.contains('vault-resume-check')||document.querySelector('dialog[open]')){
   updateTimer=setTimeout(showDeferredUpdate,1000);return;
  }
- const release=pendingUpdate;dismissPendingUpdate();showUpdateDialog(release);
+ const release=pendingUpdate;
+ try{
+  if(showUpdateDialog(release)!==false){dismissPendingUpdate();api.diagnostics?.('record','updateNotificationShown')?.catch(()=>{});return;}
+ }catch{
+  api.diagnostics?.('record','updatePresentationFailed')?.catch(()=>{});
+  if(++updatePresentationFailures>=3){dismissPendingUpdate();return;}
+ }
+ updateTimer=setTimeout(showDeferredUpdate,1000);
+}
+function cancelStartupUpdateTimer(){
+ clearTimeout(startupRetryTimer);startupRetryTimer=null;
+}
+function canCheckStartupUpdate(){
+ return updateSessionReady()&&!!api.checkUpdates&&prefs.auto_update_check!==false&&!startupUpdateDone&&!startupUpdateTask&&!manualUpdateBusy&&startupUpdateAttempts<=STARTUP_UPDATE_RETRY_DELAYS.length;
+}
+function scheduleStartupUpdateCheck(delay=1500){
+ if(!canCheckStartupUpdate()||startupRetryTimer!==null)return;
+ startupRetryTimer=setTimeout(()=>{startupRetryTimer=null;startUpdateCheck();},delay);
+}
+function retryStartupUpdate(){
+ if(startupUpdateAttempts<=STARTUP_UPDATE_RETRY_DELAYS.length)
+  scheduleStartupUpdateCheck(startupUpdateAttempts?STARTUP_UPDATE_RETRY_DELAYS[startupUpdateAttempts-1]:1500);
 }
 function startUpdateCheck(){
- if(!updateSessionReady()||!api.checkUpdates||prefs.auto_update_check===false||startupUpdateTask||manualUpdateBusy)return;
+ if(!canCheckStartupUpdate())return;
+ cancelStartupUpdateTimer();startupUpdateAttempts++;
  startupUpdateTask=(async()=>{
   try{
    const release=await api.checkUpdates(true);
+   startupUpdateDone=true;
    if(!release||!updateSessionReady()||manualUpdateBusy||prefs.auto_update_check===false||prefs.skipped_update_version===release.version)return;
    pendingUpdate=release;showDeferredUpdate();
-  }catch{/* Startup checks must never interrupt mail or report connection errors. */}
- })();
+  }catch{/* Retry transient failures silently; the native checker logs the outcome. */}
+ })().finally(()=>{startupUpdateTask=null;retryStartupUpdate();});
 }
 async function manualUpdateCheck(control,status,dialog=null){
  if(!updateSessionReady()||!api.checkUpdates)return;
  if(manualUpdateBusy){status.textContent='An update check is already running.';return;}
- manualUpdateBusy=true;dismissPendingUpdate();if(control)control.disabled=true;status.textContent='Checking for updates…';
+ manualUpdateBusy=true;cancelStartupUpdateTimer();dismissPendingUpdate();if(control)control.disabled=true;status.textContent='Checking for updates…';
  const active=()=>updateSessionReady()&&status.isConnected&&(dialog?dialog.open:$('modal').open);
  try{
   // Let an automatic request finish first; a manual check never honors Skip Version.
   if(startupUpdateTask)await startupUpdateTask;
   if(!updateSessionReady())return;
   const release=await api.checkUpdates(false);
+  startupUpdateDone=true;
   if(!active())return;
   status.textContent=release?'Update available: '+release.version:"You're using the latest version.";
   if(release&&(dialog||!document.hidden&&!document.body.classList.contains('vault-resume-check'))){if(dialog)dialog.close();showUpdateDialog(release);}
  }catch(e){if(active())status.textContent=e?.message||String(e)||'Could not check for updates.';}
- finally{manualUpdateBusy=false;if(control)control.disabled=false;}
+ finally{manualUpdateBusy=false;if(control)control.disabled=false;retryStartupUpdate();}
 }
 function handleCheckUpdatesMenu(){
  if(!api||!api.checkUpdates||lockingView)return;
@@ -60,7 +86,7 @@ function updateSettings(c){
   auto.disabled=true;
   await setPref({auto_update_check:auto.checked});
   auto.checked=prefs.auto_update_check!==false;auto.disabled=false;
-  if(!auto.checked)dismissPendingUpdate();
+  if(!auto.checked){cancelStartupUpdateTimer();dismissPendingUpdate();}
  };
  const status=node('p','notice update-status');status.setAttribute('role','status');
  const check=button('Check for Updates',null,()=>manualUpdateCheck(check,status),'outline');
@@ -70,7 +96,7 @@ function updateSettings(c){
  c.append(setting('Automatically Check for Updates','Check for new versions when Mailane starts.',auto),versionRow);
 }
 function showUpdateDialog(release){
- if(!updateSessionReady()||document.querySelector('.update-dialog[open]'))return;
+ if(!updateSessionReady()||document.querySelector('.update-dialog[open]'))return false;
  const d=node('dialog','update-dialog'),head=node('div','modal-head'),body=node('div','modal-body'),foot=node('div','modal-foot'),status=node('p','error');
  d.setAttribute('aria-label','Update Available');status.setAttribute('role','alert');
  const close=()=>{if(d.open)d.close();};
@@ -95,5 +121,7 @@ function showUpdateDialog(release){
   try{await api.openLink(release.downloadUrl);close();}
   catch{if(d.open){download.disabled=false;status.textContent='Could not open the download.';}}
  },'primary');
- foot.append(later,skip,download);d.append(head,body,foot);document.body.append(d);d.showModal();later.focus();
+ foot.append(later,skip,download);d.append(head,body,foot);document.body.append(d);
+ try{d.showModal();}catch(error){d.remove();throw error;}
+ later.focus();return true;
 }

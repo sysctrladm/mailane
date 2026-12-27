@@ -412,10 +412,10 @@ function requestVaultLock(){
 async function reconcileVaultLock(){
  if(!api||!vaultState.unlocked||lockingView||lockStatusPending||(window.__mailaneSmokeActive&&!window.__mailaneMinimizedSmokeActive))return;
  lockStatusPending=true;
- try{const state=await api.vault('lockState');if(!state.unlocked)lockMailboxView();else if(!document.hidden)document.body.classList.remove('vault-resume-check');}catch(e){console.error('Could not verify vault lock state',e.message);if(api.diagnostics)api.diagnostics('record','vaultReconcileFailed').catch(()=>{});}finally{lockStatusPending=false;}
+ try{const state=await api.vault('lockState');if(!state.unlocked)lockMailboxView();else if(!document.hidden){document.body.classList.remove('vault-resume-check');if(pendingUpdate)showDeferredUpdate();}}catch(e){console.error('Could not verify vault lock state',e.message);if(api.diagnostics)api.diagnostics('record','vaultReconcileFailed').catch(()=>{});}finally{lockStatusPending=false;}
 }
 function lockMailboxView(){
- if(lockingView)return;dismissPendingUpdate();closeMessageMenu();lockingView=true;vaultState={...vaultState,unlocked:false};
+ if(lockingView)return;cancelStartupUpdateTimer();dismissPendingUpdate();closeMessageMenu();lockingView=true;vaultState={...vaultState,unlocked:false};
  // Invalidate all pending reader/list requests and hide the WebView immediately.
  ++loadId;++readId;++accountSwitchRevision;++summaryRevision;rows=[];selected=null;conversation=null;accounts=[];accountId=null;folders=[];summaries={};folderStats={};syncStates={};syncErrors={};query='';searchInput=null;navigationHistory=null;expandedThreads.clear();bulkKeys.clear();selectionAnchor=null;pendingActions.clear();clearTimeout(allRefreshTimer);allFolders.clear();allCaches.clear();allReadErrors.clear();undoDeletes=[];cancelPendingSend();clearUndoNotice('delete');allowedImages.clear();document.body.classList.add('starting');document.body.classList.remove('vault-resume-check');document.body.classList.add('vault-locking');
  document.querySelectorAll('dialog[open]').forEach(d=>d.close());
@@ -454,7 +454,7 @@ function showMailboxStartupError(error){
 }
 async function enterMailbox(){
  if(mailboxBooting)return;mailboxBooting=true;
- try{const s=await api.state();if(lockingView||!vaultState.unlocked)return;accounts=s.accounts;summaries=s.summaries||{};prefs={...prefs,...s.prefs};saveGateTheme(prefs.theme);theme();preferenceSaved={...prefs};const switching=switchAccount(prefs.last_account||accounts[0]?.id||null);$('vault-gate').hidden=true;$('vault-gate').replaceChildren();await Promise.all([switching,revealStartupWindow().then(startUpdateCheck)]);}
+ try{const s=await api.state();if(lockingView||!vaultState.unlocked)return;accounts=s.accounts;summaries=s.summaries||{};prefs={...prefs,...s.prefs};saveGateTheme(prefs.theme);theme();preferenceSaved={...prefs};const switching=switchAccount(prefs.last_account||accounts[0]?.id||null);$('vault-gate').hidden=true;$('vault-gate').replaceChildren();scheduleStartupUpdateCheck();await Promise.all([switching,revealStartupWindow()]);}
  catch(e){if(!lockingView){showMailboxStartupError(e);await revealStartupWindow();}}
  finally{mailboxBooting=false;}
 }

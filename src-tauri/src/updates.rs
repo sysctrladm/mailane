@@ -4,7 +4,7 @@ use reqwest::{blocking::Client, header, redirect, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::{
     io::Read,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
     time::Duration,
 };
 
@@ -12,7 +12,7 @@ const API: &str = "https://api.github.com/repos/sysctrladm/mailane/releases/late
 const RELEASES: &str = "https://github.com/sysctrladm/mailane/releases";
 const ASSET: &str = "Mailane-Universal.dmg";
 const MAX_BYTES: u64 = 256 * 1024;
-static AUTO_CHECKED: AtomicBool = AtomicBool::new(false);
+static AUTO_CHECKED: AtomicU8 = AtomicU8::new(0);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 struct Slot;
@@ -70,8 +70,31 @@ pub(crate) fn version(value: &str) -> Option<[u32; 3]> {
     Some(result)
 }
 
-pub(crate) fn claim_automatic_check() -> bool {
-    !AUTO_CHECKED.swap(true, Ordering::AcqRel)
+// 0 = ready (including a failed attempt), 1 = in flight, 2 = completed.
+pub(crate) struct AutomaticCheck<'a>(&'a AtomicU8);
+impl<'a> AutomaticCheck<'a> {
+    fn claim(state: &'a AtomicU8) -> Res<Option<Self>> {
+        match state.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => Ok(Some(Self(state))),
+            Err(2) => Ok(None),
+            Err(_) => Err("An automatic update check is already running".into()),
+        }
+    }
+
+    pub(crate) fn complete(&self) {
+        self.0.store(2, Ordering::Release);
+    }
+}
+impl Drop for AutomaticCheck<'_> {
+    fn drop(&mut self) {
+        let _ = self
+            .0
+            .compare_exchange(1, 0, Ordering::AcqRel, Ordering::Acquire);
+    }
+}
+
+pub(crate) fn claim_automatic_check() -> Res<Option<AutomaticCheck<'static>>> {
+    AutomaticCheck::claim(&AUTO_CHECKED)
 }
 
 fn parse_release(bytes: &[u8], installed: &str) -> Res<Option<Update>> {
@@ -172,6 +195,18 @@ mod tests {
                 "browser_download_url": format!("{RELEASES}/download/{tag}/{ASSET}")
             }]
         })
+    }
+
+    #[test]
+    fn failed_automatic_attempt_can_retry_but_success_is_one_shot() {
+        let state = AtomicU8::new(0);
+        let first = AutomaticCheck::claim(&state).unwrap().unwrap();
+        assert!(AutomaticCheck::claim(&state).is_err());
+        drop(first);
+        let retry = AutomaticCheck::claim(&state).unwrap().unwrap();
+        retry.complete();
+        drop(retry);
+        assert!(AutomaticCheck::claim(&state).unwrap().is_none());
     }
 
     #[test]

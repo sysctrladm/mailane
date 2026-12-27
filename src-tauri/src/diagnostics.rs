@@ -22,6 +22,11 @@ const EVENTS: &[&str] = &[
     "vaultUiGate",
     "vaultReconcileFailed",
     "startup",
+    "updateCheckAutomatic",
+    "updateCheckManual",
+    "updateAvailable",
+    "updateNotificationShown",
+    "updatePresentationFailed",
     "state",
     "prefs",
     "saveAccount",
@@ -83,7 +88,7 @@ fn category(error: &str) -> &'static str {
     let e = error.to_ascii_lowercase();
     if e == "touch_id_missing_entitlement" {
         "touch_id_missing_entitlement"
-    } else if e.contains("sync already running") {
+    } else if e.contains("sync already running") || e.contains("update check is already running") {
         "already_running"
     } else if e.contains("timeout") || e.contains("timed out") {
         "timeout"
