@@ -107,4 +107,6 @@ class LockReadinessTests(unittest.TestCase):
             self.assertIn(gate, resolve)
         self.assertIn('needs: [resolve-lockfile, dependency-audit]', workflow)
         self.assertIn("if: needs.resolve-lockfile.outputs.ready == 'true'", workflow)
-        self.assertIn('--deny unsound --deny yanked', workflow)
+        self.assertIn('python3 build/check-macos-audit.py', workflow)
+        audit = (ROOT / 'build/check-macos-audit.py').read_text()
+        self.assertRegex(audit, r"'--deny', 'unsound',\s*'--deny', 'yanked'")

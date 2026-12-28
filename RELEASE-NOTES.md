@@ -7,6 +7,8 @@ Mailane is a lightweight, privacy-conscious email client for macOS, built with R
 - Automatically load older emails when scrolling to the end of the list, including server search results and Todo.
 - Remove the Browse Mail History and Latest Messages buttons; refresh returns to recent mail. Preserve server search and loaded message identities.
 
+- Release security gate: still audits the complete locked Rust dependency graph. The exact D-Bus advisory on zbus 5.19.0/6.6.0 and yanked field-offset 0.3.6 only cease blocking the macOS release if Cargo proves they are absent from both Apple Silicon and Intel targets. All other vulnerabilities, unsound and yanked dependency findings remain blocking; maintenance warnings remain visible.
+
 ## Preserved v1.0.28 improvements
 
 - Retry automatic update checks after temporary startup failures, without delaying mail startup.

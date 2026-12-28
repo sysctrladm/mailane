@@ -31,8 +31,9 @@ test('automatic builds run only on main, skip documentation-only pushes, and kee
  assert.equal(triggers,"  push:\n    branches: [main]\n    paths-ignore:\n      - 'README.md'\n      - 'RELEASE-NOTES.md'\n  workflow_dispatch:\n    inputs:\n      full_compatibility:\n        description: Also test macOS 26 on Apple Silicon and Intel\n        type: boolean\n        default: false\n");
  const release=workflow.split('  release:\n')[1];
  assert.ok(release);assert.match(release,/release_ready == 'true' && github.ref == 'refs\/heads\/main'/);
- assert.match(workflow,/cargo \+1\.95\.0 audit --file src-tauri\/Cargo\.lock/);
+ assert.match(workflow,/python3 build\/check-macos-audit\.py/);
  assert.match(release,/needs: \[build, native-test, dependency-audit\]/);
  assert.match(workflow,/if \[\[ -f build\/RELEASE-HOLD \]\]; then echo "release_ready=false"/);
- assert.match(workflow,/--deny unsound --deny yanked/);
+ const audit=fs.readFileSync('build/check-macos-audit.py','utf8');
+ assert.match(audit,/'--deny', 'unsound',\s*'--deny', 'yanked'/);
 });
