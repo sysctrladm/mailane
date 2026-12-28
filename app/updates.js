@@ -1,5 +1,5 @@
 'use strict';
-const MAILANE_VERSION='1.0.28';
+const MAILANE_VERSION='1.0.30';
 const STARTUP_UPDATE_RETRY_DELAYS=[10000,30000];
 let startupUpdateTask=null,startupUpdateDone=false,startupUpdateAttempts=0,startupRetryTimer=null;
 let manualUpdateBusy=false,pendingUpdate=null,updateTimer=null,updatePresentationFailures=0;

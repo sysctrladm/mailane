@@ -37,3 +37,33 @@ test('starred ordering preserves tie-breakers and parses each timestamp only onc
  const {sortStarredRows}=require('../app/mail-list.js');const rows=[{...m(1,'Z'),date:'invalid'},{...m(1,'A'),date:'invalid'},{...m(2,'A'),date:'invalid'},{...m(3),date:'2025-01-01'}];
  const original=Date.parse;let count=0;Date.parse=(...args)=>{count++;return original(...args);};try{assert.deepEqual(sortStarredRows(rows),[rows[3],rows[2],rows[1],rows[0]]);assert.equal(count,rows.length);}finally{Date.parse=original;}
 });
+
+test('automatic history uses server cursors, not sparse cached UIDs, and skips truly empty folders',()=>{
+ const {historyPageCursor}=require('../app/mail-list.js'),base={serverPage:null,query:'',view:'inbox',total:200,rows:[m(200),m(1)],unreadOnly:false,unread:0};
+ assert.equal(historyPageCursor(base),0);
+ assert.equal(historyPageCursor({...base,total:2}),null);
+ assert.equal(historyPageCursor({...base,total:0,rows:[]}),null);
+ assert.equal(historyPageCursor({...base,view:'drafts'}),null);
+ assert.equal(historyPageCursor({...base,query:'needle'}),null);
+ assert.equal(historyPageCursor({...base,serverPage:{query:'',next:91}}),91);
+ assert.equal(historyPageCursor({...base,serverPage:{query:'',next:0}}),null);
+ assert.equal(historyPageCursor({...base,query:'needle',serverPage:{query:'needle',next:11}}),11);
+ assert.equal(historyPageCursor({...base,query:'changed',serverPage:{query:'needle',next:11}}),null);
+ assert.equal(historyPageCursor({...base,unreadOnly:true,unread:0}),null);
+ assert.equal(historyPageCursor({...base,unreadOnly:true,unread:3}),0);
+ assert.equal(historyPageCursor({...base,view:'starred'}),null);
+ assert.equal(historyPageCursor({...base,view:'starred',serverPage:{query:'',next:4}}),4);
+});
+test('underfilled lists can continue history automatically; a zero-sized list cannot',()=>{
+ const {shouldLoadHistory}=require('../app/mail-list.js'),state={next:true,busy:false,blocked:false,allowUnderfill:true};
+ assert.equal(shouldLoadHistory({scrollTop:0,scrollHeight:100,clientHeight:200},state),true);
+ assert.equal(shouldLoadHistory({scrollTop:0,scrollHeight:0,clientHeight:0},state),false);
+});
+test('Todo cursor must advance or finish and cannot just rotate identical folders',()=>{
+ const {historyCursorsAdvanced}=require('../app/mail-list.js'),old=[{folder:'A',before:0},{folder:'B',before:20}];
+ assert.equal(historyCursorsAdvanced(old,[old[1],old[0]]),false);
+ assert.equal(historyCursorsAdvanced(old,[old[1],{folder:'A',before:100}]),true);
+ assert.equal(historyCursorsAdvanced(old,[old[0],{folder:'B',before:21}]),false);
+ assert.equal(historyCursorsAdvanced(old,[old[1]]),true);
+ assert.equal(historyCursorsAdvanced(old,[]),true);
+});

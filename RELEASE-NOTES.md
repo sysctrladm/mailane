@@ -1,8 +1,13 @@
-# Mailane v1.0.28
+# Mailane v1.0.30
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new in v1.0.28
+## What’s new in v1.0.30
+
+- Automatically load older emails when scrolling to the end of the list, including server search results and Todo.
+- Remove the Browse Mail History and Latest Messages buttons; refresh returns to recent mail. Preserve server search and loaded message identities.
+
+## Preserved v1.0.28 improvements
 
 - Retry automatic update checks after temporary startup failures, without delaying mail startup.
 - Record automatic and manual update check outcomes in Diagnostics.

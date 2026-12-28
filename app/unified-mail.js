@@ -56,7 +56,7 @@ async function getAllPart(a,v,token,force=false){
 }
 async function loadAllAccounts(force=false,interactive=false){
  const token=++loadId,v=view,ids=accounts.map(a=>a.id);
- busy=true;serverPage=null;historyScrollBlocked=false;allCaches.clear();allReadErrors.clear();render();
+ busy=true;serverPage=null;historyScrollBlocked=false;historyFillBudget=12;if(force)$('messages').scrollTop=0;allCaches.clear();allReadErrors.clear();render();
  try{
   await forAccounts(ids,async a=>{
    try{const part=await getAllPart(a,v,token,force);if(unifiedCurrent(token,v)&&part)allCaches.set(a,part);}
@@ -97,7 +97,7 @@ function updateAllUnread(a,f,c){
 async function refreshAllCacheAfterAction(a,f){
  try{const token=loadId,v=view;if(!allAccounts())return;const part=allCaches.get(a);if(v==='starred'||part?.folder===f){const next=await getAllPart(a,v,token);if(unifiedCurrent(token,v)&&next){allCaches.set(a,next);const aggregate=aggregateCaches();folderStats.unread=aggregate.unread;if(!serverPage)total=aggregate.total;}}}catch{/* Keep the confirmed local action visible. */}
 }
-async function browseAllAccounts(continuation,search){
+async function browseAllAccounts(continuation,search,automatic=false){
  if(!allAccounts()||!api||busy||bulkBusy||view==='drafts')return;
  const v=view,q=query.trim(),unread=unreadOnly,token=++loadId;
  const previous=continuation?serverPage:null;
@@ -112,20 +112,22 @@ async function browseAllAccounts(continuation,search){
    try{
     if(v==='starred'){
      const r=await api.starredPage(a,old?.cursors??null,q,unread);
+     if(old&&!historyCursorsAdvanced(old.cursors,r.cursors||[]))throw Error('Todo history cursor did not advance; refresh to retry.');
      nextPages[a]={cursors:r.cursors||[],next:r.cursors?.length||0};failures+=r.failedFolders||0;results.push(...(r.rows||[]));
     }else{
      const f=await resolveAllFolder(a,v,token);if(!f||!unifiedCurrent(token,v))return;
      const r=await api.page(a,f,old?.next||0,old?.validity||allCaches.get(a)?.uidValidity||'',q,unread?'unread':'all');
+     if(old?.next&&Number(r.nextCursor)>=old.next)throw Error('Mail history cursor did not advance; refresh to retry.');
      nextPages[a]={next:r.nextCursor||0,validity:r.uidValidity};results.push(...(r.rows||[]));
     }
    }catch(e){failures++;if(unifiedCurrent(token,v))allReadErrors.set(a,e.message||String(e));}
   });
   if(!unifiedCurrent(token,v)||q!==query.trim()||unread!==unreadOnly)return;
   serverPage={query:q,accounts:nextPages,next:Object.values(nextPages).some(p=>p.next)?1:0,failedFolders:failures+(previous?.failedFolders||0),starred:v==='starred'};
-  rows=orderedMail(continuation?mergeMessagePage(rows,results):results);
+  rows=orderedMail(continuation||automatic?mergeMessagePage(rows,results):results);
   if(v==='starred')total=rows.length;
-  if(!continuation){clearBulk();selected=null;++readId;}
-  refreshVisible();reader();if(!continuation)$('messages').scrollTop=0;
+  if(!continuation&&!automatic){clearBulk();selected=null;++readId;}
+  if(continuation||automatic)preserveHistoryScroll(()=>{refreshVisible();reader();});else{refreshVisible();reader();$('messages').scrollTop=0;}
   if(failures)toast('Some accounts or folders could not be searched. Refresh to retry.');
  }finally{if(unifiedCurrent(token,v)){busy=false;list();updateFolderCount();updateAllFooter();}}
 }

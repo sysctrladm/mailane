@@ -599,7 +599,7 @@ fn page_session(s: &mut Session, a: &Account, request: PageQuery<'_>) -> Res<Val
         .ok_or("Server did not report UIDVALIDITY")?
         .to_string();
     if !expected.is_empty() && expected != validity {
-        return Err("Mailbox Changed; Return to Latest Messages".into());
+        return Err("Mailbox Changed; Refresh This Folder".into());
     }
     if before == 1 {
         return Ok(json!({"rows":[],"uidValidity":validity,"nextCursor":0}));
