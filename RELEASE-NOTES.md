@@ -1,8 +1,14 @@
-# Mailane v1.0.30
+# Mailane v1.0.32
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new in v1.0.30
+## What’s new in v1.0.32
+
+- Automatic update checks show a compact, non-blocking bottom-right notification with Release Notes, Download and dismissal, inset from the active content panel. Manual checks retain the detailed dialog and Skip Version.
+- Remind at most once per 24 hours for the same release, with immediate notification of a newer release. Respect vault locking, active dialogs and undo notices.
+- Test the actual notification in a local browser by serving the repository with `python3 -m http.server 8765 --bind 127.0.0.1` and opening `http://127.0.0.1:8765/test/update-notification-preview.html` (no native toolchain or release required).
+
+## Preserved v1.0.30 improvements
 
 - Automatically load older emails when scrolling to the end of the list, including server search results and Todo.
 - Remove the Browse Mail History and Latest Messages buttons; refresh returns to recent mail. Preserve server search and loaded message identities.

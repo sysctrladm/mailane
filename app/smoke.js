@@ -69,15 +69,28 @@
   assert(document.querySelector('.update-status').textContent==="You're using the latest version.",'Manual update check status missing');
   const updateStatus=document.querySelector('.update-status'),versionDescription=updateStatus.previousElementSibling;
   assert(updateStatus.closest('.update-version-setting')&&Math.abs(updateStatus.getBoundingClientRect().top-versionDescription.getBoundingClientRect().bottom-6)<1,'Update status must sit 6px below the current version');
-  // A synthetic release exercises startup's actual deferred popup without GitHub.
+  // A synthetic release exercises the actual automatic notification in this isolated profile.
   pendingUpdate={version:'99.0.0',notes:'<img src=x>',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v99.0.0',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v99.0.0/Mailane-Universal.dmg'};
   showDeferredUpdate();
-  assert(!document.querySelector('.update-dialog[open]')&&pendingUpdate,'Automatic update must defer while Settings is open');
+  assert(!document.querySelector('.update-notification')&&pendingUpdate,'Automatic update must defer while Settings is open');
   document.querySelector('#modal').close();
-  for(let i=0;i<50&&!document.querySelector('.update-dialog[open]');i++)await wait(100);
-  const updateDialog=document.querySelector('.update-dialog[open]');
-  assert(updateDialog&&updateDialog.textContent.includes('99.0.0')&&!updateDialog.querySelector('img'),'Deferred automatic update notification missing or interpreted remote markup');
-  click('.update-dialog [aria-label="Later"]');assert(!document.querySelector('.update-dialog[open]')&&!pendingUpdate,'Later did not dismiss notification');
+  for(let i=0;i<100&&!document.querySelector('.update-notification');i++)await wait(100);
+  const updateCard=document.querySelector('.update-notification');
+  assert(updateCard&&updateCard.textContent.includes('99.0.0')&&!updateCard.querySelector('img')&&!document.querySelector('.update-dialog[open]'),'Expected a non-modal automatic update notification');
+  const cardRect=updateCard.getBoundingClientRect();
+  const panel=document.querySelector('#welcome'),panelRect=panel.getBoundingClientRect(),panelStyle=getComputedStyle(panel);
+  assert(Math.abs(cardRect.width-310)<1&&Math.abs(panelRect.right-cardRect.right-parseFloat(panelStyle.borderRightWidth)-16)<1&&Math.abs(panelRect.bottom-cardRect.bottom-parseFloat(panelStyle.borderBottomWidth)-16)<1,'Incorrect notification dimensions or panel placement');
+  assert(!updateCard.contains(document.activeElement),'Automatic update stole keyboard focus');
+  const themeBeforeUpdate=document.documentElement.dataset.theme;
+  for(const scheme of ['light','dark']){
+   document.documentElement.dataset.theme=scheme;
+   const probe=node('div');probe.style.backgroundColor='var(--card)';document.body.append(probe);const expectedColor=getComputedStyle(probe).backgroundColor;probe.remove();
+   assert(getComputedStyle(updateCard).backgroundColor===expectedColor,'Notification does not follow theme');
+  }
+  document.documentElement.dataset.theme=themeBeforeUpdate;
+  click('.update-notification [aria-label="Dismiss Update Notification"]');
+  assert(!document.querySelector('.update-notification')&&!pendingUpdate,'Dismiss did not close notification');
+  assert(!updateNoticeDue('99.0.0')&&updateNoticeDue('99.0.1'),'Automatic notification cooldown failed');
   await handleCheckUpdatesMenu();
   assert(document.querySelector('.update-dialog[open]')?.textContent.includes("You're using the latest version."),'Native menu update check result missing');
   click('.update-dialog [aria-label="Close"]');

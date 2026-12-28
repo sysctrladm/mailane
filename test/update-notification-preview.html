@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mailane — Update Notification Preview</title>
+<link rel="stylesheet" href="../app/style.css">
+<style>
+.preview-test{display:flex;flex-direction:column;height:100vh}
+.preview-toolbar{flex:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--card)}
+.preview-toolbar strong{margin-right:auto}
+.preview-mail{display:grid;grid-template-columns:minmax(150px,35%) 1fr;gap:10px;padding:12px;flex:1;min-height:0}
+.preview-list,.preview-reader{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:14px;min-width:0}
+.preview-list p{border-bottom:1px solid var(--line);padding:12px 0;margin:0}
+#reader.preview-reader{display:block!important;position:relative;inset:auto;min-height:0;width:auto;max-width:none;overflow:auto;background:var(--card)}
+.preview-reader h2{margin-top:0;font-size:18px}
+.preview-reader input{padding:8px;border:1px solid var(--line);border-radius:7px;background:var(--card);max-width:100%}
+.preview-status{color:var(--soft);margin-top:20px}
+</style>
+</head>
+<body class="preview-test has-selection">
+<header class="preview-toolbar">
+<strong>Mailane · Update Preview</strong>
+<button id="preview-light" class="outline">Light</button><button id="preview-dark" class="outline">Dark</button>
+<button id="preview-reset" class="outline">Simulate Update</button>
+<button id="preview-repeat" class="outline">Check Again</button>
+<button id="preview-manual" class="outline">Manual Check</button>
+</header>
+<div class="preview-mail">
+<section class="preview-list"><strong>Inbox</strong><p>Project update</p><p>Meeting notes</p><p>Monthly report</p></section>
+<section id="reader" class="preview-reader"><h2>Project update</h2><p>This is a simulated mailbox. No email account, network request or installation is involved.</p><label>Test keyboard focus <input id="preview-input" placeholder="Type here"></label><p id="preview-status" class="preview-status" role="status"></p></section>
+</div>
+<div id="undo-notices"></div><div id="toast"></div>
+<script src="../app/updates.js"></script>
+<script src="update-notification-preview.js"></script>
+</body></html>

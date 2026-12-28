@@ -454,10 +454,10 @@ function requestVaultLock(){
 async function reconcileVaultLock(){
  if(!api||!vaultState.unlocked||lockingView||lockStatusPending||(window.__mailaneSmokeActive&&!window.__mailaneMinimizedSmokeActive))return;
  lockStatusPending=true;
- try{const state=await api.vault('lockState');if(!state.unlocked)lockMailboxView();else if(!document.hidden){document.body.classList.remove('vault-resume-check');if(pendingUpdate)showDeferredUpdate();}}catch(e){console.error('Could not verify vault lock state',e.message);if(api.diagnostics)api.diagnostics('record','vaultReconcileFailed').catch(()=>{});}finally{lockStatusPending=false;}
+ try{const state=await api.vault('lockState');if(!state.unlocked)lockMailboxView();else if(!document.hidden){document.body.classList.remove('vault-resume-check');if(pendingUpdate)showDeferredUpdate();if(updateNotice)positionUpdateNotice();}}catch(e){console.error('Could not verify vault lock state',e.message);if(api.diagnostics)api.diagnostics('record','vaultReconcileFailed').catch(()=>{});}finally{lockStatusPending=false;}
 }
 function lockMailboxView(){
- if(lockingView)return;clearTimeout(historyFillTimer);historyFillTimer=null;cancelStartupUpdateTimer();dismissPendingUpdate();closeMessageMenu();lockingView=true;vaultState={...vaultState,unlocked:false};
+ if(lockingView)return;clearTimeout(historyFillTimer);historyFillTimer=null;cancelStartupUpdateTimer();dismissPendingUpdate();dismissUpdateNotice();closeMessageMenu();lockingView=true;vaultState={...vaultState,unlocked:false};
  // Invalidate all pending reader/list requests and hide the WebView immediately.
  ++loadId;++readId;++accountSwitchRevision;++summaryRevision;rows=[];selected=null;conversation=null;accounts=[];accountId=null;folders=[];summaries={};folderStats={};syncStates={};syncErrors={};query='';searchInput=null;navigationHistory=null;expandedThreads.clear();bulkKeys.clear();selectionAnchor=null;pendingActions.clear();clearTimeout(allRefreshTimer);allFolders.clear();allCaches.clear();allReadErrors.clear();undoDeletes=[];cancelPendingSend();clearUndoNotice('delete');allowedImages.clear();document.body.classList.add('starting');document.body.classList.remove('vault-resume-check');document.body.classList.add('vault-locking');
  document.querySelectorAll('dialog[open]').forEach(d=>d.close());

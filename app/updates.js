@@ -1,21 +1,88 @@
 'use strict';
-const MAILANE_VERSION='1.0.30';
+const MAILANE_VERSION='1.0.32';
 const STARTUP_UPDATE_RETRY_DELAYS=[10000,30000];
 let startupUpdateTask=null,startupUpdateDone=false,startupUpdateAttempts=0,startupRetryTimer=null;
 let manualUpdateBusy=false,pendingUpdate=null,updateTimer=null,updatePresentationFailures=0;
+const UPDATE_NOTICE_KEY='mailane-update-notice',UPDATE_NOTICE_INTERVAL=24*60*60*1000;
+let previousUpdateNotice=null,updateNotice=null,updateNoticeObserver=null;
+function updateNoticeDue(version,now=Date.now()){
+ let previous=previousUpdateNotice;
+ if(!previous)try{previous=JSON.parse(localStorage.getItem(UPDATE_NOTICE_KEY)||'null');}catch{}
+ return previous?.version!==version||!Number.isFinite(previous.shownAt)||now<previous.shownAt||now-previous.shownAt>=UPDATE_NOTICE_INTERVAL;
+}
+function rememberUpdateNotice(version,now=Date.now()){
+ previousUpdateNotice={version,shownAt:now};
+ // Only public release metadata, never vault or account information.
+ try{localStorage.setItem(UPDATE_NOTICE_KEY,JSON.stringify(previousUpdateNotice));}catch{}
+}
+// Position against the active panel, not the outer WebView. Keep the card
+// outside the panels' DOM so normal mailbox rendering cannot discard it.
+function updateNoticeBounds(rect,border,viewportWidth,viewportHeight){
+ const left=Math.max(0,rect.left+border.left)+16,top=Math.max(0,rect.top+border.top)+16;
+ const right=Math.min(viewportWidth,rect.right-border.right)-16,bottom=Math.min(viewportHeight,rect.bottom-border.bottom)-16;
+ const width=Math.min(310,right-left),height=bottom-top;
+ if(width<180||height<100)return null;
+ return {right:viewportWidth-right,bottom:viewportHeight-bottom,width,height};
+}
+function updateNoticePanels(){return ['reader','workspace','welcome'].map(id=>document.getElementById(id)).filter(Boolean);}
+function positionUpdateNotice(){
+ if(!updateNotice)return false;
+ for(const panel of updateNoticePanels()){
+  const css=getComputedStyle(panel);
+  if(panel.hidden||css.display==='none'||css.visibility==='hidden')continue;
+  const border=Object.fromEntries(['left','top','right','bottom'].map(side=>[side,parseFloat(css.getPropertyValue('border-'+side+'-width'))||0]));
+  const bounds=updateNoticeBounds(panel.getBoundingClientRect(),border,window.innerWidth,window.innerHeight);
+  if(!bounds)continue;
+  Object.assign(updateNotice.style,{right:bounds.right+'px',bottom:bounds.bottom+'px',width:bounds.width+'px',maxHeight:bounds.height+'px'});
+  updateNotice.hidden=false;return true;
+ }
+ updateNotice.hidden=true;return false;
+}
+function dismissUpdateNotice(){
+ updateNoticeObserver?.disconnect();updateNoticeObserver=null;
+ if(updateNotice){window.removeEventListener('resize',positionUpdateNotice);updateNotice.remove();updateNotice=null;}
+}
+function showUpdateNotice(release){
+ if(!updateSessionReady())return false;
+ const card=node('aside','update-notification'),header=node('div','update-notification-head'),actions=node('div','update-notification-actions');
+ card.setAttribute('aria-label','Update Available');
+ header.append(icon('download'),node('strong','','Update Available'),button('Dismiss Update Notification','close',dismissUpdateNotice,'update-notification-close',true));
+ const description=node('p','update-notification-description','Mailane '+release.version+' is now available.');
+ description.setAttribute('role','status');
+ const status=node('p','error update-notification-error');status.setAttribute('role','alert');
+ const notes=button('Release Notes',null,async()=>{
+  if(!updateSessionReady()||updateNotice!==card)return;
+  try{await api.openLink(release.releaseUrl);}catch{if(updateNotice===card)status.textContent='Could not open release notes.';}
+ },'text-button');
+ const download=button('Download',null,async()=>{
+  if(!updateSessionReady()||updateNotice!==card||download.disabled)return;
+  download.disabled=true;status.textContent='';
+  try{await api.openLink(release.downloadUrl);if(updateNotice===card)dismissUpdateNotice();}
+  catch{if(updateNotice===card){download.disabled=false;status.textContent='Could not open the download.';}}
+ },'primary');
+ actions.append(notes,download);card.append(header,description,actions,status);
+ dismissUpdateNotice();card.hidden=true;document.body.append(card);updateNotice=card;
+ if(!positionUpdateNotice()){dismissUpdateNotice();return false;}
+ window.addEventListener('resize',positionUpdateNotice);
+ if(typeof ResizeObserver!=='undefined'){
+  updateNoticeObserver=new ResizeObserver(positionUpdateNotice);
+  for(const panel of updateNoticePanels())updateNoticeObserver.observe(panel);
+ }
+ return true;
+}
 function updateSessionReady(){return !!api&&vaultState.unlocked&&!lockingView;}
 function dismissPendingUpdate(){
  clearTimeout(updateTimer);updateTimer=null;pendingUpdate=null;updatePresentationFailures=0;
 }
 function showDeferredUpdate(){
  clearTimeout(updateTimer);updateTimer=null;
- if(!pendingUpdate||!updateSessionReady()||prefs.auto_update_check===false||prefs.skipped_update_version===pendingUpdate.version){dismissPendingUpdate();return;}
- if(manualUpdateBusy||document.hidden||document.body.classList.contains('vault-resume-check')||document.querySelector('dialog[open]')){
+ if(!pendingUpdate||!updateSessionReady()||prefs.auto_update_check===false||prefs.skipped_update_version===pendingUpdate.version||!updateNoticeDue(pendingUpdate.version)){dismissPendingUpdate();return;}
+ if(manualUpdateBusy||document.hidden||document.body.classList.contains('vault-resume-check')||document.querySelector('dialog[open],#undo-notices:not(:empty),#toast:not(:empty)')){
   updateTimer=setTimeout(showDeferredUpdate,1000);return;
  }
  const release=pendingUpdate;
  try{
-  if(showUpdateDialog(release)!==false){dismissPendingUpdate();api.diagnostics?.('record','updateNotificationShown')?.catch(()=>{});return;}
+  if(showUpdateNotice(release)!==false){rememberUpdateNotice(release.version);dismissPendingUpdate();api.diagnostics?.('record','updateNotificationShown')?.catch(()=>{});return;}
  }catch{
   api.diagnostics?.('record','updatePresentationFailed')?.catch(()=>{});
   if(++updatePresentationFailures>=3){dismissPendingUpdate();return;}
@@ -51,7 +118,7 @@ function startUpdateCheck(){
 async function manualUpdateCheck(control,status,dialog=null){
  if(!updateSessionReady()||!api.checkUpdates)return;
  if(manualUpdateBusy){status.textContent='An update check is already running.';return;}
- manualUpdateBusy=true;cancelStartupUpdateTimer();dismissPendingUpdate();if(control)control.disabled=true;status.textContent='Checking for updates…';
+ manualUpdateBusy=true;cancelStartupUpdateTimer();dismissPendingUpdate();dismissUpdateNotice();if(control)control.disabled=true;status.textContent='Checking for updates…';
  const active=()=>updateSessionReady()&&status.isConnected&&(dialog?dialog.open:$('modal').open);
  try{
   // Let an automatic request finish first; a manual check never honors Skip Version.
@@ -86,7 +153,7 @@ function updateSettings(c){
   auto.disabled=true;
   await setPref({auto_update_check:auto.checked});
   auto.checked=prefs.auto_update_check!==false;auto.disabled=false;
-  if(!auto.checked){cancelStartupUpdateTimer();dismissPendingUpdate();}
+  if(!auto.checked){cancelStartupUpdateTimer();dismissPendingUpdate();dismissUpdateNotice();}
  };
  const status=node('p','notice update-status');status.setAttribute('role','status');
  const check=button('Check for Updates',null,()=>manualUpdateCheck(check,status),'outline');

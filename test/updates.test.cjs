@@ -1,12 +1,12 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('app/updates.js','utf8');
-const release={version:'1.0.32',notes:'<img src=x>',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v1.0.32/Mailane-Universal.dmg',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v1.0.32'};
+const release={version:'1.0.34',notes:'<img src=x>',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v1.0.34/Mailane-Universal.dmg',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v1.0.34'};
 function fixture(check=async()=>release){
  const calls=[],shown=[],timers=new Map(),delays=[];let timer=0;
  const document={hidden:false,busy:false,body:{classList:{contains:()=>false}},querySelector:()=>document.busy?{}:null};
  const ctx=vm.createContext({api:{checkUpdates:async automatic=>{calls.push(automatic);return check(automatic);}},prefs:{auto_update_check:true,skipped_update_version:''},vaultState:{unlocked:true},lockingView:false,document,$:()=>({open:true}),setTimeout:(fn,delay)=>{delays.push(delay);timers.set(++timer,fn);return timer;},clearTimeout:id=>timers.delete(id),shown});
- vm.runInContext(source+'\nshowUpdateDialog=release=>shown.push(release);',ctx);
+ vm.runInContext(source+'\nshowUpdateDialog=release=>shown.push(release);showUpdateNotice=release=>shown.push(release);',ctx);
  return {ctx,calls,shown,timers,delays,document,flush:()=>vm.runInContext('startupUpdateTask',ctx),tick(){const [id,fn]=timers.entries().next().value;timers.delete(id);fn();}};
 }
 test('startup checks once, respects lock and automatic preference',async()=>{
@@ -139,7 +139,7 @@ test('a manual success cancels a pending automatic retry',async()=>{
  await f.ctx.manualUpdateCheck({}, {isConnected:true});assert.deepEqual(f.calls,[true,false]);assert.deepEqual(f.shown,[release]);assert.equal(f.timers.size,0);
 });
 test('notification display failure retains the release for a later attempt',async()=>{
- const f=fixture();let attempts=0;f.ctx.showUpdateDialog=r=>{if(++attempts===1)throw Error('window not ready');f.shown.push(r);return true;};
+ const f=fixture();let attempts=0;f.ctx.showUpdateNotice=r=>{if(++attempts===1)throw Error('window not ready');f.shown.push(r);return true;};
  f.ctx.startUpdateCheck();await f.flush();assert.deepEqual(f.shown,[]);assert.equal(f.timers.size,1);
  f.tick();assert.deepEqual(f.shown,[release]);assert.deepEqual(f.calls,[true]);assert.equal(f.timers.size,0);
 });
@@ -149,4 +149,72 @@ test('native automatic slot releases failures, records outcomes, and completes a
  assert.match(rust,/compare_exchange\(1, 0, Ordering::AcqRel, Ordering::Acquire\)/);
  assert.match(main,/store.require_generation\(generation\)\?;[\s\S]*?claim.complete\(\);/);
  for(const event of ['updateCheckAutomatic','updateCheckManual','updateAvailable','updateNotificationShown','updatePresentationFailed'])assert.ok(diag.includes('"'+event+'"'));
+});
+
+test('automatic notification cooldown persists across sessions, allows new releases, and tolerates storage failures',()=>{
+ const store=new Map(),localStorage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)};
+ const f=fixture();f.ctx.localStorage=localStorage;
+ f.ctx.rememberUpdateNotice(release.version,100000);
+ const g=fixture();g.ctx.localStorage=localStorage;
+ assert.equal(g.ctx.updateNoticeDue(release.version,100001),false);
+ assert.equal(g.ctx.updateNoticeDue(release.version,100000+86400000-1),false);
+ assert.equal(g.ctx.updateNoticeDue(release.version,100000+86400000),true);
+ assert.equal(g.ctx.updateNoticeDue('99.0.0',100001),true);
+ assert.equal(g.ctx.updateNoticeDue(release.version,99999),true);
+ const h=fixture();h.ctx.localStorage={getItem(){throw Error('disabled')},setItem(){throw Error('disabled')}};
+ h.ctx.rememberUpdateNotice(release.version,100000);assert.equal(h.ctx.updateNoticeDue(release.version,100001),false);
+});
+test('same-day automatic results are suppressed but manual checks still display the detailed dialog',async()=>{
+ const f=fixture();f.ctx.rememberUpdateNotice(release.version);f.ctx.startUpdateCheck();await f.flush();
+ assert.deepEqual(f.shown,[]);
+ await f.ctx.manualUpdateCheck({}, {isConnected:true});assert.deepEqual(f.shown,[release]);
+});
+test('startup and manual checks use distinct UI paths',()=>{
+ assert.match(source,/if\(showUpdateNotice\(release\)!==false\)/);
+ assert.match(source,/if\(dialog\)dialog.close\(\);showUpdateDialog\(release\)/);
+ assert.match(source,/function showUpdateNotice\(release\)[\s\S]*?node\('aside','update-notification'\)/);
+ assert.doesNotMatch(source.slice(source.indexOf('function showUpdateNotice'),source.indexOf('function updateSessionReady')),/showModal|\.focus\(/);
+ assert.match(fs.readFileSync('app/ui.js','utf8'),/dismissPendingUpdate\(\);dismissUpdateNotice\(\);closeMessageMenu\(\);lockingView=true/);
+ assert.equal(fs.existsSync('test/update-notification-preview.html'),true);
+ assert.doesNotMatch(fs.readFileSync('app/index.html','utf8'),/update-notification-preview/);
+});
+
+test('actual compact notice opens only requested links, preserves focus, handles failure and dismisses on download',async()=>{
+ const f=fixture(),cards=[],links=[],buttons=new Map();
+ let fail=false;
+ const element=(tag,cls,text='')=>({tag,cls,textContent:text,children:[],attributes:{},style:{},disabled:false,
+  append(...children){this.children.push(...children);},setAttribute(k,v){this.attributes[k]=v;},
+  remove(){const i=cards.indexOf(this);if(i>=0)cards.splice(i,1);},focus(){throw Error('Unexpected focus change');}});
+ f.ctx.node=element;f.ctx.icon=name=>element('svg',name);
+ f.ctx.button=(label,_,action,cls)=>{const b=Object.assign(element('button',cls,label),{action});buttons.set(label,b);return b;};
+ f.document.body.append=card=>cards.push(card);
+ const panel={hidden:false,getBoundingClientRect:()=>({left:360,top:50,right:1000,bottom:700})};
+ const workspace={hidden:false,getBoundingClientRect:()=>({left:80,top:50,right:990,bottom:690})};
+ f.document.getElementById=id=>id==='reader'?panel:id==='workspace'?workspace:null;
+ let resized,disconnects=0;
+ f.ctx.ResizeObserver=class{constructor(callback){resized=callback;}observe(){}disconnect(){disconnects++;}};
+ f.ctx.getComputedStyle=()=>({display:'block',visibility:'visible',getPropertyValue:()=> '1px'});
+ f.ctx.window={innerWidth:1012,innerHeight:712,addEventListener(){},removeEventListener(){}};
+
+ f.ctx.api.openLink=async url=>{links.push(url);if(fail)throw Error('offline');};
+ // Restore the actual implementation rather than fixture's presentation spy.
+ vm.runInContext(source.slice(source.indexOf('function showUpdateNotice('),source.indexOf('function updateSessionReady(')),f.ctx);
+ assert.equal(f.ctx.showUpdateNotice(release),true);assert.equal(cards.length,1);assert.equal(cards[0].tag,'aside');assert.equal(cards[0].style.right,'29px');assert.equal(cards[0].style.bottom,'29px');
+ panel.hidden=true;resized();assert.equal(cards[0].style.right,'39px');assert.equal(cards[0].style.bottom,'39px');
+ panel.hidden=false;resized();assert.equal(cards[0].style.right,'29px');
+ assert.deepEqual(links,[]);
+ await buttons.get('Release Notes').action();assert.deepEqual(links,[release.releaseUrl]);assert.equal(cards.length,1);
+ fail=true;await buttons.get('Download').action();assert.equal(cards.length,1);assert.equal(buttons.get('Download').disabled,false);
+ assert.equal(cards[0].children.at(-1).textContent,'Could not open the download.');
+ fail=false;await buttons.get('Download').action();assert.equal(cards.length,0);assert.equal(disconnects,1);assert.deepEqual(links,[release.releaseUrl,release.downloadUrl,release.downloadUrl]);
+ f.ctx.showUpdateNotice(release);buttons.get('Dismiss Update Notification').action();assert.equal(cards.length,0);
+ f.ctx.vaultState.unlocked=false;assert.equal(f.ctx.showUpdateNotice(release),false);
+});
+
+test('notice stays 16 pixels inside the panel border and shrinks only when necessary',()=>{
+ const f=fixture(),border={left:1,right:1,top:1,bottom:1};
+ const bounds=(rect,w=1200,h=800)=>JSON.parse(JSON.stringify(f.ctx.updateNoticeBounds(rect,border,w,h)));
+ assert.deepEqual(bounds({left:500,top:48,right:1188,bottom:788}),{right:29,bottom:29,width:310,height:706});
+ assert.deepEqual(bounds({left:340,top:48,right:610,bottom:590},640,600),{right:47,bottom:27,width:236,height:508});
+ assert.equal(bounds({left:450,top:50,right:600,bottom:500},640,560),null);
 });

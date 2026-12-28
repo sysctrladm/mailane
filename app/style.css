@@ -701,3 +701,18 @@ html[data-theme=dark] .message-context-menu .trash-destructive{color:#f0a4a4}
 #modal.settings-dialog .settings-section .about-details>.about-detail:first-child{padding-top:var(--settings-divider-gap)}
 #modal.settings-dialog .settings-section .about-details>.about-detail:last-child{padding-bottom:var(--settings-divider-gap)}
 #modal.settings-dialog .about-privacy{margin-top:var(--settings-divider-gap)}
+
+
+/* Automatic updates: non-modal, theme-aware and clear of urgent action notices. */
+.update-notification{position:fixed;z-index:5;max-width:310px;overflow:auto;padding:14px;border:1px solid var(--line);border-radius:11px;background:var(--card);color:var(--ink);box-shadow:0 4px 24px #0002;display:grid;gap:10px}
+.update-notification-head{display:flex;gap:8px;align-items:center;min-width:0}
+.update-notification-head>strong{font-size:14px;flex:1;min-width:0}
+.update-notification-head>svg{width:18px;height:18px}
+.update-notification button.update-notification-close{width:28px;height:28px;min-height:28px;padding:5px;color:var(--soft)}
+.update-notification-description{margin:0;color:var(--soft);line-height:1.5;overflow-wrap:anywhere}
+.update-notification-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.update-notification-actions .text-button{font-size:12px;min-height:32px;padding:0 3px}
+.update-notification-actions .primary{min-height:36px;padding:6px 12px}
+.update-notification-error{margin:0;font-size:12px;overflow-wrap:anywhere}
+.update-notification-error:empty{display:none}
+body:has(dialog[open],#undo-notices:not(:empty),#toast:not(:empty)) .update-notification,body.starting .update-notification{visibility:hidden;pointer-events:none}
