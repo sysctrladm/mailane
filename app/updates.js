@@ -1,5 +1,5 @@
 'use strict';
-const MAILANE_VERSION='1.0.34';
+const MAILANE_VERSION='1.0.36';
 const STARTUP_UPDATE_RETRY_DELAYS=[10000,30000];
 let startupUpdateTask=null,startupUpdateDone=false,startupUpdateAttempts=0,startupRetryTimer=null;
 let manualUpdateBusy=false,pendingUpdate=null,updateTimer=null,updatePresentationFailures=0;
@@ -18,11 +18,13 @@ function rememberUpdateNotice(version,now=Date.now()){
 // Position against the active panel, not the outer WebView. Keep the card
 // outside the panels' DOM so normal mailbox rendering cannot discard it.
 function updateNoticeBounds(rect,border,viewportWidth,viewportHeight){
- const left=Math.max(0,rect.left+border.left)+16,top=Math.max(0,rect.top+border.top)+16;
- const right=Math.min(viewportWidth,rect.right-border.right)-16,bottom=Math.min(viewportHeight,rect.bottom-border.bottom)-16;
- const width=Math.min(310,right-left),height=bottom-top;
+ // Retain the previous size budget, including on narrow panels; move only the position.
+ const sizeInset=16,edgeInset=10;
+ const left=Math.max(0,rect.left+border.left),top=Math.max(0,rect.top+border.top);
+ const right=Math.min(viewportWidth,rect.right-border.right),bottom=Math.min(viewportHeight,rect.bottom-border.bottom);
+ const width=Math.min(310,right-left-2*sizeInset),height=bottom-top-2*sizeInset;
  if(width<180||height<100)return null;
- return {right:viewportWidth-right,bottom:viewportHeight-bottom,width,height};
+ return {right:viewportWidth-right+edgeInset,bottom:viewportHeight-bottom+edgeInset,width,height};
 }
 function updateNoticePanels(){return ['reader','workspace','welcome'].map(id=>document.getElementById(id)).filter(Boolean);}
 function positionUpdateNotice(){

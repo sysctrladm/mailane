@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('app/updates.js','utf8');
-const release={version:'1.0.36',notes:'<img src=x>',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v1.0.36/Mailane-Universal.dmg',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v1.0.36'};
+const release={version:'1.0.38',notes:'<img src=x>',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v1.0.38/Mailane-Universal.dmg',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v1.0.38'};
 function fixture(check=async()=>release){
  const calls=[],shown=[],timers=new Map(),delays=[];let timer=0;
  const document={hidden:false,busy:false,body:{classList:{contains:()=>false}},querySelector:()=>document.busy?{}:null};
@@ -199,9 +199,9 @@ test('actual compact notice opens only requested links, preserves focus, handles
  f.ctx.api.openLink=async url=>{links.push(url);if(fail)throw Error('offline');};
  // Restore the actual implementation rather than fixture's presentation spy.
  vm.runInContext(source.slice(source.indexOf('function showUpdateNotice('),source.indexOf('function updateSessionReady(')),f.ctx);
- assert.equal(f.ctx.showUpdateNotice(release),true);assert.equal(cards.length,1);assert.equal(cards[0].tag,'aside');assert.equal(cards[0].style.right,'29px');assert.equal(cards[0].style.bottom,'29px');
- panel.hidden=true;resized();assert.equal(cards[0].style.right,'39px');assert.equal(cards[0].style.bottom,'39px');
- panel.hidden=false;resized();assert.equal(cards[0].style.right,'29px');
+ assert.equal(f.ctx.showUpdateNotice(release),true);assert.equal(cards.length,1);assert.equal(cards[0].tag,'aside');assert.equal(cards[0].style.right,'23px');assert.equal(cards[0].style.bottom,'23px');
+ panel.hidden=true;resized();assert.equal(cards[0].style.right,'33px');assert.equal(cards[0].style.bottom,'33px');
+ panel.hidden=false;resized();assert.equal(cards[0].style.right,'23px');
  assert.deepEqual(links,[]);
  await buttons.get('Release Notes').action();assert.deepEqual(links,[release.releaseUrl]);assert.equal(cards.length,1);
  fail=true;await buttons.get('Download').action();assert.equal(cards.length,1);assert.equal(buttons.get('Download').disabled,false);
@@ -211,10 +211,10 @@ test('actual compact notice opens only requested links, preserves focus, handles
  f.ctx.vaultState.unlocked=false;assert.equal(f.ctx.showUpdateNotice(release),false);
 });
 
-test('notice stays 16 pixels inside the panel border and shrinks only when necessary',()=>{
+test('notice stays 10 pixels inside the panel border without changing its size budget',()=>{
  const f=fixture(),border={left:1,right:1,top:1,bottom:1};
  const bounds=(rect,w=1200,h=800)=>JSON.parse(JSON.stringify(f.ctx.updateNoticeBounds(rect,border,w,h)));
- assert.deepEqual(bounds({left:500,top:48,right:1188,bottom:788}),{right:29,bottom:29,width:310,height:706});
- assert.deepEqual(bounds({left:340,top:48,right:610,bottom:590},640,600),{right:47,bottom:27,width:236,height:508});
+ assert.deepEqual(bounds({left:500,top:48,right:1188,bottom:788}),{right:23,bottom:23,width:310,height:706});
+ assert.deepEqual(bounds({left:340,top:48,right:610,bottom:590},640,600),{right:41,bottom:21,width:236,height:508});
  assert.equal(bounds({left:450,top:50,right:600,bottom:500},640,560),null);
 });

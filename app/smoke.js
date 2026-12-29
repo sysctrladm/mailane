@@ -79,7 +79,7 @@
   assert(updateCard&&updateCard.textContent.includes('99.0.0')&&!updateCard.querySelector('img')&&!document.querySelector('.update-dialog[open]'),'Expected a non-modal automatic update notification');
   const cardRect=updateCard.getBoundingClientRect();
   const panel=document.querySelector('#welcome'),panelRect=panel.getBoundingClientRect(),panelStyle=getComputedStyle(panel);
-  assert(Math.abs(cardRect.width-310)<1&&Math.abs(panelRect.right-cardRect.right-parseFloat(panelStyle.borderRightWidth)-16)<1&&Math.abs(panelRect.bottom-cardRect.bottom-parseFloat(panelStyle.borderBottomWidth)-16)<1,'Incorrect notification dimensions or panel placement');
+  assert(Math.abs(cardRect.width-310)<1&&Math.abs(panelRect.right-cardRect.right-parseFloat(panelStyle.borderRightWidth)-10)<1&&Math.abs(panelRect.bottom-cardRect.bottom-parseFloat(panelStyle.borderBottomWidth)-10)<1,'Incorrect notification dimensions or panel placement');
   assert(!updateCard.contains(document.activeElement),'Automatic update stole keyboard focus');
   const themeBeforeUpdate=document.documentElement.dataset.theme;
   for(const scheme of ['light','dark']){

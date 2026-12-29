@@ -1,8 +1,12 @@
-# Mailane v1.0.34
+# Mailane v1.0.36
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new in v1.0.34
+## What’s new in v1.0.36
+
+- Move the automatic update notification to 10 px from the right and bottom inner panel edges, keeping its size and layout unchanged.
+
+## Preserved v1.0.34 improvements
 
 - One Automatic Lock dropdown with inactivity intervals, On Screen Lock and On App Restart; restart-only is the default for new profiles.
 - Preserve existing locking preferences, including combined inactivity and screen-lock settings, until a new policy is chosen. Manual locking and the locked startup gate remain available in every mode.
