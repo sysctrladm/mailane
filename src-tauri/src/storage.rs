@@ -70,20 +70,19 @@ pub fn open(c: &mut Connection) -> Res<Data> {
             let mut data = Data::default();
             if let Some(p) = meta(&tx, "prefs")? {
                 data.prefs = parse(&p)?;
-                // Migrate the retired test interval without disabling auto-lock.
-                let old_timeout = data.prefs.vault_timeout;
-                let old_last = data.prefs.vault_last_timeout;
-                if data.prefs.vault_timeout == 1 {
-                    data.prefs.vault_timeout = 5;
+                // Existing profiles without this field used screen locking by default.
+                // Fresh profiles instead default to restart-only locking.
+                let legacy_screen_default = parse::<Value>(&p)?.get("vault_screen_lock").is_none();
+                if legacy_screen_default {
+                    data.prefs.vault_screen_lock = true;
                 }
+                let old_last = data.prefs.vault_last_timeout;
                 if crate::VAULT_INTERVALS.contains(&data.prefs.vault_timeout) {
                     data.prefs.vault_last_timeout = data.prefs.vault_timeout;
                 } else if !crate::VAULT_INTERVALS.contains(&data.prefs.vault_last_timeout) {
                     data.prefs.vault_last_timeout = crate::default_vault_interval();
                 }
-                if old_timeout != data.prefs.vault_timeout
-                    || old_last != data.prefs.vault_last_timeout
-                {
+                if legacy_screen_default || old_last != data.prefs.vault_last_timeout {
                     put(&tx, "prefs", &encode(&data.prefs)?)?;
                 }
             }
@@ -317,12 +316,12 @@ mod tests {
         assert!(open(&mut c).unwrap().prefs.group_conversations);
     }
     #[test]
-    fn retired_idle_interval_migrates_without_changing_other_choices() {
+    fn saved_idle_intervals_and_screen_policy_survive_reopening() {
         let mut c = Connection::open_in_memory().unwrap();
         let mut data = open(&mut c).unwrap();
         let choices = [
             (0, 0),
-            (1, 5),
+            (1, 1),
             (5, 5),
             (15, 15),
             (30, 30),
@@ -335,7 +334,10 @@ mod tests {
             persist_preferences(&c, &data.prefs).unwrap();
             let reopened = open(&mut c).unwrap();
             assert_eq!(reopened.prefs.vault_timeout, expected);
-            assert_eq!(reopened.prefs.vault_last_timeout, expected.max(5));
+            assert_eq!(
+                reopened.prefs.vault_last_timeout,
+                if expected == 0 { 5 } else { expected }
+            );
             assert!(!reopened.prefs.vault_screen_lock);
             let persisted: crate::Prefs = parse(&meta(&c, "prefs").unwrap().unwrap()).unwrap();
             assert_eq!(persisted.vault_timeout, expected);
@@ -346,6 +348,14 @@ mod tests {
         let disabled = open(&mut c).unwrap();
         assert_eq!(disabled.prefs.vault_timeout, 0);
         assert_eq!(disabled.prefs.vault_last_timeout, 30);
+        assert!(!disabled.prefs.vault_screen_lock);
+        // Older saved profiles with an omitted screen preference retain their protection.
+        let mut legacy = serde_json::to_value(&data.prefs).unwrap();
+        legacy.as_object_mut().unwrap().remove("vault_screen_lock");
+        put(&c, "prefs", &encode(&legacy).unwrap()).unwrap();
+        let reopened = open(&mut c).unwrap();
+        assert!(reopened.prefs.vault_screen_lock);
+        assert!(open(&mut c).unwrap().prefs.vault_screen_lock);
     }
     #[test]
     fn trash_origins_survive_reopening_and_use_full_message_identity() {

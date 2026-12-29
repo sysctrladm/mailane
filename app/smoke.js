@@ -507,18 +507,17 @@
   assert(lockIcon.querySelector('svg.icon-lock path')?.getAttribute('d')===gateLock.querySelector('path').getAttribute('d'),'Rail and gate lock icons differ');
   assert(lockIcon.nextElementSibling?.classList.contains('rail-lock-divider')&&lockIcon.nextElementSibling.nextElementSibling===settingsIcon,'Lock icon must sit directly above Settings');
   assert(lockIcon.getBoundingClientRect().bottom<settingsIcon.getBoundingClientRect().top&&lockIcon.title.includes('⌘ ⇧ L'),'Rail lock position or tooltip incorrect');
-  settings('Credential Vault');const timeout=document.querySelector('#modal select[aria-label="Lock After"]'),idleSwitch=document.querySelector('#modal input[aria-label="Automatic Lock"]');
-  assert(timeout&&idleSwitch,'Automatic lock controls missing');
-  assert([...timeout.options].map(option=>option.value).join(',')==='5,15,30,60,240','Unexpected automatic lock options');
-  assert(!idleSwitch.checked&&timeout.disabled&&timeout.value==='5','New profile auto-lock default is not disabled');
-  idleSwitch.click();await preferenceTail;await wait(100);assert(idleSwitch.checked&&!timeout.disabled,'Automatic lock switch did not enable interval');
-  timeout.value='15';timeout.dispatchEvent(new Event('change'));await preferenceTail;await wait(100);
-  idleSwitch.click();await preferenceTail;await wait(100);assert(!idleSwitch.checked&&timeout.disabled&&timeout.value==='15','Disabling automatic lock lost the interval');
-  const idlePrefs=(await api.state()).prefs;assert(idlePrefs.vault_timeout===0&&idlePrefs.vault_last_timeout===15,'Disabled policy or remembered interval not persisted');
-  settings('Credential Vault');const reopenedTimeout=document.querySelector('#modal select[aria-label="Lock After"]'),reopenedSwitch=document.querySelector('#modal input[aria-label="Automatic Lock"]');
-  assert(!reopenedSwitch.checked&&reopenedTimeout.disabled&&reopenedTimeout.value==='15','Reopened settings lost disabled policy');
-  reopenedSwitch.click();await preferenceTail;await wait(100);assert((await api.state()).prefs.vault_timeout===15,'Re-enabling did not restore interval');
-  reopenedSwitch.click();await preferenceTail;await wait(100);
+  settings('Credential Vault');const policy=document.querySelector('#modal select[aria-label="Automatic Lock"]');
+  assert(policy,'Automatic Lock dropdown missing');
+  assert([...policy.options].map(option=>option.value).join(',')==='1,5,15,30,60,240,screen,restart','Unexpected automatic lock options');
+  assert(policy.value==='restart','New profile does not default to On App Restart');
+  assert(!document.querySelector('#modal [aria-label="Lock After"],#modal [aria-label="Lock When Mac Is Locked"]'),'Separate lock controls still present');
+  for(const value of ['1','15','screen','restart']){
+   policy.value=value;policy.dispatchEvent(new Event('change'));await preferenceTail;await wait(100);
+   const saved=(await api.state()).prefs;assert(saved.vault_timeout===(Number(value)||0)&&saved.vault_screen_lock===(value==='screen'),'Incorrect saved automatic lock policy: '+value);
+  }
+  settings('Credential Vault');const reopenedPolicy=document.querySelector('#modal select[aria-label="Automatic Lock"]');
+  assert(reopenedPolicy.value==='restart','Reopened settings lost restart-only policy');
   await setPref({theme:'dark'});assert(readGateTheme()==='dark','Saved dark appearance not cached for the unlock screen');
   settings('Keyboard Shortcuts');const lockRow=[...document.querySelectorAll('.shortcut-row')].find(row=>row.firstElementChild?.textContent==='Lock Vault');assert(lockRow?.querySelector('.shortcut-key'),'Lock Vault not in ordinary shortcut editor');
   lockRow.querySelector('.shortcut-key').click();const lockRecord=document.querySelector('.shortcut-record');lockRecord.dispatchEvent(new KeyboardEvent('keydown',{key:'B',code:'KeyB',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));await preferenceTail;

@@ -57,32 +57,34 @@ test('native monitor uses sleep-inclusive application inactivity and publishes l
  const monitor=rust.slice(rust.indexOf('fn start_vault_monitor('),rust.indexOf('async fn vault_request('));assert.ok(monitor.indexOf('app.emit(')<monitor.indexOf('sync::badge('));assert.match(monitor,/s\.enforce_vault_lock_sample\(\)/);
  assert.match(rust,/if op == "lockState" \{\s*return Ok\(json!\(\{"unlocked":s\.db\.is_some\(\) && s\.vault\.unlocked\(\)\}\)\);/);
 });
-test('automatic lock switch defaults off, remembers interval, and preserves existing choices',async()=>{
+test('Automatic Lock uses the approved ordered dropdown and saves mutually exclusive policies',async()=>{
  const code=settings.slice(settings.indexOf('function vaultIdleControls('),settings.indexOf('function vaultSettings('));
  function controls(prefs={},fail=false){
-  const rows=[],calls=[];const ctx={prefs,node:tag=>({tag,options:[],append(o){this.options.push(o);},setAttribute(k,v){this[k]=v;}}),Option:function(label,value){this.textContent=label;this.value=String(value);},setting:(title,description,control)=>({title,description,control}),setPref:async p=>{calls.push({...p});if(!fail)Object.assign(prefs,p);return !fail;}};
-  vm.createContext(ctx);vm.runInContext(code,ctx);ctx.vaultIdleControls({append:(...r)=>rows.push(...r)});return {enabled:rows[0].control,timeout:rows[1].control,calls,prefs};
+  const rows=[],calls=[];const ctx={prefs,node:tag=>({tag,options:[],replaceChildren(...items){this.options=items;},append(...items){this.options.push(...items);},setAttribute(k,v){this[k]=v;}}),Option:function(label,value){this.textContent=label;this.value=String(value);},setting:(title,description,control)=>({title,description,control}),setPref:async p=>{calls.push({...p});if(!fail)Object.assign(prefs,p);return !fail;}};
+  vm.createContext(ctx);vm.runInContext(code,ctx);ctx.vaultIdleControls({append:(...r)=>rows.push(...r)});return {rows,policy:rows[0].control,calls,prefs};
  }
- const fresh=controls();assert.equal(fresh.enabled.checked,false);assert.equal(fresh.timeout.disabled,true);assert.equal(fresh.timeout.value,'5');assert.equal(fresh.enabled.role,'switch');assert.equal(fresh.timeout['aria-label'],'Lock After');
- assert.deepEqual(fresh.timeout.options.map(x=>x.value),['5','15','30','60','240']);
- fresh.enabled.checked=true;await fresh.enabled.onchange();assert.equal(fresh.timeout.disabled,false);assert.equal(fresh.prefs.vault_timeout,5);
- fresh.timeout.value='30';await fresh.timeout.onchange();assert.equal(fresh.prefs.vault_timeout,30);
- fresh.enabled.checked=false;await fresh.enabled.onchange();assert.equal(fresh.prefs.vault_timeout,0);assert.equal(fresh.timeout.value,'30');assert.equal(fresh.timeout.disabled,true);
- const reopened=controls(fresh.prefs);assert.equal(reopened.enabled.checked,false);assert.equal(reopened.timeout.value,'30');reopened.enabled.checked=true;await reopened.enabled.onchange();assert.equal(reopened.prefs.vault_timeout,30);
- for(const [prefs,on,interval] of [[{vault_timeout:0},false,'5'],[{vault_timeout:1},true,'5'],[{vault_timeout:15},true,'15'],[{vault_timeout:0,vault_last_timeout:240},false,'240']]){const c=controls(prefs);assert.equal(c.enabled.checked,on);assert.equal(c.timeout.disabled,!on);assert.equal(c.timeout.value,interval);}
- const failed=controls({vault_timeout:15,vault_last_timeout:15},true);failed.enabled.checked=false;await failed.enabled.onchange();assert.equal(failed.enabled.checked,true);assert.equal(failed.timeout.disabled,false);assert.equal(failed.timeout.value,'15');
- assert.match(rust,/fn vault_timeout\(\) -> u64 \{\s*0\s*\}/);assert.match(rust,/vault_timeout: vault_timeout\(\)/);
- assert.match(rust,/vault_last_timeout: default_vault_interval\(\)/);assert.match(settings,/screen\.checked=prefs\.vault_screen_lock!==false/);
+ const fresh=controls();assert.equal(fresh.rows.length,1);assert.equal(fresh.rows[0].title,'Automatic Lock');assert.equal(fresh.policy['aria-label'],'Automatic Lock');assert.equal(fresh.policy.value,'restart');assert.equal(fresh.calls.length,0);
+ assert.deepEqual(fresh.policy.options.map(x=>[x.value,x.textContent]),[['1','After 1 Minute'],['5','After 5 Minutes'],['15','After 15 Minutes'],['30','After 30 Minutes'],['60','After 1 Hour'],['240','After 4 Hours'],['screen','On Screen Lock'],['restart','On App Restart']]);
+ for(const value of ['1','5','15','30','60','240','screen','restart']){
+  fresh.policy.value=value;await fresh.policy.onchange();assert.deepEqual(fresh.calls.at(-1),{vault_timeout:Number(value)||0,vault_screen_lock:value==='screen'});assert.equal(fresh.policy.value,value);assert.equal(controls(fresh.prefs).policy.value,value);
+ }
+ assert.doesNotMatch(settings,/setting\('Lock After'|setting\('Lock When Mac Is Locked'/);
+ for(const [prefs,value] of [[{vault_timeout:0,vault_screen_lock:false},'restart'],[{vault_timeout:0,vault_screen_lock:true},'screen'],[{vault_timeout:1,vault_screen_lock:false},'1'],[{vault_timeout:240,vault_screen_lock:false},'240']])assert.equal(controls(prefs).policy.value,value);
+ const legacy=controls({vault_timeout:15,vault_screen_lock:true});assert.equal(legacy.policy.value,'combined');assert.equal(legacy.policy.options.find(x=>x.value==='combined').textContent,'After 15 Minutes or On Screen Lock');assert.equal(legacy.calls.length,0);
+ await legacy.policy.onchange();assert.equal(legacy.calls.length,0);legacy.policy.value='restart';await legacy.policy.onchange();assert.equal(legacy.policy.options.some(x=>x.value==='combined'),false);
+ const failed=controls({vault_timeout:15,vault_screen_lock:true},true);failed.policy.value='restart';await failed.policy.onchange();assert.equal(failed.policy.value,'combined');assert.equal(failed.policy.disabled,false);
+ failed.policy.value='invalid';await failed.policy.onchange();assert.equal(failed.calls.length,1);assert.equal(failed.policy.value,'combined');
+ assert.match(rust,/fn vault_timeout\(\) -> u64 \{\s*0\s*\}/);assert.match(rust,/vault_timeout: vault_timeout\(\)/);assert.match(rust,/vault_screen_lock: false/);
+ assert.match(rust,/#\[serde\(default\)\]\s*vault_screen_lock: bool/);
 });
-
-test('one-minute timeout is removed from normal use but retained for isolated native tests',()=>{
- assert.doesNotMatch(settings,/\[1,'(?:After )?1 Minute'\]/);
- assert.match(settings,/\[\[5,'5 Minutes'\],\[15,'15 Minutes'\],\[30,'30 Minutes'\],\[60,'1 Hour'\],\[240,'4 Hours'\]\]/);
- assert.match(rust,/n == 0 \|\| VAULT_INTERVALS\.contains\(&n\) \|\| \(smoke && n == 1\)/);
- assert.match(rust,/should_lock_vault\(false, true, true, 1, 60\.0, 60\.0\)/);
+test('one minute is a normal persisted interval, and old screen protection is preserved',()=>{
+ assert.match(rust,/VAULT_INTERVALS: \[u64; 6\] = \[1, 5, 15, 30, 60, 240\]/);
+ assert.match(rust,/n == 0 \|\| VAULT_INTERVALS\.contains\(&n\)/);
+ assert.doesNotMatch(rust,/smoke && n == 1/);
  const storage=fs.readFileSync('src-tauri/src/storage.rs','utf8');
- assert.match(storage,/if data\.prefs\.vault_timeout == 1 \{\s*data\.prefs\.vault_timeout = 5;/);
+ assert.doesNotMatch(storage,/data\.prefs\.vault_timeout = 5/);
  assert.match(storage,/data\.prefs\.vault_last_timeout = data\.prefs\.vault_timeout/);
+ assert.match(storage,/if legacy_screen_default \{\s*data\.prefs\.vault_screen_lock = true;/);
  assert.match(rust,/prefs\.vault_last_timeout = prefs\.vault_timeout/);
 });
 test('only the appearance setting survives locked startup, and system mode follows macOS',()=>{

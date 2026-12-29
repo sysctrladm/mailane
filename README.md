@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/sysctrladm/mailane/releases/latest"><img alt="Version 1.0.32" src="https://img.shields.io/badge/version-1.0.32-24292f?style=flat-square"></a>
+  <a href="https://github.com/sysctrladm/mailane/releases/latest"><img alt="Version 1.0.34" src="https://img.shields.io/badge/version-1.0.34-24292f?style=flat-square"></a>
   <img alt="macOS 15+" src="https://img.shields.io/badge/macOS-15%2B-24292f?style=flat-square">
   <img alt="Apple Silicon and Intel" src="https://img.shields.io/badge/architecture-Universal-24292f?style=flat-square">
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-2e7d65?style=flat-square">
@@ -65,7 +65,7 @@ No additional software or development tools are required. If no DMG is listed ye
 - Cached messages, account metadata, local drafts and recovery records are encrypted at rest using SQLCipher. The database key and account credentials are protected by the master-password-encrypted Local Vault (Argon2id and XChaCha20-Poly1305).
 - Optional Touch ID uses a device-bound Secure Enclave key where supported. The master password remains the fallback; there is no separate Keychain credential-storage mode.
 - Lock immediately using the padlock above Settings or the default **⌘ ⇧ L** shortcut. The default Todo shortcut is **⌘ ⇧ T**; both can be customized.
-- Automatic locking is configurable in **Settings → Credential Vault**. The **Automatic Lock** switch defaults to off on new profiles; the **Lock After** menu remembers the selected interval, initially five minutes, and is disabled while the switch is off. Existing enabled timeouts are preserved (the retired one-minute interval migrates to five minutes). Interaction in other apps and background mail sync do not reset it. Screen-lock and sleep protection is a separate setting, enabled by default.
+- Automatic locking is configurable in **Settings → Credential Vault**. The **Automatic Lock** dropdown defaults to **On App Restart** on new profiles; inactivity and screen locking are off in that mode. Choose an inactivity interval (1 minute to 4 hours) or **On Screen Lock** (also sleep and session switching). Existing saved policies are preserved. Interaction in other apps and background mail sync do not reset inactivity. Manual locking remains available in all modes.
 - IMAP and SMTP use TLS. Remote images are blocked by default and require explicit permission. Loading them can reveal your IP address and that you opened an email.
 - Diagnostics are local and can be exported manually. No telemetry or automatic log uploads.
 

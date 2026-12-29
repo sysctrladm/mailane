@@ -88,7 +88,7 @@ struct Prefs {
     vault_timeout: u64,
     #[serde(default = "default_vault_interval")]
     vault_last_timeout: u64,
-    #[serde(default = "sidebar_default")]
+    #[serde(default)]
     vault_screen_lock: bool,
     #[serde(default)]
     debug_logging: bool,
@@ -189,7 +189,7 @@ fn vault_timeout() -> u64 {
 fn default_vault_interval() -> u64 {
     5
 }
-const VAULT_INTERVALS: [u64; 5] = [5, 15, 30, 60, 240];
+const VAULT_INTERVALS: [u64; 6] = [1, 5, 15, 30, 60, 240];
 
 fn default_log_level() -> String {
     "debug".into()
@@ -227,7 +227,7 @@ impl Default for Prefs {
             group_conversations: true,
             vault_timeout: vault_timeout(),
             vault_last_timeout: default_vault_interval(),
-            vault_screen_lock: true,
+            vault_screen_lock: false,
             debug_logging: false,
             log_level: default_log_level(),
             log_days: default_log_days(),
@@ -1007,8 +1007,7 @@ impl Store {
                 prefs.auto_mark_read = b;
             }
             if let Some(n) = v["vault_timeout"].as_u64() {
-                // Keep the short interval only for isolated native smoke tests.
-                if n == 0 || VAULT_INTERVALS.contains(&n) || (smoke && n == 1) {
+                if n == 0 || VAULT_INTERVALS.contains(&n) {
                     // The active timeout is authoritative; zero disables only the idle timer.
                     if VAULT_INTERVALS.contains(&n) {
                         prefs.vault_last_timeout = n;
@@ -1016,8 +1015,6 @@ impl Store {
                         prefs.vault_last_timeout = prefs.vault_timeout;
                     }
                     prefs.vault_timeout = n;
-                } else if n == 1 {
-                    return Err("The minimum automatic lock interval is five minutes".into());
                 }
             }
             if let Some(b) = v["vault_screen_lock"].as_bool() {
@@ -2380,22 +2377,30 @@ mod tests {
         let prefs = Prefs::default();
         assert_eq!(prefs.vault_timeout, 0);
         assert_eq!(prefs.vault_last_timeout, 5);
-        assert!(prefs.vault_screen_lock);
+        assert!(!prefs.vault_screen_lock);
         let mut saved = serde_json::to_value(&prefs).unwrap();
         saved.as_object_mut().unwrap().remove("vault_timeout");
         saved.as_object_mut().unwrap().remove("vault_last_timeout");
+        saved.as_object_mut().unwrap().remove("vault_screen_lock");
         let missing: Prefs = serde_json::from_value(saved.clone()).unwrap();
         assert_eq!(missing.vault_timeout, 0);
         assert_eq!(missing.vault_last_timeout, 5);
+        assert!(!missing.vault_screen_lock);
         saved["vault_timeout"] = json!(15);
+        saved["vault_screen_lock"] = json!(true);
         let explicit: Prefs = serde_json::from_value(saved).unwrap();
         assert_eq!(explicit.vault_timeout, 15);
+        assert!(explicit.vault_screen_lock);
     }
     #[test]
     fn vault_lock_policy_handles_idle_wake_disabled_and_pending_auth() {
         assert!(!should_lock_vault(false, true, true, 1, 59.0, 60.0));
         assert!(!should_lock_vault(false, true, true, 1, 60.0, 59.0));
         assert!(should_lock_vault(false, true, true, 1, 60.0, 60.0));
+        assert!(should_lock_vault(false, false, true, 1, 60.0, 60.0));
+        assert!(!should_lock_vault(false, false, true, 0, 86400.0, 86400.0));
+        assert!(!should_lock_vault(true, false, true, 0, 86400.0, 86400.0));
+        assert!(should_lock_vault(true, true, true, 0, 0.0, 0.0));
         assert!(!should_lock_vault(false, true, true, 1, 60.0, -1.0));
         assert!(!should_lock_vault(false, true, true, 1, 60.0, f64::NAN));
         assert!(!should_lock_vault(
@@ -2588,10 +2593,34 @@ mod tests {
             assert_eq!(store.data.prefs.vault_last_timeout, 15);
             let prefs = json!({"vault_timeout":5});
             assert!(store.request("prefs", prefs, false).is_ok());
-            assert!(store
-                .request("prefs", json!({"vault_timeout":1}), false)
-                .is_err());
-            assert_eq!(store.data.prefs.vault_timeout, 5);
+            store
+                .request(
+                    "prefs",
+                    json!({"vault_timeout":1,"vault_screen_lock":false}),
+                    false,
+                )
+                .unwrap();
+            assert_eq!(store.data.prefs.vault_timeout, 1);
+            assert_eq!(store.data.prefs.vault_last_timeout, 1);
+            assert!(!store.data.prefs.vault_screen_lock);
+            store
+                .request(
+                    "prefs",
+                    json!({"vault_timeout":0,"vault_screen_lock":true}),
+                    false,
+                )
+                .unwrap();
+            assert_eq!(store.data.prefs.vault_timeout, 0);
+            assert!(store.data.prefs.vault_screen_lock);
+            store
+                .request(
+                    "prefs",
+                    json!({"vault_timeout":0,"vault_screen_lock":false}),
+                    false,
+                )
+                .unwrap();
+            assert_eq!(store.data.prefs.vault_timeout, 0);
+            assert!(!store.data.prefs.vault_screen_lock);
             store
                 .request(
                     "prefs",
@@ -2655,6 +2684,8 @@ mod tests {
         {
             let mut store = Store::locked(dir.clone()).unwrap();
             assert!(!store.confirm_quit);
+            assert!(store.db.is_none());
+            assert!(!store.vault.unlocked());
             store.unlock_storage(pw, false).unwrap();
             assert_eq!(store.data.cache[&cache_id]["rows"][0]["subject"], marker);
             let db = store.db.as_ref().unwrap();
@@ -2679,8 +2710,9 @@ mod tests {
             assert_eq!(store.data.prefs.notification_tone, "marimba");
             assert!(!store.data.prefs.compact);
             assert!(!store.data.prefs.group_conversations);
-            assert_eq!(store.data.prefs.vault_timeout, 5);
-            assert_eq!(store.data.prefs.vault_last_timeout, 5);
+            assert_eq!(store.data.prefs.vault_timeout, 0);
+            assert_eq!(store.data.prefs.vault_last_timeout, 1);
+            assert!(!store.data.prefs.vault_screen_lock);
             assert_eq!(store.vault.get("a").unwrap().as_str(), "mail-secret");
             store
                 .request(

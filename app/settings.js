@@ -49,7 +49,7 @@ function appearanceFontSelect(label,key,values,defaultValue){
 }
 function aboutSettings(c){
  const header=node('div','about-header'),logo=node('img','about-logo');logo.src='logo.svg';logo.alt='';logo.width=64;logo.height=64;
- header.append(logo,node('h3','','Mailane'),node('p','about-version','Version 1.0.32'),node('p','notice','A lightweight email client for macOS.'));
+ header.append(logo,node('h3','','Mailane'),node('p','about-version','Version 1.0.34'),node('p','notice','A lightweight email client for macOS.'));
  const details=node('dl','about-details');const detail=(label,value)=>{const row=node('div','about-detail'),dd=node('dd');dd.append(value);row.append(node('dt','',label),dd);details.append(row);};
  detail('Developer',node('span','','Mohammad Naeim'));
  const website=node('a','about-website','rootprompt.ir');website.href='https://rootprompt.ir/';website.addEventListener('click',async e=>{e.preventDefault();try{if(!api?.openLink)throw Error('Opening websites requires the packaged app.');await api.openLink('https://rootprompt.ir/');}catch(e){toast(e.message||String(e));}});
@@ -88,17 +88,20 @@ function vaultPrompt(title,op,fields,description,extra={}){
  finally{for(const k of Object.keys(data))data[k]='';pending=false;if(!finished){d.removeAttribute('aria-busy');for(const n of [...Object.values(inputs),submit,cancel].filter(Boolean))n.disabled=false;(Object.values(inputs)[0]||submit).focus({preventScroll:true});}}}
  try{d.showModal();(Object.values(inputs)[0]||submit).focus({preventScroll:true});}catch(e){finish(false);toast(e.message||'Unable to open vault dialog.');}
 }
-// An effective timeout of zero disables inactivity locking; the saved interval is separate.
+// A zero timeout and disabled screen locking leave only manual locking and app restart.
 function vaultIdleControls(c){
- const allowed=[5,15,30,60,240],enabled=node('input'),timeout=node('select');
- enabled.type='checkbox';enabled.setAttribute('role','switch');enabled.setAttribute('aria-label','Automatic Lock');
- timeout.setAttribute('aria-label','Lock After');
- for(const [value,label] of [[5,'5 Minutes'],[15,'15 Minutes'],[30,'30 Minutes'],[60,'1 Hour'],[240,'4 Hours']])timeout.append(new Option(label,value));
- const refresh=()=>{const active=prefs.vault_timeout===1?5:prefs.vault_timeout;enabled.checked=allowed.includes(active);timeout.value=String(enabled.checked?active:allowed.includes(prefs.vault_last_timeout)?prefs.vault_last_timeout:5);timeout.disabled=!enabled.checked;};
+ const choices=[[1,'After 1 Minute'],[5,'After 5 Minutes'],[15,'After 15 Minutes'],[30,'After 30 Minutes'],[60,'After 1 Hour'],[240,'After 4 Hours']];
+ const policy=node('select');policy.setAttribute('aria-label','Automatic Lock');
+ const refresh=()=>{
+  const idle=choices.find(([value])=>value===prefs.vault_timeout),screen=prefs.vault_screen_lock===true;
+  policy.replaceChildren(...choices.map(([value,label])=>new Option(label,value)));
+  if(idle&&screen)policy.append(new Option(idle[1]+' or On Screen Lock','combined'));
+  policy.append(new Option('On Screen Lock','screen'),new Option('On App Restart','restart'));
+  policy.value=idle?(screen?'combined':String(idle[0])):screen?'screen':'restart';
+ };
  let saving=false;
- const save=async(active)=>{if(saving)return;saving=true;const interval=Number(timeout.value);enabled.disabled=true;timeout.disabled=true;try{await setPref({vault_timeout:active?interval:0,vault_last_timeout:interval});}finally{saving=false;enabled.disabled=false;refresh();}};
- enabled.onchange=()=>save(enabled.checked);timeout.onchange=()=>save(true);refresh();
- c.append(setting('Automatic Lock','Based on inactivity in Mailane, even while using other apps.',enabled),setting('Lock After','Choose how long Mailane can remain inactive.',timeout));
+ policy.onchange=async()=>{if(saving)return;const value=policy.value,interval=choices.find(([n])=>String(n)===value);if(!interval&&value!=='screen'&&value!=='restart'){refresh();return;}saving=true;policy.disabled=true;try{await setPref({vault_timeout:interval?interval[0]:0,vault_screen_lock:value==='screen'});}finally{saving=false;policy.disabled=false;refresh();}};
+ refresh();c.append(setting('Automatic Lock','Based on inactivity in Mailane, even while using other apps.',policy));
 }
 function vaultSettings(c){
  c.append(node('h3','','Credential Vault'));c.classList.add('vault-settings');
@@ -110,7 +113,6 @@ function vaultSettings(c){
  const statusRow=setting('Vault Status','Encrypted credentials and mailbox key are stored in the Local Vault.',actions);
  const state=node('span','vault-status-text',vaultState.unlocked?'Unlocked':'Locked');state.setAttribute('role','status');statusRow.firstElementChild.querySelector('h3').append(state);c.append(statusRow,error);
  vaultIdleControls(c);
- const screen=node('input');screen.type='checkbox';screen.checked=prefs.vault_screen_lock!==false;screen.onchange=()=>setPref({vault_screen_lock:screen.checked});screen.setAttribute('aria-label','Lock When Mac Is Locked');c.append(setting('Lock When Mac Is Locked','Also lock on sleep or session switching.',screen));
  const touch=node('input');touch.type='checkbox';touch.checked=!!vaultState.touchEnabled;touch.disabled=!vaultState.touchAvailable&&!vaultState.touchEnabled;touch.setAttribute('aria-label','Unlock with Touch ID');
  touch.onchange=()=>{touch.checked=!!vaultState.touchEnabled;const enabled=touch.checked;vaultPrompt(enabled?'Disable Touch ID':'Enable Touch ID',enabled?'disableTouch':'enableTouch',[['password','Master Password','password']],enabled?'Enter your master password to remove biometric unlocking.':'Enter your master password, then authenticate with Touch ID. Your credentials remain in the Local Vault.');};
  c.append(setting('Unlock with Touch ID',vaultState.touchEnabled?'Enabled. Changing your master password disables Touch ID.':vaultState.touchAvailable?'Optional. Use your fingerprint to unlock Mailane.':'Unavailable on this Mac or app build.',touch));
