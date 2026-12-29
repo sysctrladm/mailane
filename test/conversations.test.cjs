@@ -40,3 +40,41 @@ test('repeated reply subjects are hidden only when an actual visible parent and 
  const root=msg(1,{messageId:'<root@x>',subject:'Status'}),reply=msg(2,{messageId:'<reply@x>',inReplyTo:'<root@x>',subject:'RE: Status',preview:'Update'}),changed=msg(3,{inReplyTo:'<root@x>',subject:'Other',preview:'Update'}),blank=msg(4,{inReplyTo:'<root@x>',subject:'RE: Status',preview:' '});const all=[root,reply,changed,blank];
  assert.deepEqual(conversationRows(all,true,new Set(),true).map(x=>x.repeatSubject),[false,true,false,false]);assert.equal(conversationRows(all,true,new Set(),true,[reply])[0].repeatSubject,false);assert.equal(conversationRows(all,true,new Set())[0].repeatSubject,false);
 });
+
+test('separate forwards sharing an original keep their own replies, roots and expand controls',()=>{
+ const original=msg(1,{messageId:'<original@x>',subject:'رکورد ptr'});
+ const a=msg(2,{messageId:'<forward-a@x>',references:'<original@x>',inReplyTo:'<original@x>',subject:'FW: رکورد ptr'});
+ const b=msg(3,{messageId:'<forward-b@x>',references:'<original@x>',inReplyTo:'<original@x>',subject:'Fwd: رکورد ptr'});
+ const ar=msg(4,{messageId:'<reply-a@x>',references:'<original@x> <forward-a@x>',inReplyTo:'<forward-a@x>',subject:'RE: FW: رکورد ptr'});
+ const br=msg(5,{messageId:'<reply-b@x>',references:'<original@x> <forward-b@x>',inReplyTo:'<forward-b@x>',subject:'RE: رکورد ptr'});
+ const list=[br,ar,b,a],keyA=threadKey([a,ar]),keyB=threadKey([b,br]);
+ assert.notEqual(keyA,keyB);assert.equal(keyA,JSON.stringify(['a','<forward-a@x>']));assert.equal(keyB,JSON.stringify(['a','<forward-b@x>']));
+ assert.deepEqual(groupMessages(list).map(g=>g.map(m=>m.uid)),[[5,3],[4,2]]);
+ assert.equal(groupMessages([...list,original]).length,3);
+ assert.deepEqual(relatedMessages(ar,[...list,original]).map(m=>m.uid),[4,2]);
+ assert.deepEqual(conversationRows(list,true,new Set([keyA])).map(x=>[x.m.uid,x.depth,x.count,x.closed]),[[3,0,2,true],[2,0,2,false],[4,1,2,false]]);
+ assert.deepEqual(conversationRows(list.slice().reverse(),true,new Set()).map(x=>x.key).sort(),[keyA,keyB].sort());
+});
+test('explicit reply parent wins over stale References; absent intermediate parents retain valid chains',()=>{
+ const a=msg(1,{messageId:'<a@x>'}),b=msg(2,{messageId:'<b@x>'});
+ const reply=msg(3,{messageId:'<reply@x>',references:'<a@x>',inReplyTo:'<b@x>'});
+ const nested=msg(4,{messageId:'<nested@x>',references:'<b@x> <reply@x> <missing@x>',inReplyTo:'<missing@x>'});
+ const another=msg(5,{messageId:'<another@x>',references:'<a@x>'});
+ assert.deepEqual(groupMessages([a,b,reply,nested,another]).map(g=>g.map(m=>m.uid)),[[1,5],[2,3,4]]);
+ assert.deepEqual(groupMessages([a,nested,reply,b,another]).map(g=>g.map(m=>m.uid)),[[1,5],[4,3,2]]);
+});
+test('conflicting inferred parent claims do not merge independent stored roots',()=>{
+ const a=msg(1,{messageId:'<a@x>'}),b=msg(2,{messageId:'<b@x>'});
+ const c=msg(3,{messageId:'<c@x>',references:'<a@x> <missing@x>'}),d=msg(4,{messageId:'<d@x>',references:'<b@x> <missing@x>'});
+ assert.deepEqual(groupMessages([a,b,c,d]).map(g=>g.map(m=>m.uid)),[[1],[2],[3,4]]);
+});
+test('collapsed rows reflect any loaded unread message while expanded and normal rows retain individual flags',()=>{
+ const a=msg(1,{messageId:'<a@x>',unread:false}),b=msg(2,{inReplyTo:'<a@x>',unread:true}),c=msg(3,{inReplyTo:'<a@x>',unread:false});
+ const list=[c,b,a],key=threadKey(list),collapsed=()=>conversationRows(list,true,new Set());
+ assert.deepEqual(collapsed().map(x=>[x.m.uid,x.unread]),[[1,true]]);
+ assert.equal(a.unread,false);
+ assert.deepEqual(conversationRows(list,true,new Set([key])).map(x=>[x.m.uid,x.unread]),[[1,false],[2,true],[3,false]]);
+ assert.deepEqual(conversationRows(list,false,new Set()).map(x=>[x.m.uid,x.unread]),[[3,false],[2,true],[1,false]]);
+ assert.equal(conversationRows(list,true,new Set(),false,[a])[0].unread,true);
+ b.unread=false;assert.equal(collapsed()[0].unread,false);c.unread=true;assert.equal(collapsed()[0].unread,true);
+});

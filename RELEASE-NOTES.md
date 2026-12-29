@@ -1,8 +1,13 @@
-# Mailane v1.0.36
+# Mailane v1.0.38
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new in v1.0.36
+## What’s new in v1.0.38
+
+- Keep independently forwarded messages in separate conversations and prioritise direct reply headers instead of merging all shared references.
+- Show the existing unread styling on a collapsed conversation whenever any of its loaded messages is unread. Expanded rows continue to reflect individual message flags.
+
+## Preserved v1.0.36 improvements
 
 - Move the automatic update notification to 10 px from the right and bottom inner panel edges, keeping its size and layout unchanged.
 

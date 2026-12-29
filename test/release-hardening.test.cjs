@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const {pruneMessageKeys}=require('../app/mail-list.js');
-const {threadKey,headerIds}=require('../app/conversations.js');
+const {threadKey,groupMessages}=require('../app/conversations.js');
 const read=p=>fs.readFileSync(p,'utf8');
 test('bulk selection pruning preserves order and membership across large synthetic pages',()=>{
  const rows=Array.from({length:100000},(_,i)=>({key:String(i)}));
@@ -9,11 +9,10 @@ test('bulk selection pruning preserves order and membership across large synthet
  assert.deepEqual([...pruneMessageKeys(keys,rows,x=>x.key)],['99999','0','50000']);
  assert.equal(pruneMessageKeys(new Set(rows.map(x=>x.key)),rows,x=>x.key).size,rows.length);
 });
-test('linear thread root selection retains the previous ordering and identity semantics',()=>{
- const key=m=>JSON.stringify([m.accountId,m.folder,m.uidValidity,m.uid]);
- const old=group=>{const ordered=[...group].sort((a,b)=>(Date.parse(a.date)||0)-(Date.parse(b.date)||0)||key(a).localeCompare(key(b)));const roots=ordered.map(m=>headerIds(m.references)[0]||headerIds(m.inReplyTo)[0]||headerIds(m.messageId)[0]).filter(Boolean);return roots.length?JSON.stringify([ordered[0].accountId,roots[0]]):key(ordered[0]);};
- const group=Array.from({length:101},(_,i)=>({accountId:'a',folder:i%2?'INBOX':'Sent',uidValidity:'1',uid:i,date:i%3?'2026-01-01':'invalid',messageId:i%7?`<${i}@example.org>`:'',references:i%13?'':'<root@example.org>'}));
- for(const sample of [group,group.slice().reverse(),group.filter(x=>!x.messageId&&!x.references),group.slice(0,1)]) assert.equal(threadKey(sample),old(sample));
+test('directed thread root selection is stable across large chains and row order',()=>{
+ const root='<root@example.org>',group=Array.from({length:10001},(_,i)=>({accountId:'a',folder:i%2?'INBOX':'Sent',uidValidity:'1',uid:i,date:i%3?'2026-01-01':'invalid',messageId:i?'<'+i+'@example.org>':root,inReplyTo:i===1?root:i?'<'+(i-1)+'@example.org>':''}));
+ const key=JSON.stringify(['a',root]);assert.equal(threadKey(group),key);assert.equal(threadKey(group.slice().reverse()),key);assert.equal(groupMessages(group).length,1);
+ const lone={accountId:'a',folder:'INBOX',uidValidity:'1',uid:10002};assert.equal(threadKey([lone]),JSON.stringify(['a','INBOX','1',10002]));
 });
 test('one arrow-free spinner serves Send and sync; refresh action is not animated',()=>{
  const ui=read('app/ui.js'),css=read('app/style.css'),compose=read('app/composer.js'),settings=read('app/settings.js');

@@ -7,32 +7,51 @@ function headerIds(value){
  return [...new Set((text.match(/<[^<>\s\x00-\x1f\x7f]{1,998}>/g)||[]).filter(s=>s.includes('@')))].slice(0,256);
 }
 function conversationIds(m){return [...new Set([...headerIds(m.messageId).slice(0,1),...headerIds(m.references),...headerIds(m.inReplyTo)])];}
-function groupMessages(messages){
- const groups=new Map(),rows=[...new Map(messages.map(m=>[conversationKey(m),m])).values()],parent=rows.map((_,i)=>i),byId=new Map();
- function root(i){while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i];}return i;}
- rows.forEach((m,i)=>{if(m.draftId||!m.accountId)return;for(const mid of conversationIds(m)){const key=JSON.stringify([m.accountId,mid]);if(byId.has(key)){const a=root(i),b=root(byId.get(key));if(a!==b)parent[Math.max(a,b)]=Math.min(a,b);}else byId.set(key,i);}});
- rows.forEach((m,i)=>{const k=root(i);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(m);});
- return [...groups.values()];
+// A newly forwarded message starts a separate branch, even if a client
+// retains the original message's reply headers. RE: FW: remains a reply.
+function forwardRoot(m){return /^\s*(?:fw|fwd)\s*:/i.test(String(m.subject||''));}
+function conversationComponents(messages){
+ const rows=[...new Map(messages.map(m=>[conversationKey(m),m])).values()],actual=new Map(),inferred=new Map(),nodes=[];
+ // Resolve the directed reply chain, not an undirected union of every reference.
+ // A stored message's own headers take precedence over inferred missing ancestors.
+ // Conflicting parent claims are left unlinked instead of guessing.
+ const record=(map,key,parent)=>{if(!map.has(key))map.set(key,parent);else if(map.get(key)!==parent)map.set(key,null);};
+ for(const m of rows){
+  const mid=headerIds(m.messageId)[0],eligible=!m.draftId&&!!m.accountId,ref=id=>JSON.stringify([m.accountId,id]);
+  const key=eligible&&mid?ref(mid):conversationKey(m);nodes.push(key);
+  if(!eligible)continue;
+  if(forwardRoot(m)){record(actual,key,null);continue;}
+  const refs=headerIds(m.references).filter(id=>id!==mid),direct=headerIds(m.inReplyTo).filter(id=>id!==mid).at(-1);
+  const parent=direct||refs.at(-1);record(actual,key,parent?ref(parent):null);
+  // Reconstruct only the ordered portion of References leading to the direct
+  // parent. A conflicting In-Reply-To must not join the stale reference chain.
+  const chain=direct?refs.slice(0,refs.indexOf(direct)+1):refs;
+  for(let i=1;i<chain.length;i++)record(inferred,ref(chain[i]),ref(chain[i-1]));
+ }
+ for(const [key,parent] of inferred)if(!actual.has(key))actual.set(key,parent);
+ const resolved=new Map();
+ function root(key){
+  const path=[],seen=new Set();let current=key;
+  while(!resolved.has(current)&&!seen.has(current)&&actual.get(current)){seen.add(current);path.push(current);current=actual.get(current);}
+  // Malformed cycles keep all their messages under a deterministic key.
+  const result=resolved.get(current)||(seen.has(current)?path.slice(path.indexOf(current)).reduce((a,b)=>a<b?a:b):current);
+  resolved.set(current,result);for(const k of path)resolved.set(k,result);return result;
+ }
+ const groups=new Map();
+ rows.forEach((m,i)=>{const key=root(nodes[i]);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(m);});
+ return [...groups].map(([key,group])=>({key,group}));
 }
+function groupMessages(messages){return conversationComponents(messages).map(({group})=>group);}
 function relatedMessages(anchor,messages){
  const candidates=new Map(messages.filter(m=>m.accountId===anchor.accountId&&!m.draftId).map(m=>[conversationKey(m),m]));candidates.set(conversationKey(anchor),anchor);
  return (groupMessages([...candidates.values()]).find(g=>g.some(m=>conversationKey(m)===conversationKey(anchor)))||[anchor]).sort((a,b)=>(Date.parse(b.date)||0)-(Date.parse(a.date)||0)||conversationKey(a).localeCompare(conversationKey(b)));
 }
-function threadKey(group){
- // The root reference is stable when a new reply becomes the representative.
- let oldest=null,oldestRoot=null,oldestDate=0,rootDate=0,oldestKey='',rootKey='',rootId='';
- for(const m of group){const date=Date.parse(m.date)||0,key=conversationKey(m);
-  if(!oldest||date<oldestDate||(date===oldestDate&&key.localeCompare(oldestKey)<0)){oldest=m;oldestDate=date;oldestKey=key;}
-  const mid=headerIds(m.references)[0]||headerIds(m.inReplyTo)[0]||headerIds(m.messageId)[0];
-  if(mid&&(!oldestRoot||date<rootDate||(date===rootDate&&key.localeCompare(rootKey)<0))){oldestRoot=m;rootDate=date;rootKey=key;rootId=mid;}
- }
- return oldestRoot?JSON.stringify([oldest.accountId,rootId]):oldestKey;
-}
+function threadKey(group){return conversationComponents(group)[0]?.key;}
 // Build a forest from actual reply headers; ambiguous copies and cycles are not guessed.
 function conversationHierarchy(group){
  const byId=new Map(),parent=new Map(),keys=new Map(group.map(m=>[conversationKey(m),m]));
  for(const m of group){const mid=headerIds(m.messageId)[0];if(!mid)continue;const k=JSON.stringify([m.accountId,mid]);if(!byId.has(k))byId.set(k,{count:0,only:null,folders:new Map()});const entry=byId.get(k);entry.count++;entry.only=m;entry.folders.set(m.folder,entry.folders.has(m.folder)?null:m);}
- for(const m of group){const key=conversationKey(m),own=headerIds(m.messageId)[0],refs=[...headerIds(m.inReplyTo).reverse(),...headerIds(m.references).reverse()];
+ for(const m of group){if(forwardRoot(m))continue;const key=conversationKey(m),own=headerIds(m.messageId)[0],refs=[...headerIds(m.inReplyTo).reverse(),...headerIds(m.references).reverse()];
   for(const mid of refs){if(mid===own)continue;const candidates=byId.get(JSON.stringify([m.accountId,mid])),target=candidates?.folders.get(m.folder)||(candidates?.count===1?candidates.only:null);if(target){parent.set(key,conversationKey(target));break;}}
  }
  // Break one edge per cycle, in deterministic input order, with linear traversal.
@@ -49,20 +68,20 @@ function conversationGuides(rows){
 }
 function sameReplySubject(a,b){const normalize=value=>String(value||'').replace(/^(?:\s*re\s*:\s*)+/i,'').trim().toLowerCase();return !!normalize(a)&&normalize(a)===normalize(b);}
 function conversationRows(messages,enabled,expanded,forceExpanded=false,visible=messages){
- if(!enabled)return visible.map(m=>({m,count:1,first:true,key:conversationKey(m),depth:0}));
+ if(!enabled)return visible.map(m=>({m,count:1,first:true,key:conversationKey(m),depth:0,unread:!!m.unread}));
  const match=new Set(visible.map(conversationKey));
- return groupMessages(messages).flatMap(group=>{
+ return conversationComponents(messages).flatMap(({key,group})=>{
   const shown=group.filter(m=>match.has(conversationKey(m)));if(!shown.length)return [];
   const shownByKey=new Map(shown.map(m=>[conversationKey(m),m]));
-  const key=threadKey(group),closed=!forceExpanded&&!expanded.has(key),parents=conversationHierarchy(group),children=new Map(),roots=[];
+  const closed=!forceExpanded&&!expanded.has(key),parents=conversationHierarchy(group),children=new Map(),roots=[];
   // Filtered ancestors are not displayed, but nearest visible parents still link replies.
   const nearest=new Map();function visibleParent(k){const path=[];while(k&&!match.has(k)&&!nearest.has(k)){path.push(k);k=parents.get(k);}const found=k&&(match.has(k)?k:nearest.get(k));for(const x of path)nearest.set(x,found);return found;}
   for(const m of shown){const p=visibleParent(parents.get(conversationKey(m)));if(!p)roots.push(m);else{if(!children.has(p))children.set(p,[]);children.get(p).push(m);}}
   const compare=(a,b)=>(Date.parse(a.date)||0)-(Date.parse(b.date)||0)||conversationKey(a).localeCompare(conversationKey(b));
   roots.sort(compare);for(const list of children.values())list.sort(compare);
   const ordered=[],stack=roots.slice().reverse().map(m=>({m,depth:0}));while(stack.length){const entry=stack.pop();ordered.push(entry);const kids=children.get(conversationKey(entry.m))||[];for(let i=kids.length-1;i>=0;i--)stack.push({m:kids[i],depth:entry.depth+1});}
-  const display=closed?ordered.slice(0,1):ordered,decorations=conversationGuides(display);
-  return display.map((entry,i)=>{const p=visibleParent(parents.get(conversationKey(entry.m))),parentMessage=p&&shownByKey.get(p);return {...entry,...decorations[i],repeatSubject:!!(parentMessage&&sameReplySubject(parentMessage.subject,entry.m.subject)&&String(entry.m.preview||'').trim()),count:group.length,first:i===0,key,closed,visibleCount:shown.length};});
+  const display=closed?ordered.slice(0,1):ordered,decorations=conversationGuides(display),groupUnread=group.some(m=>m.unread);
+  return display.map((entry,i)=>{const p=visibleParent(parents.get(conversationKey(entry.m))),parentMessage=p&&shownByKey.get(p);return {...entry,...decorations[i],repeatSubject:!!(parentMessage&&sameReplySubject(parentMessage.subject,entry.m.subject)&&String(entry.m.preview||'').trim()),count:group.length,first:i===0,key,closed,visibleCount:shown.length,unread:closed?groupUnread:!!entry.m.unread};});
  });
 }
 // Fold only conventional quote blocks/explicit original-message separators, never
