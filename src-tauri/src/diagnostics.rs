@@ -587,6 +587,14 @@ mod tests {
         d.record("secret@example.com", Ok(()), 0);
         d.record_idle(60.0, 8, 61.0, 1, true);
         d.record_vault_policy(&p);
+        d.record_vault_policy(&Prefs {
+            vault_screen_lock: true,
+            ..p.clone()
+        });
+        d.record_vault_policy(&Prefs {
+            vault_timeout: 15,
+            ..p
+        });
         d.record_vault_operation("unlock", Err("password failed secret@example.com"), 12);
         d.record_vault_operation("secret@example.com", Ok(()), 0);
         d.record("vaultLockEvent", Ok(()), 0);
@@ -595,7 +603,9 @@ mod tests {
         assert!(log.contains("source=app_minimized idle_seconds=60.0"));
         assert!(log.contains("session_seconds=61.0 timeout_minutes=1 lock=true"));
         assert!(log.contains("remaining_seconds=0.0"));
+        assert!(log.contains("mode=application timeout_minutes=0 screen_lock=false"));
         assert!(log.contains("mode=application timeout_minutes=0 screen_lock=true"));
+        assert!(log.contains("mode=application timeout_minutes=15 screen_lock=false"));
         assert!(log.contains("operation=unlock"));
         assert!(log.contains("operation=unknown"));
         assert!(log.contains("vaultLockEvent ok"));
