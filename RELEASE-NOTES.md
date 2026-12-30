@@ -1,8 +1,13 @@
-# Mailane v1.0.40
+# Mailane v1.0.42
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new in v1.0.40
+## What’s new in v1.0.42
+
+- Use a theme-aware, tick-free option menu for every single-choice dropdown. The selected row is highlighted; existing values, labels, dimensions and change handlers are preserved.
+- Use white dropdown fields in light mode and retain the existing dark field colors.
+
+## Preserved v1.0.40 improvements
 
 - Apply background mailbox sync updates even after older messages have been loaded automatically. Merge fresh rows by account, folder and IMAP UID identity, preserve loaded history and selection, and keep the current scroll position (or show new messages at the top).
 - Refresh both individual and All Accounts mailboxes; defer cache updates during foreground paging and message actions, and discard stale scope or vault results.

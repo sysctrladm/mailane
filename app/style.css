@@ -720,3 +720,13 @@ html[data-theme=dark] .message-context-menu .trash-destructive{color:#f0a4a4}
 .update-notification-error{margin:0;font-size:12px;overflow-wrap:anywhere}
 .update-notification-error:empty{display:none}
 body:has(dialog[open],#undo-notices:not(:empty),#toast:not(:empty)) .update-notification,body.starting .update-notification{visibility:hidden;pointer-events:none}
+
+/* Single-choice fields keep their existing size and border; only the light
+   field fill and the native option popup are replaced. */
+html:not([data-theme=dark]) select:not([multiple]){background-color:#fff}
+.mail-select-menu{position:fixed;inset:auto;margin:0;z-index:1000;box-sizing:border-box;width:max-content;min-width:0;padding:4px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);box-shadow:0 6px 20px #0002;outline:none}
+.mail-select-option{display:block;box-sizing:border-box;min-height:24px;padding:3px 8px;border:1px solid transparent;line-height:16px;border-radius:5px;white-space:normal;overflow-wrap:anywhere;cursor:default}
+.mail-select-option[aria-selected=true]{background:var(--selected);color:var(--ink)}
+.mail-select-option.mail-select-active:not([aria-selected=true]){background:var(--hover)}
+.mail-select-menu:focus-visible .mail-select-active{border-color:var(--keyboard-ring)}
+.mail-select-option[aria-disabled=true]{opacity:.5}

@@ -70,6 +70,30 @@
   assert(getComputedStyle(document.querySelector('input[name="smtpSecure"]')).appearance==='none','TLS switch is not styled');
   assert(!document.querySelector('.account-storage-setting'),'Legacy storage selector remains');
   click('#modal .modal-foot [aria-label="Cancel"]');
+  stage='theme-aware dropdown menus';
+  settings('General');await wait(50);
+  const delayField=document.querySelector('select[aria-label="Send Delay"]'),originalDelay=delayField.value,originalSelectTheme=document.documentElement.dataset.theme;
+  const dropdownGeometry=()=>{const r=delayField.getBoundingClientRect();return [r.width,r.height];};
+  const baseGeometry=dropdownGeometry();
+  for(const scheme of ['light','dark']){
+   document.documentElement.dataset.theme=scheme;
+   if(scheme==='light')assert(getComputedStyle(delayField).backgroundColor==='rgb(255, 255, 255)','Light dropdown field is not white');
+   delayField.dispatchEvent(new PointerEvent('pointerdown',{button:0,bubbles:true,cancelable:true}));
+   const menu=document.querySelector('.mail-select-menu'),chosen=menu?.querySelector('[aria-selected=true]');
+   assert(menu&&chosen&&chosen.textContent===delayField.options[delayField.selectedIndex].label&&!menu.querySelector('svg,input'),'Tick-free selected option missing');
+   const highlight=node('div');highlight.style.backgroundColor='var(--selected)';document.body.append(highlight);
+   assert(getComputedStyle(chosen).backgroundColor===getComputedStyle(highlight).backgroundColor,'Selected option does not use theme highlight');highlight.remove();
+   const mr=menu.getBoundingClientRect();assert(mr.width>0&&mr.height>0&&mr.left>=0&&mr.right<=innerWidth+1&&mr.top>=0&&mr.bottom<=innerHeight+1,'Dropdown menu outside window');
+   menu.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+   assert(!document.querySelector('.mail-select-menu')&&delayField.value===originalDelay,'Escape changed the selected value');
+   assert(dropdownGeometry().every((n,i)=>Math.abs(n-baseGeometry[i])<1),'Dropdown field dimensions changed');
+  }
+  document.documentElement.dataset.theme=originalSelectTheme;
+  delayField.dispatchEvent(new PointerEvent('pointerdown',{button:0,bubbles:true,cancelable:true}));
+  const different=[...document.querySelectorAll('.mail-select-menu [role=option]')].find(el=>el.getAttribute('aria-selected')==='false');
+  assert(different,'No alternate delay option');different.click();await preferenceTail;
+  assert(delayField.value!==originalDelay&&String((await api.state()).prefs.send_delay)===delayField.value&&!document.querySelector('.mail-select-menu'),'Dropdown selection did not persist');
+  await setPref({send_delay:Number(originalDelay)});$('modal').close();
   stage='stable settings shell';
   settings('About');const initialSettingsRect=document.querySelector('#modal').getBoundingClientRect();
   for(const [name] of settingsNavigation){settings(name);const r=document.querySelector('#modal').getBoundingClientRect();assert(Math.abs(r.width-initialSettingsRect.width)<1&&Math.abs(r.height-initialSettingsRect.height)<1,'Settings size changed between tabs: '+name);}
