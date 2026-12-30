@@ -79,17 +79,6 @@ async function loadAllAccounts(force=false,interactive=false){
   await refreshSummaries();
  }finally{if(unifiedCurrent(token,v)){busy=false;refreshVisible();updateAllFooter();}}
 }
-function scheduleAllCacheRefresh(){
- clearTimeout(allRefreshTimer);const token=loadId,v=view;
- allRefreshTimer=setTimeout(async()=>{
-  if(!unifiedCurrent(token,v)||serverPage)return;
-  if(busy||bulkBusy||pendingActions.size){scheduleAllCacheRefresh();return;}
-  await forAccounts(accounts,async a=>{try{
-   const part=await getAllPart(a.id,v,token);if(unifiedCurrent(token,v)&&part&&!serverPage){allCaches.set(a.id,part);allReadErrors.delete(a.id);}
-  }catch(e){if(unifiedCurrent(token,v))allReadErrors.set(a.id,e.message);}});
-  if(unifiedCurrent(token,v)&&!serverPage&&!bulkBusy&&!pendingActions.size)paintAllCaches();
- },180);
-}
 function updateAllUnread(a,f,c){
  const part=allCaches.get(a);
  if(c&&part?.folder===f){allCaches.set(a,{...c,folder:f});folderStats.unread=aggregateCaches().unread;}

@@ -54,7 +54,7 @@ let summaries={},folderStats={},syncStates={},syncErrors={},accounts=[],prefs={c
 let serverPage=null,historyScrollBlocked=false,historyFillTimer=null,historyFillBudget=12,accountSwitchRevision=0,summaryRevision=0;
 let navigationHistory=null;
 let undoDeletes=[];
-let allFolders=new Map(),allCaches=new Map(),allRefreshTimer=null,allReadErrors=new Map();
+let allFolders=new Map(),allCaches=new Map(),allRefreshTimer=null,allReadErrors=new Map(),mailRefreshRevision=0;
 let conversation=null,conversationDismissedKey=null;const expandedThreads=new Set();
 const threadEnabled=()=>prefs.group_conversations===true&&view!=='drafts';
 const listThreadRows=()=>conversationRows(rows,threadEnabled(),expandedThreads,false,filtered());
@@ -103,7 +103,7 @@ function showSyncDetails(e){const anchor=e?.currentTarget||document.querySelecto
 function folderCountText(v,total,unread,items){const count=v==='starred'?items.filter(m=>m.star).length:total;const n=v==='starred'?items.filter(m=>m.star&&m.unread).length:unread;return Number(count).toLocaleString()+' '+(count===1?'Email':'Emails')+(v==='drafts'||n==null?'':' · '+Number(n).toLocaleString()+' Unread');}
 function updateFolderCount(){$('count').textContent=folderCountText(view,total,folderStats.unread,rows)+(view==='starred'&&(!serverPage||serverPage.next||serverPage.failedFolders)?' · Loaded':'');}
 function readerContentChanged(a,b){return ['from','address','subject','date','body','html','readError','unread','star','mimeVersion'].some(k=>a[k]!==b[k])||['to','cc','bcc','attachments'].some(k=>JSON.stringify(a[k])!==JSON.stringify(b[k]));}
-function refreshVisible(){const scroll=$('messages').scrollTop,hadBulk=!!document.querySelector('#list-actions.selecting');rail();updateAccountCounts();listActions();list();if(hadBulk||bulkKeys.size||conversation)reader();$('messages').scrollTop=scroll;updateFolderCount();updateSyncStatus();}
+function refreshVisible(refreshReader=true){const scroll=$('messages').scrollTop,hadBulk=!!document.querySelector('#list-actions.selecting');rail();updateAccountCounts();listActions();list();if(refreshReader&&(hadBulk||bulkKeys.size||conversation))reader();$('messages').scrollTop=scroll;updateFolderCount();updateSyncStatus();}
 
 // Cache only appearance here, never account or mailbox preferences.
 const gateThemeKey='mailane-gate-theme';
@@ -315,7 +315,75 @@ function renderMessageCard(m,showTitle=false){const b=node('div',showTitle?'read
 function render(){if(api&&!vaultState.unlocked)return;theme();applyAppearance();applyWidths();const connected=Boolean(current());document.body.classList.toggle('onboarding',!connected);document.body.classList.toggle('sidebar-collapsed',!prefs.sidebar);document.body.classList.toggle('reader-collapsed',!prefs.pane);rail();heading();const welcome=$('welcome');welcome.hidden=connected;welcome.replaceChildren();$('sidebar').hidden=!connected||!prefs.sidebar;$('workspace').hidden=!connected;if(!connected){$('reader').hidden=true;welcome.append(empty('mail','Welcome to Mailane','Connect your email to get started. Your inbox will appear here after your account is connected.',button('Connect Your Email','plus',()=>accountForm(),'primary')));locateMessageDivider();document.body.classList.remove('starting');return;}listActions();list();reader();locateMessageDivider();document.body.classList.remove('starting');if(allAccounts()){updateAllFooter();return;}$('foot').textContent=view==='drafts'?`${current()?.email||''} · Local drafts, not synced`:`${current()?.email||''} · Cached Messages`; }
 async function switchAccount(a){if(api&&!vaultState.unlocked)return;const revision=++accountSwitchRevision;clearTimeout(allRefreshTimer);allFolders.clear();allCaches.clear();allReadErrors.clear();conversation=null;expandedThreads.clear();serverPage=null;clearBulk();++readId;accountId=(a===ALL_ACCOUNTS&&accounts.length>1)||accounts.some(x=>x.id===a)?a:(accounts[0]?.id||null);selected=null;folder='INBOX';view='inbox';query='';unreadOnly=false;rows=[];total=0;folderStats={};busy=false;folders=isDemo()?demoFolders:[{path:'INBOX',name:'Inbox'}];++loadId;render();if(!accountId)return;if(prefs.last_account!==accountId&&!isDemo())void setPref({last_account:accountId});if(allAccounts()){await load();return;}const target=accountId,active=()=>vaultState.unlocked&&accountId===target&&revision===accountSwitchRevision;const loading=load();if(!isDemo()){try{const cached=await api.cachedFolders(target);if(active()&&cached?.length){folders=cached;rail();}}catch{}if(active())api.folders(target).then(fs=>{if(active()){folders=fs.some(f=>f.path.toUpperCase()==='INBOX')?fs:[{path:'INBOX',name:'Inbox'},...fs];rail();}}).catch(()=>{});}await loading;}
 async function load(force=false,interactive=false){if(!current())return;if(allAccounts())return loadAllAccounts(force,interactive);historyScrollBlocked=false;historyFillBudget=12;serverPage=null;const token=++loadId,a=accountId,f=folder;busy=true;if(force)$('messages').scrollTop=0;if(view==='drafts'){try{const drafts=await api.draftList(a);if(token!==loadId)return;rows=draftRows(drafts,a);total=rows.length;}catch(e){if(token===loadId)toast(e.message);}finally{if(token===loadId){busy=false;render();}}return;}if(view==='starred'&&!isDemo()){try{const cached=await api.starredCache(a);if(token!==loadId)return;rows=sortStarredRows(cached||[]);total=rows.length;folderStats={};render();}catch(e){if(token===loadId)toast(e.message);}finally{if(token===loadId)busy=false;}if(token===loadId&&view==='starred'&&(!query.trim()||force||interactive))await browseStarred(false,interactive);return;}if(isDemo()){rows=window.demoMessages.filter(m=>view==='starred'?m.star:m.folder===f);total=rows.length;folderStats={unread:rows.filter(m=>m.unread).length,newCount:0,newUids:[]};busy=false;render();return;}try{const cached=await api.cache(a,f);if(token!==loadId)return;updateCache(cached);busy=false;render();if(current()?.credentialStorage==='vault'&&!vaultState.unlocked){status('Vault Locked');if(interactive&&!$('modal').open)unlockMailVault();return;}if(!needsMailSync(cached,prefs,force))return;status('Syncing…');const fresh=await api.sync(a,f);await refreshSummaries();if(token!==loadId)return;updateCache(fresh);delete syncErrors[JSON.stringify([a,f])];status('Up to Date');refreshVisible();}catch(e){if(token===loadId){status(syncErrorState(e.message,navigator.onLine));if(e.message!=='Sync Already Running'){syncErrors[JSON.stringify([a,f])]=e.message;if(force)toast(e.message);}}}finally{if(token===loadId){busy=false;refreshVisible();}}}
-async function syncEvent(payload){if(syncDetails?.account===payload.accountId)refreshSyncDetailsRecovery();const k=JSON.stringify([payload.accountId,payload.folder]);syncStates[k]='Up to Date';delete syncErrors[k];await refreshSummaries();if(!vaultState.unlocked)return;if(allAccounts()){if(!serverPage&&view!=='drafts')scheduleAllCacheRefresh();else{rail();updateAccountCounts();updateSyncStatus();}return;}if(payload.accountId===accountId&&payload.folder===folder&&view!=='drafts'&&view!=='starred'&&!serverPage){const a=accountId,f=folder,token=loadId;try{const c=await api.cache(a,f);if(token===loadId){const previous=selected;updateCache(c);if(previous&&!conversation&&(!selected||readerContentChanged(previous,selected)))reader();delete syncErrors[JSON.stringify([a,f])];status('Up to Date');refreshVisible();}}catch{}}else{rail();updateAccountCounts();updateSyncStatus();}}
+// Coalesce background updates, including updates arriving while history is
+// loading. Read the persisted cache after the foreground operation completes.
+function scheduleMailboxCacheRefresh(){
+ clearTimeout(allRefreshTimer);
+ const revision=++mailRefreshRevision,a=accountId,f=folder,v=view,switchRevision=accountSwitchRevision;
+ const active=()=>vaultState.unlocked&&!lockingView&&revision===mailRefreshRevision&&a===accountId&&f===folder&&v===view&&switchRevision===accountSwitchRevision;
+ const defer=()=>busy||bulkBusy||pendingActions.size;
+ allRefreshTimer=setTimeout(async()=>{
+  if(!active())return;
+  if(defer()){scheduleMailboxCacheRefresh();return;}
+  const token=loadId;
+  const current=()=>active()&&token===loadId&&!defer();
+  try{
+   if(allAccounts()){
+    const parts=new Map(),errors=new Map();
+    await forAccounts(accounts,async account=>{try{
+     const part=await getAllPart(account.id,v,token);
+     if(part)parts.set(account.id,part);
+    }catch(e){errors.set(account.id,e.message);}});
+    if(!current()){if(active())scheduleMailboxCacheRefresh();return;}
+    for(const [id,part] of parts){allCaches.set(id,part);allReadErrors.delete(id);}
+    for(const [id,error] of errors)allReadErrors.set(id,error);
+    if(!parts.size){updateAllFooter();return;}
+    const cache=aggregateCaches();
+    // A changed UIDVALIDITY invalidates only the old server snapshot, not
+    // the authoritative recent caches. Never keep stale UID identities.
+    const reset=serverPage&&[...allCaches].some(([id,part])=>{
+     const validity=serverPage.accounts?.[id]?.validity||rows.find(m=>m.accountId===id&&m.folder===part.folder)?.uidValidity;
+     return validity&&part.uidValidity&&validity!==part.uidValidity;
+    });
+    applyBackgroundCache(cache,reset,true);updateAllFooter();
+   }else{
+    const cache=await api.cache(a,f);
+    if(!current()){if(active())scheduleMailboxCacheRefresh();return;}
+    if(!cache)return;
+    const validity=serverPage?.validity||folderStats.uidValidity||rows[0]?.uidValidity;
+    applyBackgroundCache(cache,serverPage&&validity&&cache.uidValidity&&validity!==cache.uidValidity,false);
+   }
+  }catch{/* Keep the loaded mailbox intact; the next sync will retry. */}
+ },180);
+}
+function applyBackgroundCache(cache,reset,unified){
+ const previous=selected,hadBulk=bulkKeys.size,container=$('messages'),atTop=container.scrollTop<=1;
+ const previousMembers=conversation&&selected?conversationMembers(conversation,selected):null;
+ if(reset){serverPage=null;historyScrollBlocked=false;historyFillBudget=12;}
+ const incoming=cache.rows||[];
+ const next=serverPage?mergeSyncedMail(rows,incoming,!!serverPage.query):incoming;
+ const ordered=unified?orderedMail(next):[...next].sort((a,b)=>b.uid-a.uid);
+ updateCache({...cache,rows:ordered});
+ if(!selected)conversation=null;
+ const nextMembers=conversation&&selected?conversationMembers(conversation,selected):null;
+ const conversationChanged=previousMembers&&(!nextMembers||previousMembers.length!==nextMembers.length||previousMembers.some((m,i)=>id(m)!==id(nextMembers[i])||readerContentChanged(m,nextMembers[i])));
+ const repaint=!!(conversationChanged||previous&&(!selected||readerContentChanged(previous,selected)));
+ const paint=()=>{
+  const pane=$('reader'),inner=pane.querySelector('.conversation-reader,.reader-body'),top=pane.scrollTop,innerTop=inner?.scrollTop;
+  refreshVisible(false);
+  if(repaint||hadBulk||bulkKeys.size){reader();if(selected&&previous&&id(selected)===id(previous)){pane.scrollTop=top;const next=pane.querySelector('.conversation-reader,.reader-body');if(next&&innerTop!==undefined)next.scrollTop=innerTop;}}
+ };
+ if(atTop){paint();container.scrollTop=0;}else preserveHistoryScroll(paint);
+}
+async function syncEvent(payload){
+ if(syncDetails?.account===payload.accountId)refreshSyncDetailsRecovery();
+ const k=JSON.stringify([payload.accountId,payload.folder]);syncStates[k]='Up to Date';delete syncErrors[k];
+ // Schedule before the independent summary request so a slow count refresh
+ // cannot suppress new mail. For Todo, preserve existing server-search behavior.
+ if(view!=='drafts'&&(allAccounts()?includesAccount(payload.accountId)&&(view!=='starred'||!serverPage):payload.accountId===accountId&&payload.folder===folder&&view!=='starred'))scheduleMailboxCacheRefresh();
+ await refreshSummaries();if(!vaultState.unlocked)return;
+ rail();updateAccountCounts();updateSyncStatus();
+}
 async function notificationOpen(payload){if(!vaultState.unlocked||!payload?.accountId||$('modal').open)return;const switching=switchAccount(payload.accountId),revision=accountSwitchRevision;await switching;if(!vaultState.unlocked||revision!==accountSwitchRevision||accountId!==payload.accountId||view!=='inbox'||folder!=='INBOX'||$('modal').open)return;if(payload.uid){const m=rows.find(x=>x.uid===payload.uid&&x.uidValidity===payload.uidValidity);if(m)await openMessage(m);else toast('This Message Is No Longer Available in the Cache');}}
 async function openMessage(m,keyboard=false){conversation=null;conversationDismissedKey=null;clearBulk();if(m.draftId){if(pendingSend?.draft.draftId===m.draftId){toast('Use Undo to edit this pending message.');return;}const token=++readId;try{const draft=await api.draftGet(m.accountId,m.draftId);if(vaultState.unlocked&&token===readId&&(accountId===m.accountId||accountId==='@all')&&view==='drafts'&&!$('modal').open)compose(draft.original||null,draft.mode,draft);}catch(e){if(vaultState.unlocked&&token===readId)toast(e.message);}return;}selected=m;selectionAnchor=id(m);navigationHistory={key:id(m),order:listThreadRows().map(x=>id(x.m))};heading();listActions();if(!prefs.pane)setPref({pane:true});const token=++readId;list();reader();if(isDemo()){if(prefs.auto_mark_read!==false)m.unread=false;folderStats.unread=rows.filter(x=>x.unread).length;updateFolderCount();list();reader();return;}if(keyboard){await new Promise(resolve=>setTimeout(resolve,120));if(token!==readId)return;}if(current()?.credentialStorage==='vault'&&!vaultState.unlocked){if(!m.mimeVersion||m.headerVersion!==2){m.readError='Unlock the Credential Vault to retrieve this message.';reader();if(await unlockMailVault()&&token===readId&&accountId===m.accountId&&(view==='starred'||folder===m.folder))await openMessage(m);}else reader();return;}try{delete m.readError;if((m.body===undefined||!m.mimeVersion||m.headerVersion!==2||(m.unread&&prefs.auto_mark_read!==false))&&!await authoriseMailAccount(m.accountId))return;if(token!==readId)return;if(m.body===undefined||!m.mimeVersion||m.headerVersion!==2){const data=await api.read(m);if(token!==readId)return;Object.assign(m,data);if(selected&&id(selected)===id(m))Object.assign(selected,data);reader();}if(token!==readId)return;if(m.unread&&prefs.auto_mark_read!==false){await api.action(m,'read');m.unread=false;if(token===readId&&selected&&id(selected)===id(m))selected.unread=false;}if(includesAccount(m.accountId)&&(allAccounts()||folder===m.folder||view==='starred')){const live=rows.find(x=>id(x)===id(m));if(live)Object.assign(live,m);}if(token===readId){if(m.unread===false){folderStats.newUids=(folderStats.newUids||[]).filter(u=>u!==m.uid);folderStats.newCount=folderStats.newUids.length;}await refreshSummaries();try{const c=await api.cache(m.accountId,m.folder);if(token===readId&&c&&view!=='starred'&&!allAccounts()){folderStats=c;}else if(token===readId&&allAccounts()){updateAllUnread(m.accountId,m.folder,c);}}catch{}if(token===readId){refreshVisible();if(!conversation)reader();}}}catch(e){m.readError=e.message;if(token===readId){reader();toast(e.message);}}}
 function focusMessageRow(key){
