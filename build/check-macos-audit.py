@@ -17,6 +17,12 @@ TARGETS = ('aarch64-apple-darwin', 'x86_64-apple-darwin')
 NON_MACOS_FINDINGS = {
     ('vulnerability', 'RUSTSEC-2026-0724', 'zbus', '5.19.0'),
     ('vulnerability', 'RUSTSEC-2026-0724', 'zbus', '6.6.0'),
+    # Dec 30 audit: the locked zvariant is transitive through zbus 5.19.0.
+    # Only these reported advisory/package/version tuples may be excluded,
+    # and only when the fresh Cargo trees prove absence on both macOS targets.
+    ('vulnerability', 'RUSTSEC-2026-0740', 'zbus', '5.19.0'),
+    ('vulnerability', 'RUSTSEC-2026-0740', 'zbus', '6.6.0'),
+    ('vulnerability', 'RUSTSEC-2026-0741', 'zvariant', '5.15.1'),
     ('yanked', None, 'field-offset', '0.3.6'),
 }
 

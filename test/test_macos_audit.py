@@ -25,9 +25,12 @@ class MacOSAuditTests(unittest.TestCase):
             'lockfile': {'dependency-count': len(self.keys)},
             'settings': {'ignore': [], 'target_arch': [], 'target_os': [],
                          'severity': None, 'informational_warnings': ['unmaintained', 'unsound', 'notice']},
-            'vulnerabilities': {'found': True, 'count': 2, 'list': [
+            'vulnerabilities': {'found': True, 'count': 5, 'list': [
                 self.finding('zbus', '5.19.0', 'RUSTSEC-2026-0724'),
                 self.finding('zbus', '6.6.0', 'RUSTSEC-2026-0724'),
+                self.finding('zbus', '5.19.0', 'RUSTSEC-2026-0740'),
+                self.finding('zbus', '6.6.0', 'RUSTSEC-2026-0740'),
+                self.finding('zvariant', '5.15.1', 'RUSTSEC-2026-0741'),
             ]},
             'warnings': {'yanked': [self.finding('field-offset', '0.3.6')],
                          'unmaintained': [self.finding('chrono', '0.4.45', 'RUSTSEC-2026-0543')]},
@@ -44,24 +47,34 @@ class MacOSAuditTests(unittest.TestCase):
     def test_exact_findings_allowed_only_when_absent_from_both_targets(self):
         failures, excluded, notices = self.evaluate()
         self.assertEqual(failures, [])
-        self.assertEqual(len(excluded), 3)
+        self.assertEqual(len(excluded), 6)
+        self.assertIn('vulnerability: zbus 5.19.0 (RUSTSEC-2026-0740)', excluded)
+        self.assertIn('vulnerability: zbus 6.6.0 (RUSTSEC-2026-0740)', excluded)
+        self.assertIn('vulnerability: zvariant 5.15.1 (RUSTSEC-2026-0741)', excluded)
         self.assertEqual(len(notices), 1)
         self.assertIn('chrono', notices[0])
 
     def test_each_exact_finding_reachable_on_either_architecture_blocks(self):
         for target in audit.TARGETS:
-            for package in [('zbus', '5.19.0'), ('zbus', '6.6.0'), ('field-offset', '0.3.6')]:
+            for package, count in [
+                (('zbus', '5.19.0'), 2), (('zbus', '6.6.0'), 2),
+                (('zvariant', '5.15.1'), 1), (('field-offset', '0.3.6'), 1),
+            ]:
                 with self.subTest(target=target, package=package):
                     self.graphs[target].add(package)
                     failures, excluded, _ = self.evaluate()
-                    self.assertEqual(len(failures), 1)
-                    self.assertIn(' '.join(package), failures[0])
-                    self.assertEqual(len(excluded), 2)
+                    self.assertEqual(len(failures), count)
+                    self.assertTrue(all(' '.join(package) in item for item in failures))
+                    self.assertEqual(len(excluded), 6 - count)
                     self.graphs[target].remove(package)
 
     def test_new_advisory_for_same_version_still_blocks(self):
-        self.report['vulnerabilities']['list'][0]['advisory']['id'] = 'RUSTSEC-2026-9999'
-        self.assertEqual(len(self.evaluate()[0]), 1)
+        for finding in self.report['vulnerabilities']['list']:
+            original = finding['advisory']['id']
+            with self.subTest(package=finding['package'], advisory=original):
+                finding['advisory']['id'] = 'RUSTSEC-2026-9999'
+                self.assertEqual(len(self.evaluate()[0]), 1)
+                finding['advisory']['id'] = original
 
     def test_unrelated_vulnerability_unsound_and_yanked_findings_block(self):
         self.report['vulnerabilities']['list'].append(self.finding('chrono', '0.4.45', 'RUSTSEC-2026-9999'))

@@ -6,6 +6,7 @@ Mailane is a lightweight, privacy-conscious email client for macOS, built with R
 
 - Compact the manual update dialog to 440 × 180 px in the app theme, with Release Notes, Close and Download. Previously skipped versions remain respected by automatic checks.
 - Use equal 6 px gaps in the Settings Current Version text and status. Keep the automatic update notification unchanged.
+- Build correction: account for RUSTSEC-2026-0740 on zbus 5.19.0/6.6.0 and RUSTSEC-2026-0741 on zvariant 5.15.1 only when fresh locked dependency trees prove their absence from both shipped macOS architectures. The full audit, strict failure gates and dependency lockfiles remain unchanged.
 
 ## Preserved v1.0.38 improvements
 
