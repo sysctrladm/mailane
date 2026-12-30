@@ -117,6 +117,12 @@ function startUpdateCheck(){
   }catch{/* Retry transient failures silently; the native checker logs the outcome. */}
  })().finally(()=>{startupUpdateTask=null;retryStartupUpdate();});
 }
+// Close and detach the transient dialog before opening another modal or
+// returning to mail. The asynchronous close event is only a safety net.
+function closeUpdateDialog(dialog){
+ if(dialog.open)dialog.close();
+ dialog.remove();
+}
 async function manualUpdateCheck(control,status,dialog=null){
  if(!updateSessionReady()||!api.checkUpdates)return;
  if(manualUpdateBusy){status.textContent='An update check is already running.';return;}
@@ -130,7 +136,7 @@ async function manualUpdateCheck(control,status,dialog=null){
   startupUpdateDone=true;
   if(!active())return;
   status.textContent=release?'Update available: '+release.version:"You're using the latest version.";
-  if(release&&(dialog||!document.hidden&&!document.body.classList.contains('vault-resume-check'))){if(dialog)dialog.close();showUpdateDialog(release);}
+  if(release&&(dialog||!document.hidden&&!document.body.classList.contains('vault-resume-check'))){if(dialog)closeUpdateDialog(dialog);showUpdateDialog(release);}
  }catch(e){if(active())status.textContent=e?.message||String(e)||'Could not check for updates.';}
  finally{manualUpdateBusy=false;if(control)control.disabled=false;retryStartupUpdate();}
 }
@@ -140,7 +146,7 @@ function handleCheckUpdatesMenu(){
  if(existing||(manualUpdateBusy&&$('modal').open))return;
  const d=node('dialog','update-dialog'),head=node('div','modal-head'),body=node('div','modal-body'),foot=node('div','modal-foot');
  const status=node('p','notice');status.setAttribute('role','status');d.setAttribute('aria-label','Check for Updates');
- const close=()=>{if(d.open)d.close();};
+ const close=()=>closeUpdateDialog(d);
  d.addEventListener('close',()=>d.remove(),{once:true});d.oncancel=e=>{e.preventDefault();close();};
  head.append(node('h2','','Check for Updates'));body.append(status);
  const done=button('Close',null,close,'outline');foot.append(done);d.append(head,body,foot);
@@ -168,7 +174,7 @@ function showUpdateDialog(release){
  if(!updateSessionReady()||document.querySelector('.update-dialog[open]'))return false;
  const d=node('dialog','update-dialog'),head=node('div','modal-head'),body=node('div','modal-body'),foot=node('div','modal-foot'),status=node('p','error');
  d.setAttribute('aria-label','Update Available');status.setAttribute('role','alert');
- const close=()=>{if(d.open)d.close();};
+ const close=()=>closeUpdateDialog(d);
  d.addEventListener('close',()=>d.remove(),{once:true});d.oncancel=e=>{e.preventDefault();close();};
  head.append(node('h2','','Update Available'));
  body.append(node('p','update-version','Mailane '+release.version+' is now available.'),node('p','notice','Current version: '+MAILANE_VERSION),status);

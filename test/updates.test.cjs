@@ -99,8 +99,8 @@ test('compact manual dialog shows only the approved content and handles links an
  fail=true;await download.action();assert.equal(body.children[2].textContent,'Could not open the download.');assert.equal(download.disabled,false);assert.equal(d.open,true);
  fail=false;await download.action();assert.equal(d.open,false);
  assert.deepEqual(links,[release.releaseUrl,release.releaseUrl,release.downloadUrl,release.downloadUrl]);
- assert.equal(f.ctx.showUpdateDialog(release),true);await f.dialog().children[2].children[1].action();assert.equal(f.dialog().open,false);
- assert.equal(f.ctx.showUpdateDialog(release),true);f.dialog().oncancel({preventDefault(){}});assert.equal(f.dialog().open,false);
+ assert.equal(f.ctx.showUpdateDialog(release),true);await f.dialog().children[2].children[1].action();assert.equal(f.dialog().open,false);assert.equal(f.dialog().isConnected,false);
+ assert.equal(f.ctx.showUpdateDialog(release),true);f.dialog().oncancel({preventDefault(){}});assert.equal(f.dialog().open,false);assert.equal(f.dialog().isConnected,false);
 });
 test('manual update dialog has approved dimensions and uses the app theme',()=>{
  const css=fs.readFileSync('app/style.css','utf8');
@@ -113,7 +113,7 @@ test('manual update dialog has approved dimensions and uses the app theme',()=>{
 });
 test('native menu checks manually even with automatic updates disabled or a skipped version',async()=>{
  const f=menuFixture(async()=>release);f.ctx.prefs.auto_update_check=false;f.ctx.prefs.skipped_update_version=release.version;
- await f.ctx.handleCheckUpdatesMenu();assert.deepEqual(f.calls,[false]);assert.deepEqual(f.shown,[release]);assert.equal(f.dialog().open,false);
+ await f.ctx.handleCheckUpdatesMenu();assert.deepEqual(f.calls,[false]);assert.deepEqual(f.shown,[release]);assert.equal(f.dialog().open,false);assert.equal(f.dialog().isConnected,false);
 });
 test('native menu displays current-version and connection-error results outside Settings',async()=>{
  const f=menuFixture(async()=>null);await f.ctx.handleCheckUpdatesMenu();assert.equal(f.dialog().open,true);assert.equal(f.status().textContent,"You're using the latest version.");
@@ -200,7 +200,7 @@ test('same-day automatic results are suppressed but manual checks still display 
 });
 test('startup and manual checks use distinct UI paths',()=>{
  assert.match(source,/if\(showUpdateNotice\(release\)!==false\)/);
- assert.match(source,/if\(dialog\)dialog.close\(\);showUpdateDialog\(release\)/);
+ assert.match(source,/if\(dialog\)closeUpdateDialog\(dialog\);showUpdateDialog\(release\)/);
  assert.match(source,/function showUpdateNotice\(release\)[\s\S]*?node\('aside','update-notification'\)/);
  assert.doesNotMatch(source.slice(source.indexOf('function showUpdateNotice'),source.indexOf('function updateSessionReady')),/showModal|\.focus\(/);
  assert.match(fs.readFileSync('app/ui.js','utf8'),/dismissPendingUpdate\(\);dismissUpdateNotice\(\);closeMessageMenu\(\);lockingView=true/);

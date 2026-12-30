@@ -7,7 +7,7 @@ Mailane is a lightweight, privacy-conscious email client for macOS, built with R
 - Apply background mailbox sync updates even after older messages have been loaded automatically. Merge fresh rows by account, folder and IMAP UID identity, preserve loaded history and selection, and keep the current scroll position (or show new messages at the top).
 - Refresh both individual and All Accounts mailboxes; defer cache updates during foreground paging and message actions, and discard stale scope or vault results.
 
-- Ensure keyboard focus transfers to the message list when WebKit cannot focus a message button, and test navigation after window activation.
+- Ensure keyboard focus transfers to the message list when WebKit cannot focus a message button, and test navigation only after window activation and the closed Settings dialog has released the mailbox for input. Remove closed transient update dialogs synchronously to avoid stale modal state.
 - Compact the manual update dialog to 440 × 180 px in the app theme, with Release Notes, Close and Download. Previously skipped versions remain respected by automatic checks.
 - Use equal 6 px gaps in the Settings Current Version text and status. Keep the automatic update notification unchanged.
 - Build correction: account for RUSTSEC-2026-0740 on zbus 5.19.0/6.6.0 and RUSTSEC-2026-0741 on zvariant 5.15.1 only when fresh locked dependency trees prove their absence from both shipped macOS architectures. The full audit, strict failure gates and dependency lockfiles remain unchanged.

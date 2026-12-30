@@ -386,7 +386,7 @@ async function syncEvent(payload){
 }
 async function notificationOpen(payload){if(!vaultState.unlocked||!payload?.accountId||$('modal').open)return;const switching=switchAccount(payload.accountId),revision=accountSwitchRevision;await switching;if(!vaultState.unlocked||revision!==accountSwitchRevision||accountId!==payload.accountId||view!=='inbox'||folder!=='INBOX'||$('modal').open)return;if(payload.uid){const m=rows.find(x=>x.uid===payload.uid&&x.uidValidity===payload.uidValidity);if(m)await openMessage(m);else toast('This Message Is No Longer Available in the Cache');}}
 async function openMessage(m,keyboard=false){conversation=null;conversationDismissedKey=null;clearBulk();if(m.draftId){if(pendingSend?.draft.draftId===m.draftId){toast('Use Undo to edit this pending message.');return;}const token=++readId;try{const draft=await api.draftGet(m.accountId,m.draftId);if(vaultState.unlocked&&token===readId&&(accountId===m.accountId||accountId==='@all')&&view==='drafts'&&!$('modal').open)compose(draft.original||null,draft.mode,draft);}catch(e){if(vaultState.unlocked&&token===readId)toast(e.message);}return;}selected=m;selectionAnchor=id(m);navigationHistory={key:id(m),order:listThreadRows().map(x=>id(x.m))};heading();listActions();if(!prefs.pane)setPref({pane:true});const token=++readId;list();reader();if(isDemo()){if(prefs.auto_mark_read!==false)m.unread=false;folderStats.unread=rows.filter(x=>x.unread).length;updateFolderCount();list();reader();return;}if(keyboard){await new Promise(resolve=>setTimeout(resolve,120));if(token!==readId)return;}if(current()?.credentialStorage==='vault'&&!vaultState.unlocked){if(!m.mimeVersion||m.headerVersion!==2){m.readError='Unlock the Credential Vault to retrieve this message.';reader();if(await unlockMailVault()&&token===readId&&accountId===m.accountId&&(view==='starred'||folder===m.folder))await openMessage(m);}else reader();return;}try{delete m.readError;if((m.body===undefined||!m.mimeVersion||m.headerVersion!==2||(m.unread&&prefs.auto_mark_read!==false))&&!await authoriseMailAccount(m.accountId))return;if(token!==readId)return;if(m.body===undefined||!m.mimeVersion||m.headerVersion!==2){const data=await api.read(m);if(token!==readId)return;Object.assign(m,data);if(selected&&id(selected)===id(m))Object.assign(selected,data);reader();}if(token!==readId)return;if(m.unread&&prefs.auto_mark_read!==false){await api.action(m,'read');m.unread=false;if(token===readId&&selected&&id(selected)===id(m))selected.unread=false;}if(includesAccount(m.accountId)&&(allAccounts()||folder===m.folder||view==='starred')){const live=rows.find(x=>id(x)===id(m));if(live)Object.assign(live,m);}if(token===readId){if(m.unread===false){folderStats.newUids=(folderStats.newUids||[]).filter(u=>u!==m.uid);folderStats.newCount=folderStats.newUids.length;}await refreshSummaries();try{const c=await api.cache(m.accountId,m.folder);if(token===readId&&c&&view!=='starred'&&!allAccounts()){folderStats=c;}else if(token===readId&&allAccounts()){updateAllUnread(m.accountId,m.folder,c);}}catch{}if(token===readId){refreshVisible();if(!conversation)reader();}}}catch(e){m.readError=e.message;if(token===readId){reader();toast(e.message);}}}
-function focusMessageRow(key){
+function focusMessageRow(key,retry=true){
  const container=$('messages'),row=[...container.children].find(r=>r.dataset.key===key),target=row?.querySelector('.message')||row;
  if(target?.getClientRects().length){
   target.focus({preventScroll:true});row.scrollIntoView({block:'nearest'});
@@ -396,6 +396,15 @@ function focusMessageRow(key){
  // row synchronously. In either case hand keyboard focus to the list,
  // rather than leaving it on the previous filter, dialog or divider.
  container.focus({preventScroll:true});
+ if(document.activeElement===container||!retry)return;
+ // WKWebView can defer focusability until the next rendering opportunity
+ // after a modal or DOM replacement. Retry once, only for the same active
+ // selection and only if another control has not taken focus in the meantime.
+ const previous=document.activeElement,readRevision=readId,loadRevision=loadId;
+ requestAnimationFrame(()=>{
+  if(!vaultState.unlocked||lockingView||document.hidden||readRevision!==readId||loadRevision!==loadId||document.activeElement!==previous||document.querySelector('dialog[open]'))return;
+  if(selected&&id(selected)===key||bulkKeys.has(key))focusMessageRow(key,false);
+ });
 }
 function openFromList(m,keyboard=false){
  const result=openMessage(m,keyboard);if(!m.draftId)focusMessageRow(id(m));return result;

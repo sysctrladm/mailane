@@ -5,6 +5,29 @@
  window.__mailaneSmokeActive=true;
  const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+ // Synthetic clicks can dispatch while WebKit is still transitioning a
+ // closed modal out of its top layer. Do not test input against an inert
+ // page: wait for a paint and for the actual row to be hit-testable.
+ const focusDetails=()=>{
+  const active=document.activeElement,box=$('messages');
+  return JSON.stringify({active:active?.tagName,id:active?.id,classes:String(active?.className||''),hasFocus:document.hasFocus(),hidden:document.hidden,body:document.body.className,dialogs:[...document.querySelectorAll('dialog')].map(d=>({className:d.className,open:d.open})),listVisibility:getComputedStyle(box).visibility,listTabIndex:box.tabIndex});
+ };
+ const waitForMailboxInput=async()=>{
+  await wait(0);
+  document.querySelector('#messages .message')?.scrollIntoView({block:'nearest'});
+  for(let i=0;i<100;i++){
+   const row=document.querySelector('#messages .message'),r=row?.getBoundingClientRect();
+   const hit=r&&document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+   if(document.hasFocus()&&!document.hidden&&!document.querySelector('dialog[open]')&&hit&&row.contains(hit))return;
+   await wait(50);
+  }
+  throw Error('Mailbox was not ready for input: '+focusDetails());
+ };
+ const waitForMessageFocus=async(predicate,message)=>{
+  for(let i=0;i<20&&!predicate();i++)await wait(25);
+  assert(predicate(),message+' '+focusDetails());
+ };
+
  const formatControl=label=>{const selector='button[aria-label="'+label+'"]';let el=document.querySelector('.format-bar '+selector);if(!el){const overflow=document.querySelector('.format-overflow');if(overflow?.hidden)document.querySelector('.format-bar button[aria-label="More Formatting"]').click();el=overflow?.querySelector(selector);}return el;};
  // Test the actual shared toolbar dimensions across all supported captions.
  const assertStableDropdowns=()=>{
@@ -154,17 +177,18 @@
   click('.mail-filter [aria-label="All"]');assert(document.querySelectorAll('.message').length===allCount,'All filter did not restore loaded messages');
   assert(!document.querySelector('.mail-filter button[title]'),'Redundant filter tooltip remains');
   stage='keyboard navigation and reading pane layout';
-  // Hidden-window startup must finish native activation before any keyboard input.
-  for(let i=0;i<50&&!document.hasFocus();i++)await wait(100);
-  assert(document.hasFocus(),'Startup window did not acquire keyboard focus');
+  await waitForMailboxInput();
   const originalReadFlags=rows.map(m=>m.unread);
   const arrow=(key,target=document.activeElement,repeat=false)=>target.dispatchEvent(new KeyboardEvent('keydown',{key,code:key,bubbles:true,cancelable:true,repeat}));
   document.querySelectorAll('.message')[0].click();assert(selected?.uid===rows[0].uid,'Mouse selection failed');
-  assert($('messages').contains(document.activeElement),'Mouse selection did not transfer keyboard focus to the message list');
+  await waitForMessageFocus(()=>$('messages').contains(document.activeElement),'Mouse selection did not transfer keyboard focus to the message list');
   arrow('ArrowDown');assert(selected?.uid===rows[1].uid,'Down arrow did not open next message (focus: '+document.activeElement?.tagName+'; selected UID: '+selected?.uid+'; expected: '+rows[1].uid+')');
+  await waitForMessageFocus(()=>$('messages').contains(document.activeElement),'Down arrow lost message-list focus');
   arrow('ArrowDown',document.activeElement,true);assert(selected?.uid===rows[2].uid,'Held arrow did not advance');
+  await waitForMessageFocus(()=>$('messages').contains(document.activeElement),'Held arrow lost message-list focus');
   arrow('ArrowUp');assert(selected?.uid===rows[1].uid,'Up arrow did not open previous message');
-  arrow('ArrowUp');arrow('ArrowUp');assert(selected?.uid===rows[0].uid,'Up arrow wrapped at first message');
+  await waitForMessageFocus(()=>$('messages').contains(document.activeElement),'Up arrow lost message-list focus');
+  arrow('ArrowUp');await waitForMessageFocus(()=>$('messages').contains(document.activeElement),'First message lost focus');arrow('ArrowUp');assert(selected?.uid===rows[0].uid,'Up arrow wrapped at first message');
   const input=document.querySelector('.global-search input');input.focus();heading();assert(document.activeElement===input&&document.querySelector('#title-search input')===input,'Search focus lost during heading refresh');assert(getComputedStyle(input).outlineStyle==='none','Search input shows a second focus outline');const searchBox=getComputedStyle(input.closest('.global-search'));assert(searchBox.outlineStyle==='none'&&searchBox.borderTopWidth==='1px'&&searchBox.borderTopColor!==getComputedStyle($('workspace')).borderTopColor,'Search focus border incorrect');assert(!input.hasAttribute('title'),'Search tooltip remains');arrow('ArrowDown',input);assert(selected?.uid===rows[0].uid,'Arrow navigation stole search input keys');
   const bottomSave=setPref({reader_position:'bottom',list_height:null});
   assert(document.querySelector('.resize-handle[data-target=workspace]').getAttribute('aria-orientation')==='horizontal','Divider orientation did not update synchronously');
@@ -182,17 +206,20 @@
   await rightSave;
   settings('Appearance');const panePosition=document.querySelector('select[aria-label="Reading Pane Position"]');assert(panePosition?.value==='right','Reading pane selector missing');assert([...panePosition.options].map(o=>o.textContent).join(',')==='Right,Bottom','Reading pane position labels incorrect');$('modal').close();
   rows.forEach((m,i)=>m.unread=i<3);selected=null;unreadOnly=true;render();
+  await waitForMailboxInput();
   divider.focus(); // WebKit need not focus a button on click.
-  document.querySelectorAll('.message')[0].click();assert(document.activeElement===$('messages'),'Unread row removal did not return focus to list');arrow('ArrowDown');assert(selected?.uid===rows[1].uid,'Unread navigation skipped after row removal');
+  document.querySelectorAll('.message')[0].click();await waitForMessageFocus(()=>document.activeElement===$('messages'),'Unread row removal did not return focus to list');arrow('ArrowDown');assert(selected?.uid===rows[1].uid,'Unread navigation skipped after row removal');await waitForMessageFocus(()=>document.activeElement===$('messages'),'Unread arrow lost list focus');
   arrow('ArrowDown');assert(selected?.uid===rows[2].uid,'Unread navigation did not advance');
-  assert(document.activeElement===$('messages'),'Final unread row removal lost list focus');arrow('ArrowDown');assert(selected?.uid===rows[2].uid,'Empty unread list changed selection');
+  await waitForMessageFocus(()=>document.activeElement===$('messages'),'Final unread row removal lost list focus');arrow('ArrowDown');assert(selected?.uid===rows[2].uid,'Empty unread list changed selection');
   rows.forEach((m,i)=>m.unread=originalReadFlags[i]);selected=null;unreadOnly=false;folderStats.unread=rows.filter(m=>m.unread).length;render();
   stage='unified selection and reset dimensions';
   const originalTheme=prefs.theme;
   for(const [mode,expected] of [['light','rgb(226, 226, 230)'],['dark','rgb(60, 60, 64)']]){
    await setPref({theme:mode,reader_position:'right',list_width:320,list_height:230});
    assert(getComputedStyle(document.documentElement).getPropertyValue('--structure').trim()===(mode==='dark'?'#303030':'#d7d7dc'),'Wrong structural accent');
+   await waitForMailboxInput();
    document.querySelectorAll('.message')[0].click();
+   await waitForMessageFocus(()=>$('messages').contains(document.activeElement),'Message selection did not focus the list');
    const message=document.querySelector('.message.selected'),folderButton=document.querySelector('.folder-button.active'),filter=document.querySelector('.mail-filter button.active');
    assert([folderButton,filter].every(el=>el&&getComputedStyle(el).backgroundColor===expected),'Navigation selection colors differ in '+mode);
    assert(getComputedStyle(message).backgroundColor===(mode==='dark'?'rgb(38, 59, 83)':'rgb(224, 237, 252)'),'Message row selection color incorrect');

@@ -52,7 +52,7 @@ test('opening a row removed by auto-read returns keyboard focus to the list',()=
  const fs=require('node:fs'),vm=require('node:vm'),ui=fs.readFileSync('app/ui.js','utf8');
  const {adjacentMessageKey}=require('../app/mail-list');
  const messages=['a','b','c'].map(key=>({key,unread:true}));let historyLoads=0,active='divider';const focusOptions=[];const container={children:[],focus(options){active=this;focusOptions.push(options.preventScroll);},contains(target){return target===this;}};
- const ctx=vm.createContext({$:()=>container,document:{body:{},documentElement:{dataset:{}},querySelector:()=>null},window:{getSelection:()=>({isCollapsed:true})},view:'inbox',bulkBusy:false,bulkKeys:new Set(),selected:null,selectionAnchor:null,navigationHistory:null,historyFillBudget:12,loadHistoryNearEnd:()=>{historyLoads++;},rows:messages,id:m=>m.key,listThreadRows:()=>messages.filter(m=>m.unread).map(m=>({m})),adjacentMessageKey,openMessage(m){ctx.selected=m;ctx.navigationHistory={key:m.key,order:messages.filter(x=>x.unread).map(x=>x.key)};m.unread=false;}});
+ const ctx=vm.createContext({$:()=>container,document:{body:{},documentElement:{dataset:{}},querySelector:()=>null,get activeElement(){return active;}},window:{getSelection:()=>({isCollapsed:true})},view:'inbox',bulkBusy:false,bulkKeys:new Set(),selected:null,selectionAnchor:null,navigationHistory:null,historyFillBudget:12,loadHistoryNearEnd:()=>{historyLoads++;},rows:messages,id:m=>m.key,listThreadRows:()=>messages.filter(m=>m.unread).map(m=>({m})),adjacentMessageKey,openMessage(m){ctx.selected=m;ctx.navigationHistory={key:m.key,order:messages.filter(x=>x.unread).map(x=>x.key)};m.unread=false;}});
  vm.runInContext(ui.slice(ui.indexOf('function focusMessageRow('),ui.indexOf('// Choose from the pre-action filtered order')),ctx);
  ctx.openFromList(messages[0]);assert.equal(active,container);assert.equal(ctx.selected.key,'a');
  for(const key of ['b','c','c']){assert.equal(ctx.navigateMessages({key:'ArrowDown',target:active}),true);assert.equal(ctx.selected.key,key);assert.equal(active,container);}
@@ -78,4 +78,36 @@ test('WebKit rejecting message button focus falls back to the list, and stale ou
  assert.equal(ctx.navigateMessages({key:'ArrowUp',target:filter}),false);
  // If the button accepts focus, don't steal it back.
  target.focus=()=>{doc.activeElement=target;};ctx.focusMessageRow('a');assert.equal(doc.activeElement,target);
+});
+
+test('deferred message focus retries once after rendering and cannot steal focus or cross a lock or navigation',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),ui=fs.readFileSync('app/ui.js','utf8');
+ const make=()=>{
+  const selected={key:'a'},previous={},other={},queue=[],doc={activeElement:previous,hidden:false,querySelector:()=>null};
+  let ready=false,attempts=0;
+  const target={getClientRects:()=>[{}],focus(){attempts++;if(ready)doc.activeElement=target;}};
+  const row={dataset:{key:'a'},querySelector:()=>target,scrollIntoView(){}};
+  const container={children:[row],focus(){if(ready)doc.activeElement=container;}};
+  const ctx=vm.createContext({$:()=>container,document:doc,selected,bulkKeys:new Set(),id:m=>m.key,readId:1,loadId:2,vaultState:{unlocked:true},lockingView:false,requestAnimationFrame:fn=>queue.push(fn)});
+  vm.runInContext(ui.slice(ui.indexOf('function focusMessageRow('),ui.indexOf('function openFromList(')),ctx);
+  ctx.focusMessageRow('a');assert.equal(queue.length,1);
+  return {ctx,doc,target,other,queue,ready:()=>ready=true,attempts:()=>attempts,flush:()=>queue.shift()()};
+ };
+ const success=make();success.ready();success.flush();assert.equal(success.doc.activeElement,success.target);assert.equal(success.attempts(),2);
+ const blocked=make();blocked.flush();assert.equal(blocked.attempts(),2);assert.equal(blocked.queue.length,0);
+ for(const cancel of [f=>f.doc.activeElement=f.other,f=>f.ctx.readId++,f=>f.ctx.loadId++,f=>f.ctx.vaultState.unlocked=false,f=>f.doc.querySelector=()=>({open:true})]){
+  const f=make();f.ready();cancel(f);f.flush();assert.notEqual(f.doc.activeElement,f.target);assert.equal(f.attempts(),1);
+ }
+});
+
+test('native smoke readiness waits for closed modal hit-testing and asserts actual focus without assigning it',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),source=fs.readFileSync('app/smoke.js','utf8');
+ const row={getBoundingClientRect:()=>({left:0,top:0,width:100,height:20}),contains:x=>x===row,scrollIntoView(){}},box={tabIndex:-1};
+ let waits=0,open=true,hit=null,focused=false;
+ const document={activeElement:{},hidden:false,hasFocus:()=>true,body:{className:''},querySelector:s=>s==='dialog[open]'?(open?{}:null):row,querySelectorAll:()=>[],elementFromPoint:()=>hit};
+ const ctx=vm.createContext({document,$:()=>box,getComputedStyle:()=>({visibility:'visible'}),assert:(ok,msg)=>assert.ok(ok,msg),wait:async()=>{waits++;if(waits===3){open=false;hit=row;}if(waits===5)focused=true;}});
+ vm.runInContext(source.slice(source.indexOf(' const focusDetails='),source.indexOf(' const formatControl='))+'\nthis.ready=waitForMailboxInput;this.checkFocus=waitForMessageFocus;',ctx);
+ await ctx.ready();assert.equal(waits,3);await ctx.checkFocus(()=>focused,'Focus failed');assert.equal(waits,5);
+ // A permanently blocked target is not silently accepted.
+ open=true;hit=null;await assert.rejects(ctx.ready(),/Mailbox was not ready for input/);
 });
