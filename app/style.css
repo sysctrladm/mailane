@@ -662,16 +662,18 @@ html[data-theme=dark] .message-context-menu .trash-destructive{color:#f0a4a4}
 /* Notification-only update checker; reuse the existing theme and actions. */
 .update-status{margin:8px 0 0}
 .update-status:empty{display:none}
-.update-dialog{width:min(420px,calc(100vw - 32px));padding:0;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink)}
-.update-dialog .modal-head{padding:18px 18px 0;margin:0}
-.update-dialog .modal-body{padding:16px 18px}
-.update-version{font-weight:600;margin:0 0 6px}
-.update-dialog .notice{margin:0}
-.update-notes{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
-.update-notes h3{font-size:13px;margin:0 0 8px}
-.update-note-text{font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto;margin:0 0 8px}
+.update-dialog{box-sizing:border-box;width:min(440px,calc(100vw - 32px));height:180px;max-height:calc(100vh - 32px);padding:16px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);overflow:auto}
+.update-dialog[open]{display:flex;flex-direction:column}
+.update-dialog .modal-head{flex:none;padding:0;margin:0 0 14px}
+.update-dialog .modal-head h2{font-size:18px;font-weight:650;line-height:22px;margin:0}
+.update-dialog .modal-body{padding:0;min-height:0;flex:1 1 auto;overflow:auto}
+.update-dialog .update-version{font-size:13px;font-weight:400;line-height:18px;margin:0 0 8px;overflow-wrap:anywhere}
+.update-dialog .notice{margin:0;font-size:13px;line-height:18px;overflow-wrap:anywhere}
+.update-dialog .error{margin:6px 0 0;overflow-wrap:anywhere}
 .update-dialog .error:empty{display:none}
-.update-dialog .modal-foot{margin:0;padding:12px 18px 18px}
+.update-dialog .modal-foot{flex:none;align-items:center;gap:8px;margin:8px 0 0;padding:0}
+.update-dialog .modal-foot button{box-sizing:border-box;height:30px;min-height:30px;padding:0 12px;font-size:13px;border-radius:7px}
+.update-dialog .modal-foot .text-button{margin-right:auto;padding:0}
 
 /* Settings: compact rows with separators at section boundaries only.
    Keep control sizes and scope the layout to Settings. */
@@ -685,9 +687,11 @@ html[data-theme=dark] .message-context-menu .trash-destructive{color:#f0a4a4}
 #modal.settings-dialog .settings-section>h3{margin-bottom:8px}
 #modal.settings-dialog .settings-section .shortcut-row{min-height:40px;padding-block:var(--settings-row-half-gap) calc(var(--settings-row-half-gap) - 1px)}
 #modal.settings-dialog .settings-section>.shortcut-feedback{margin:0 0 8px}
-#modal.settings-dialog .settings-section .update-version-setting>div:first-child{min-width:0;flex:1 1 160px}
+#modal.settings-dialog .settings-section .update-version-setting>div:first-child{min-width:0;flex:1 1 160px;display:grid;gap:6px}
 #modal.settings-dialog .settings-section .update-version-setting>button{align-self:flex-start;flex:none}
-#modal.settings-dialog .settings-section .update-version-setting .update-status{margin:6px 0 0;overflow-wrap:anywhere;color:var(--soft);font-size:12px;line-height:1.6}
+#modal.settings-dialog .settings-section .update-version-setting>div:first-child>h3,
+#modal.settings-dialog .settings-section .update-version-setting>div:first-child>p{margin:0}
+#modal.settings-dialog .settings-section .update-version-setting .update-status{overflow-wrap:anywhere;color:var(--soft);line-height:1.5}
 #modal.settings-dialog .settings-section .diagnostic-log-overview{padding-bottom:var(--settings-row-half-gap)}
 #modal.settings-dialog .settings-section .diagnostic-storage,
 #modal.settings-dialog .settings-section .about-detail{padding-block:var(--settings-row-half-gap)}

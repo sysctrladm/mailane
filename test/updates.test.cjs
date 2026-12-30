@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('app/updates.js','utf8');
-const release={version:'1.0.40',notes:'<img src=x>',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v1.0.40/Mailane-Universal.dmg',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v1.0.40'};
+const release={version:'1.0.42',notes:'<img src=x>',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v1.0.42/Mailane-Universal.dmg',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v1.0.42'};
 function fixture(check=async()=>release){
  const calls=[],shown=[],timers=new Map(),delays=[];let timer=0;
  const document={hidden:false,busy:false,body:{classList:{contains:()=>false}},querySelector:()=>document.busy?{}:null};
@@ -58,7 +58,7 @@ test('release transport uses a fixed HTTPS endpoint, bounded download metadata a
  assert.match(rust,/asset.browser_download_url == download_url/);
  assert.match(main,/store.require_generation\(generation\)\?;\s*if automatic/);
  assert.match(main,/auto_update_check: true/);
- assert.match(source,/node\('p','update-note-text',release.notes\)/);
+ assert.doesNotMatch(source,/release\.notes/);
  assert.doesNotMatch(source,/innerHTML|fetch\(/);
  const version=JSON.parse(fs.readFileSync('package.json')).version;assert.ok(source.includes("MAILANE_VERSION='"+version+"'"));
  assert.ok(fs.readFileSync('app/ui.js','utf8').includes('scheduleStartupUpdateCheck();await Promise.all([switching,revealStartupWindow()])'));
@@ -82,6 +82,35 @@ function menuFixture(check){
  f.ctx.$=()=>({open:false});
  return {...f,dialogs,dialog:()=>dialogs.at(-1),status:()=>dialogs.at(-1).children[1].children[0]};
 }
+test('compact manual dialog shows only the approved content and handles links and close',async()=>{
+ const f=menuFixture(async()=>release),links=[];let fail=false;
+ f.ctx.api.openLink=async url=>{links.push(url);if(fail)throw Error('offline');};
+ vm.runInContext(source.slice(source.indexOf('function showUpdateDialog(')),f.ctx);
+ const version=JSON.parse(fs.readFileSync('package.json')).version;
+ assert.equal(f.ctx.showUpdateDialog(release),true);
+ const d=f.dialog(),[head,body,foot]=d.children;
+ assert.equal(head.children[0].textContent,'Update Available');
+ assert.deepEqual(body.children.map(x=>x.textContent),['Mailane '+release.version+' is now available.','Current version: '+version,'']);
+ assert.deepEqual(foot.children.map(x=>x.textContent),['Release Notes','Close','Download']);
+ assert.equal(f.ctx.showUpdateDialog(release),false);
+ const [notes,close,download]=foot.children;
+ fail=true;await notes.action();assert.equal(body.children[2].textContent,'Could not open release notes.');assert.equal(d.open,true);
+ fail=false;await notes.action();assert.equal(d.open,true);
+ fail=true;await download.action();assert.equal(body.children[2].textContent,'Could not open the download.');assert.equal(download.disabled,false);assert.equal(d.open,true);
+ fail=false;await download.action();assert.equal(d.open,false);
+ assert.deepEqual(links,[release.releaseUrl,release.releaseUrl,release.downloadUrl,release.downloadUrl]);
+ assert.equal(f.ctx.showUpdateDialog(release),true);await f.dialog().children[2].children[1].action();assert.equal(f.dialog().open,false);
+ assert.equal(f.ctx.showUpdateDialog(release),true);f.dialog().oncancel({preventDefault(){}});assert.equal(f.dialog().open,false);
+});
+test('manual update dialog has approved dimensions and uses the app theme',()=>{
+ const css=fs.readFileSync('app/style.css','utf8');
+ assert.match(css,/\.update-dialog\{box-sizing:border-box;width:min\(440px,calc\(100vw - 32px\)\);height:180px;max-height:calc\(100vh - 32px\);padding:16px;border:1px solid var\(--line\);border-radius:10px;background:var\(--card\);color:var\(--ink\)/);
+ assert.match(css,/\.update-dialog\[open\]\{display:flex;flex-direction:column\}/);
+ assert.match(css,/\.update-dialog \.modal-head h2\{font-size:18px/);
+ assert.match(css,/\.update-dialog \.modal-body\{padding:0;min-height:0;flex:1 1 auto;overflow:auto\}/);
+ assert.match(css,/\.update-dialog \.modal-foot button\{box-sizing:border-box;height:30px;min-height:30px;padding:0 12px;font-size:13px/);
+ assert.match(css,/\.update-dialog \.notice\{margin:0;font-size:13px/);
+});
 test('native menu checks manually even with automatic updates disabled or a skipped version',async()=>{
  const f=menuFixture(async()=>release);f.ctx.prefs.auto_update_check=false;f.ctx.prefs.skipped_update_version=release.version;
  await f.ctx.handleCheckUpdatesMenu();assert.deepEqual(f.calls,[false]);assert.deepEqual(f.shown,[release]);assert.equal(f.dialog().open,false);

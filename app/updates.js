@@ -1,5 +1,5 @@
 'use strict';
-const MAILANE_VERSION='1.0.38';
+const MAILANE_VERSION='1.0.40';
 const STARTUP_UPDATE_RETRY_DELAYS=[10000,30000];
 let startupUpdateTask=null,startupUpdateDone=false,startupUpdateAttempts=0,startupRetryTimer=null;
 let manualUpdateBusy=false,pendingUpdate=null,updateTimer=null,updatePresentationFailures=0;
@@ -171,26 +171,15 @@ function showUpdateDialog(release){
  const close=()=>{if(d.open)d.close();};
  d.addEventListener('close',()=>d.remove(),{once:true});d.oncancel=e=>{e.preventDefault();close();};
  head.append(node('h2','','Update Available'));
- body.append(node('p','update-version','Mailane '+release.version+' is now available.'),node('p','notice',"You're currently using version "+MAILANE_VERSION+'.'));
- const notes=node('div','update-notes'),notesTitle=node('h3','',"What's New");
- // Published Markdown is untrusted display text, never HTML. The current
- // release pipeline generates a changelog link rather than prose notes.
- notes.append(notesTitle);
- if(release.notes&&!/^\s*\*\*Full Changelog\*\*:/i.test(release.notes))notes.append(node('p','update-note-text',release.notes));
- const link=button('View Release Notes',null,async()=>{try{await api.openLink(release.releaseUrl);}catch{status.textContent='Could not open release notes.';}},'text-button');
- notes.append(link);body.append(notes,status);
- const later=button('Later',null,close,'outline');
- const skip=button('Skip Version',null,async()=>{
-  skip.disabled=true;
-  if(await setPref({skipped_update_version:release.version})){close();return;}
-  if(d.open){skip.disabled=false;status.textContent='Could not save the skipped version.';}
- },'outline');
+ body.append(node('p','update-version','Mailane '+release.version+' is now available.'),node('p','notice','Current version: '+MAILANE_VERSION),status);
+ const link=button('Release Notes',null,async()=>{try{await api.openLink(release.releaseUrl);}catch{if(d.open)status.textContent='Could not open release notes.';}},'text-button');
+ const done=button('Close',null,close,'outline');
  const download=button('Download',null,async()=>{
   download.disabled=true;
   try{await api.openLink(release.downloadUrl);close();}
   catch{if(d.open){download.disabled=false;status.textContent='Could not open the download.';}}
  },'primary');
- foot.append(later,skip,download);d.append(head,body,foot);document.body.append(d);
+ foot.append(link,done,download);d.append(head,body,foot);document.body.append(d);
  try{d.showModal();}catch(error){d.remove();throw error;}
- later.focus();return true;
+ done.focus();return true;
 }

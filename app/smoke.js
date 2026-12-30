@@ -67,8 +67,8 @@
   click('[aria-label="Check for Updates"]');
   for(let i=0;i<50&&document.querySelector('[aria-label="Check for Updates"]').disabled;i++)await wait(100);
   assert(document.querySelector('.update-status').textContent==="You're using the latest version.",'Manual update check status missing');
-  const updateStatus=document.querySelector('.update-status'),versionDescription=updateStatus.previousElementSibling;
-  assert(updateStatus.closest('.update-version-setting')&&Math.abs(updateStatus.getBoundingClientRect().top-versionDescription.getBoundingClientRect().bottom-6)<1,'Update status must sit 6px below the current version');
+  const updateStatus=document.querySelector('.update-status'),versionDescription=updateStatus.previousElementSibling,versionHeading=versionDescription.previousElementSibling;
+  assert(updateStatus.closest('.update-version-setting')&&Math.abs(versionDescription.getBoundingClientRect().top-versionHeading.getBoundingClientRect().bottom-6)<1&&Math.abs(updateStatus.getBoundingClientRect().top-versionDescription.getBoundingClientRect().bottom-6)<1,'Version text and status must have equal 6px gaps');
   // A synthetic release exercises the actual automatic notification in this isolated profile.
   pendingUpdate={version:'99.0.0',notes:'<img src=x>',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v99.0.0',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v99.0.0/Mailane-Universal.dmg'};
   showDeferredUpdate();
@@ -94,6 +94,18 @@
   await handleCheckUpdatesMenu();
   assert(document.querySelector('.update-dialog[open]')?.textContent.includes("You're using the latest version."),'Native menu update check result missing');
   click('.update-dialog [aria-label="Close"]');
+  assert(showUpdateDialog({version:'99.0.0',notes:'<img src=x>',releaseUrl:'https://github.com/sysctrladm/mailane/releases/tag/v99.0.0',downloadUrl:'https://github.com/sysctrladm/mailane/releases/download/v99.0.0/Mailane-Universal.dmg'}),'Manual update dialog failed to open');
+  const manualCard=document.querySelector('.update-dialog[open]'),manualRect=manualCard.getBoundingClientRect();
+  assert(Math.abs(manualRect.width-440)<1&&Math.abs(manualRect.height-180)<1&&getComputedStyle(manualCard).borderRadius==='10px','Manual update dialog dimensions incorrect');
+  const manualButtons=[...manualCard.querySelectorAll('.modal-foot button')];
+  assert(manualButtons.map(b=>b.textContent).join('|')==='Release Notes|Close|Download'&&manualButtons.every(b=>Math.abs(b.getBoundingClientRect().height-30)<1&&b.getBoundingClientRect().bottom<=manualRect.bottom-16&&b.getBoundingClientRect().top>=manualRect.top),'Manual update actions must fit inside the dialog');
+  assert(manualCard.textContent.includes('Current version: '+MAILANE_VERSION)&&!manualCard.querySelector('img'),'Manual update version or notes handling incorrect');
+  for(const scheme of ['light','dark']){
+   document.documentElement.dataset.theme=scheme;
+   const probe=node('div');probe.style.backgroundColor='var(--card)';document.body.append(probe);const expectedColor=getComputedStyle(probe).backgroundColor;probe.remove();
+   assert(getComputedStyle(manualCard).backgroundColor===expectedColor,'Manual update dialog does not follow theme');
+  }
+  document.documentElement.dataset.theme=themeBeforeUpdate;click('.update-dialog [aria-label="Close"]');
   await requestQuit();assert(document.querySelector('.quit-dialog[open]'),'Quit confirmation missing');click('.quit-dialog [aria-label="Cancel"]');assert(!document.querySelector('.quit-dialog'),'Quit dialog did not cancel');
   // In-memory fixtures are enabled only in the native --smoke-test run; no real mail access.
   stage='connected mailbox and settings';

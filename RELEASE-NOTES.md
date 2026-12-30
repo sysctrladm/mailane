@@ -1,8 +1,13 @@
-# Mailane v1.0.38
+# Mailane v1.0.40
 
 Mailane is a lightweight, privacy-conscious email client for macOS, built with Rust, Tauri and native WebKit.
 
-## What’s new in v1.0.38
+## What’s new in v1.0.40
+
+- Compact the manual update dialog to 440 × 180 px in the app theme, with Release Notes, Close and Download. Previously skipped versions remain respected by automatic checks.
+- Use equal 6 px gaps in the Settings Current Version text and status. Keep the automatic update notification unchanged.
+
+## Preserved v1.0.38 improvements
 
 - Keep independently forwarded messages in separate conversations and prioritise direct reply headers instead of merging all shared references.
 - Show the existing unread styling on a collapsed conversation whenever any of its loaded messages is unread. Expanded rows continue to reflect individual message flags.
@@ -18,7 +23,7 @@ Mailane is a lightweight, privacy-conscious email client for macOS, built with R
 
 ## Preserved v1.0.32 improvements
 
-- Automatic update checks show a compact, non-blocking bottom-right notification with Release Notes, Download and dismissal, inset from the active content panel. Manual checks retain the detailed dialog and Skip Version.
+- Automatic update checks show a compact, non-blocking bottom-right notification with Release Notes, Download and dismissal, inset from the active content panel. Manual checks use a separate dialog.
 - Remind at most once per 24 hours for the same release, with immediate notification of a newer release. Respect vault locking, active dialogs and undo notices.
 - Test the actual notification in a local browser by serving the repository with `python3 -m http.server 8765 --bind 127.0.0.1` and opening `http://127.0.0.1:8765/test/update-notification-preview.html` (no native toolchain or release required).
 

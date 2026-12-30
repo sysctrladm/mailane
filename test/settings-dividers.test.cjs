@@ -29,7 +29,9 @@ test('divider gaps share one spacing token, including the first keyboard group a
 test('settings spacing is compact without resizing buttons or adding another update status row',()=>{
  assert.match(css,/#modal\.settings-dialog \.settings-section \.setting\{padding-block:var\(--settings-row-half-gap\) calc\(var\(--settings-row-half-gap\) - 1px\)\}/);
  assert.match(css,/#modal\.settings-dialog \.settings-section \.setting p\{margin-top:4px\}/);
- assert.match(css,/\.update-version-setting \.update-status\{margin:6px 0 0;overflow-wrap:anywhere;color:var\(--soft\);font-size:12px;line-height:1\.6\}/);
+ assert.match(css,/\.update-version-setting>div:first-child\{min-width:0;flex:1 1 160px;display:grid;gap:6px\}/);
+ assert.match(css,/\.update-version-setting>div:first-child>h3,\s*#modal\.settings-dialog \.settings-section \.update-version-setting>div:first-child>p\{margin:0\}/);
+ assert.match(css,/\.update-version-setting \.update-status\{overflow-wrap:anywhere;color:var\(--soft\);line-height:1\.5\}/);
  assert.match(css,/\.update-status:empty\{display:none\}/);
  const updates=fs.readFileSync('app/updates.js','utf8');
  assert.match(updates,/versionRow\.firstElementChild\.append\(status\);/);
