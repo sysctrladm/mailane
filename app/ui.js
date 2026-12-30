@@ -388,10 +388,14 @@ async function notificationOpen(payload){if(!vaultState.unlocked||!payload?.acco
 async function openMessage(m,keyboard=false){conversation=null;conversationDismissedKey=null;clearBulk();if(m.draftId){if(pendingSend?.draft.draftId===m.draftId){toast('Use Undo to edit this pending message.');return;}const token=++readId;try{const draft=await api.draftGet(m.accountId,m.draftId);if(vaultState.unlocked&&token===readId&&(accountId===m.accountId||accountId==='@all')&&view==='drafts'&&!$('modal').open)compose(draft.original||null,draft.mode,draft);}catch(e){if(vaultState.unlocked&&token===readId)toast(e.message);}return;}selected=m;selectionAnchor=id(m);navigationHistory={key:id(m),order:listThreadRows().map(x=>id(x.m))};heading();listActions();if(!prefs.pane)setPref({pane:true});const token=++readId;list();reader();if(isDemo()){if(prefs.auto_mark_read!==false)m.unread=false;folderStats.unread=rows.filter(x=>x.unread).length;updateFolderCount();list();reader();return;}if(keyboard){await new Promise(resolve=>setTimeout(resolve,120));if(token!==readId)return;}if(current()?.credentialStorage==='vault'&&!vaultState.unlocked){if(!m.mimeVersion||m.headerVersion!==2){m.readError='Unlock the Credential Vault to retrieve this message.';reader();if(await unlockMailVault()&&token===readId&&accountId===m.accountId&&(view==='starred'||folder===m.folder))await openMessage(m);}else reader();return;}try{delete m.readError;if((m.body===undefined||!m.mimeVersion||m.headerVersion!==2||(m.unread&&prefs.auto_mark_read!==false))&&!await authoriseMailAccount(m.accountId))return;if(token!==readId)return;if(m.body===undefined||!m.mimeVersion||m.headerVersion!==2){const data=await api.read(m);if(token!==readId)return;Object.assign(m,data);if(selected&&id(selected)===id(m))Object.assign(selected,data);reader();}if(token!==readId)return;if(m.unread&&prefs.auto_mark_read!==false){await api.action(m,'read');m.unread=false;if(token===readId&&selected&&id(selected)===id(m))selected.unread=false;}if(includesAccount(m.accountId)&&(allAccounts()||folder===m.folder||view==='starred')){const live=rows.find(x=>id(x)===id(m));if(live)Object.assign(live,m);}if(token===readId){if(m.unread===false){folderStats.newUids=(folderStats.newUids||[]).filter(u=>u!==m.uid);folderStats.newCount=folderStats.newUids.length;}await refreshSummaries();try{const c=await api.cache(m.accountId,m.folder);if(token===readId&&c&&view!=='starred'&&!allAccounts()){folderStats=c;}else if(token===readId&&allAccounts()){updateAllUnread(m.accountId,m.folder,c);}}catch{}if(token===readId){refreshVisible();if(!conversation)reader();}}}catch(e){m.readError=e.message;if(token===readId){reader();toast(e.message);}}}
 function focusMessageRow(key){
  const container=$('messages'),row=[...container.children].find(r=>r.dataset.key===key),target=row?.querySelector('.message')||row;
- if(target?.getClientRects().length){target.focus({preventScroll:true});row.scrollIntoView({block:'nearest'});}
- // Auto-read can remove the opened row synchronously (Unread filter).
- // Keep subsequent arrow events in the list rather than a prior control.
- else container.focus({preventScroll:true});
+ if(target?.getClientRects().length){
+  target.focus({preventScroll:true});row.scrollIntoView({block:'nearest'});
+  if(document.activeElement===target)return;
+ }
+ // WebKit may refuse button focus, and auto-read may remove the opened
+ // row synchronously. In either case hand keyboard focus to the list,
+ // rather than leaving it on the previous filter, dialog or divider.
+ container.focus({preventScroll:true});
 }
 function openFromList(m,keyboard=false){
  const result=openMessage(m,keyboard);if(!m.draftId)focusMessageRow(id(m));return result;
@@ -401,7 +405,8 @@ function navigateMessages(e){
  const target=e.target,container=$('messages'),inList=container.contains(target);
  if(target.closest?.('.thread-toggle,.message-page-controls')||(!inList&&target!==document.body&&target!==document.documentElement))return false;
  if(!inList&&!selected&&!bulkKeys.size)return false;
- if(window.getSelection()?.isCollapsed===false)return false;
+ const textSelection=window.getSelection();
+ if(textSelection?.isCollapsed===false&&(!inList||container.contains(textSelection.anchorNode)||container.contains(textSelection.focusNode)))return false;
  if(document.querySelector('.account-menu:not([hidden]),.bulk-more-menu,.sync-details-popover,.message-context-menu'))return false;
  const keys=listThreadRows().map(x=>id(x.m)),currentKey=selected?id(selected):target.closest?.('[data-key]')?.dataset.key??selectionAnchor??keys.find(k=>bulkKeys.has(k))??null;
  const previous=navigationHistory?.key===currentKey?navigationHistory.order:[];

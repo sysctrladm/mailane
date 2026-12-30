@@ -58,3 +58,24 @@ test('opening a row removed by auto-read returns keyboard focus to the list',()=
  for(const key of ['b','c','c']){assert.equal(ctx.navigateMessages({key:'ArrowDown',target:active}),true);assert.equal(ctx.selected.key,key);assert.equal(active,container);}
  assert.deepEqual(focusOptions,[true,true,true]);assert.equal(historyLoads,1);
 });
+
+test('WebKit rejecting message button focus falls back to the list, and stale outside text selection does not block navigation',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),ui=fs.readFileSync('app/ui.js','utf8');
+ const {adjacentMessageKey}=require('../app/mail-list');
+ const messages=['a','b'].map(key=>({key})),filter={closest:()=>null},outsideText={},insideText={},focusCalls=[];
+ const doc={body:{},documentElement:{dataset:{}},activeElement:filter,querySelector:()=>null};
+ const selection={isCollapsed:false,anchorNode:outsideText,focusNode:outsideText};
+ const target={getClientRects:()=>[{}],focus(){focusCalls.push('button');},closest:()=>null};
+ const row={dataset:{key:'a'},querySelector:()=>target,scrollIntoView(){}};
+ const container={children:[row],closest:()=>null,focus(){focusCalls.push('list');doc.activeElement=this;},contains(el){return el===this||el===target||el===insideText;}};
+ const ctx=vm.createContext({$:()=>container,document:doc,window:{getSelection:()=>selection},view:'inbox',bulkBusy:false,bulkKeys:new Set(),selected:null,selectionAnchor:null,navigationHistory:null,historyFillBudget:12,loadHistoryNearEnd(){},rows:messages,id:m=>m.key,listThreadRows:()=>messages.map(m=>({m})),adjacentMessageKey,openMessage(m){ctx.selected=m;}});
+ vm.runInContext(ui.slice(ui.indexOf('function focusMessageRow('),ui.indexOf('// Choose from the pre-action filtered order')),ctx);
+ ctx.openFromList(messages[0]);assert.equal(doc.activeElement,container);assert.deepEqual(focusCalls,['button','list']);
+ assert.equal(ctx.navigateMessages({key:'ArrowDown',target:doc.activeElement}),true);assert.equal(ctx.selected.key,'b');
+ // Do not steal keys from a selection actually being made inside the list.
+ selection.anchorNode=insideText;selection.focusNode=insideText;
+ assert.equal(ctx.navigateMessages({key:'ArrowUp',target:container}),false);
+ assert.equal(ctx.navigateMessages({key:'ArrowUp',target:filter}),false);
+ // If the button accepts focus, don't steal it back.
+ target.focus=()=>{doc.activeElement=target;};ctx.focusMessageRow('a');assert.equal(doc.activeElement,target);
+});
